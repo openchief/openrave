@@ -1,5 +1,5 @@
 import QtQuick
-import QtQuick.Controls
+import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import OpenRave
 
@@ -12,6 +12,28 @@ ApplicationWindow {
     // True FullScreen (hides system bars) is for video playback only.
     visibility: Window.Maximized
     title: "OpenRave"
+
+    // Phone-sized windows drop the outer page margin, like the reference's mobile layout.
+    readonly property bool compact: width < 700
+    readonly property real vw: width / 100
+
+    color: Theme.page
+    font.family: Theme.fontFamily
+    font.pixelSize: Theme.fontBody
+    palette {
+        window: Theme.surface
+        windowText: Theme.textPrimary
+        text: Theme.textPrimary
+        base: Theme.control
+        button: Theme.control
+        buttonText: Theme.textSecondary
+        mid: Theme.divider
+        highlight: Theme.accent
+        highlightedText: Theme.onAccent
+        placeholderText: Theme.textTertiary
+        toolTipBase: Theme.control
+        toolTipText: Theme.textPrimary
+    }
 
     P2PBridge {
         id: p2p
@@ -26,125 +48,200 @@ ApplicationWindow {
 
     ListModel { id: chatModel }
 
-    RoundButton {
-        id: roomButton
-        anchors { top: parent.top; right: parent.right; margins: 12 }
-        icon.source: "icons/room.svg"
-        icon.color: palette.buttonText
-        Accessible.name: qsTr("Room")
-        ToolTip.visible: hovered
-        ToolTip.text: p2p.state === "inRoom" ? qsTr("Room (%1 connected)").arg(p2p.peerCount) : qsTr("Join or create a room")
-        onClicked: roomDialog.open()
-    }
-
-    Label {
-        anchors.centerIn: parent
-        visible: p2p.state !== "inRoom"
-        text: "OpenRave"
-        font.pixelSize: 32
-    }
-
-    // Chat, shown once we're in a room.
-    ColumnLayout {
-        visible: p2p.state === "inRoom"
-        anchors { fill: parent; margins: 16; topMargin: roomButton.height + 24 }
-
-        Label {
-            text: qsTr("%n peer(s) connected", "", p2p.peerCount)
-            opacity: 0.7
+    // .app: the surface card centered on the black page
+    Rectangle {
+        id: appSurface
+        color: Theme.surface
+        width: window.compact ? parent.width : Math.min(parent.width * 0.95, 1600)
+        anchors {
+            horizontalCenter: parent.horizontalCenter
+            top: parent.top
+            bottom: parent.bottom
+            topMargin: window.compact ? 0 : 3 * window.vw
+            bottomMargin: window.compact ? 0 : 3 * window.vw
         }
 
-        ListView {
-            id: chatView
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            clip: true
-            model: chatModel
-            delegate: Label {
-                required property string who
-                required property string body
-                width: ListView.view.width
-                wrapMode: Text.Wrap
-                textFormat: Text.PlainText // peer text: never render it as HTML
-                text: who + ": " + body
+        ColumnLayout {
+            anchors {
+                fill: parent
+                leftMargin: Math.max(16, 4 * window.vw)
+                rightMargin: Math.max(16, 4 * window.vw)
+                topMargin: Math.max(12, 2 * window.vw)
+                bottomMargin: Math.max(16, 4 * window.vw)
             }
-            onCountChanged: positionViewAtEnd()
-        }
+            spacing: 0
 
-        RowLayout {
-            TextField {
-                id: chatField
+            // .app-header: logo on the left, actions on the right, divider below
+            RowLayout {
                 Layout.fillWidth: true
-                placeholderText: qsTr("Message")
-                onAccepted: sendButton.clicked()
+                Layout.bottomMargin: 16
+                spacing: 16
+
+                ColumnLayout {
+                    spacing: 0
+                    Label { text: "OpenRave"; color: Theme.textPrimary; font.weight: Font.DemiBold; font.pixelSize: 16 }
+                    Label { text: qsTr("Peer-to-peer"); color: Theme.textTertiary }
+                }
+
+                Item { Layout.fillWidth: true }
+
+                Label {
+                    visible: p2p.state === "inRoom"
+                    text: qsTr("%n peer(s) connected", "", p2p.peerCount)
+                    color: Theme.textTertiary
+                }
+
+                IconButton {
+                    id: roomButton
+                    large: true
+                    icon.source: "icons/room.svg"
+                    Accessible.name: qsTr("Room")
+                    ToolTip.visible: hovered
+                    ToolTip.text: p2p.state === "inRoom" ? qsTr("Your room") : qsTr("Join or create a room")
+                    onClicked: roomDialog.open()
+                }
             }
-            Button {
-                id: sendButton
-                text: qsTr("Send")
-                enabled: chatField.text.trim().length > 0 && p2p.peerCount > 0
-                onClicked: {
-                    p2p.sendChat(chatField.text)
-                    chatModel.append({ who: qsTr("you"), body: chatField.text })
-                    chatField.clear()
+
+            Rectangle { Layout.fillWidth: true; height: 1; color: Theme.divider }
+
+            // Not in a room yet
+            ColumnLayout {
+                visible: p2p.state !== "inRoom"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.topMargin: 40
+                spacing: 8
+
+                Label { text: qsTr("Watch together"); color: Theme.textPrimary; font.pixelSize: Theme.fontDisplay; font.weight: Font.DemiBold }
+                Label { text: qsTr("Create a room or join one with an invite code from the room button."); color: Theme.textTertiary }
+                Item { Layout.fillHeight: true }
+            }
+
+            // In a room: chat
+            ColumnLayout {
+                visible: p2p.state === "inRoom"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.topMargin: 40
+                spacing: 16
+
+                Label { text: qsTr("Chat"); color: Theme.textPrimary; font.pixelSize: Theme.fontTitle; font.weight: Font.DemiBold }
+
+                ListView {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    spacing: 12
+                    model: chatModel
+                    delegate: ColumnLayout {
+                        required property string who
+                        required property string body
+                        width: ListView.view.width
+                        spacing: 2
+                        Label { text: who; color: Theme.textTertiary; font.pixelSize: Theme.fontSmall; textFormat: Text.PlainText }
+                        Label {
+                            Layout.fillWidth: true
+                            text: body
+                            color: Theme.textPrimary
+                            wrapMode: Text.Wrap
+                            textFormat: Text.PlainText // peer text: never render it as HTML
+                        }
+                    }
+                    onCountChanged: positionViewAtEnd()
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 16
+                    UnderlineField {
+                        id: chatField
+                        Layout.fillWidth: true
+                        placeholderText: qsTr("Message")
+                        onAccepted: if (sendButton.enabled) sendButton.clicked()
+                    }
+                    FlatButton {
+                        id: sendButton
+                        accent: true
+                        text: qsTr("Send")
+                        enabled: chatField.text.trim().length > 0 && p2p.peerCount > 0
+                        onClicked: {
+                            p2p.sendChat(chatField.text)
+                            chatModel.append({ who: qsTr("you"), body: chatField.text })
+                            chatField.clear()
+                        }
+                    }
                 }
             }
         }
     }
 
-    Dialog {
+    ThemedDialog {
         id: roomDialog
         property string error: ""
-        anchors.centerIn: Overlay.overlay
-        width: Math.min(360, window.width - 32)
-        modal: true
+        width: Math.min(380, window.width - 32)
         title: p2p.state === "inRoom" ? qsTr("Your room") : qsTr("Join a room")
         onOpened: error = ""
 
         ColumnLayout {
             anchors.fill: parent
-            spacing: 12
+            spacing: 16
 
-            // Hosting: show the code to share.
+            // Hosting: the code to share, on an olive tile
             ColumnLayout {
                 visible: p2p.state === "inRoom"
                 Layout.fillWidth: true
+                spacing: 12
+
                 Label {
-                    text: p2p.code !== "" ? qsTr("Share this invite code:") : qsTr("You're in the room.")
+                    text: p2p.code !== "" ? qsTr("Share this invite code") : qsTr("You're in the room.")
+                    color: Theme.textTertiary
                 }
-                TextField {
+                Rectangle {
                     visible: p2p.code !== ""
                     Layout.fillWidth: true
-                    text: p2p.code
-                    readOnly: true
-                    selectByMouse: true
-                    font.pixelSize: 18
+                    implicitHeight: codeText.implicitHeight + 32
+                    radius: Theme.radiusTile
+                    color: Theme.olive500
+                    TextEdit {
+                        id: codeText
+                        anchors { fill: parent; margins: 16 }
+                        text: p2p.code
+                        readOnly: true
+                        selectByMouse: true
+                        color: Theme.gray900
+                        selectionColor: Theme.gray300
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 20
+                        font.weight: Font.DemiBold
+                        verticalAlignment: TextEdit.AlignVCenter
+                    }
                 }
                 Label {
                     text: qsTr("%n peer(s) connected", "", p2p.peerCount)
-                    opacity: 0.7
+                    color: Theme.textTertiary
                 }
             }
 
-            // Not in a room: invite code + Join, then "or", then Create.
+            // Not in a room: invite code + Join, then "or", then Create
             ColumnLayout {
                 visible: p2p.state !== "inRoom"
                 enabled: p2p.state === "idle"
                 Layout.fillWidth: true
-                spacing: 12
+                spacing: 16
 
-                TextField {
+                UnderlineField {
                     id: codeField
                     Layout.fillWidth: true
                     placeholderText: "purple-falcon-river"
                     inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
-                    onAccepted: joinButton.clicked()
+                    onAccepted: if (joinButton.enabled) joinButton.clicked()
                 }
-                Button {
+                FlatButton {
                     id: joinButton
                     Layout.fillWidth: true
+                    accent: true
                     text: p2p.state === "joining" ? qsTr("Waiting for the host…") : qsTr("Join")
                     enabled: codeField.text.trim().length > 0
-                    highlighted: true
                     onClicked: {
                         roomDialog.error = ""
                         p2p.join(codeField.text)
@@ -153,12 +250,13 @@ ApplicationWindow {
 
                 RowLayout {
                     Layout.fillWidth: true
-                    Rectangle { Layout.fillWidth: true; height: 1; color: palette.mid }
-                    Label { text: qsTr("or"); opacity: 0.7 }
-                    Rectangle { Layout.fillWidth: true; height: 1; color: palette.mid }
+                    spacing: 12
+                    Rectangle { Layout.fillWidth: true; height: 1; color: Theme.divider }
+                    Label { text: qsTr("or"); color: Theme.textTertiary }
+                    Rectangle { Layout.fillWidth: true; height: 1; color: Theme.divider }
                 }
 
-                Button {
+                FlatButton {
                     Layout.fillWidth: true
                     text: p2p.state === "creating" ? qsTr("Creating…") : qsTr("Create a room")
                     onClicked: {
@@ -172,25 +270,52 @@ ApplicationWindow {
                 visible: roomDialog.error !== ""
                 Layout.fillWidth: true
                 text: roomDialog.error
-                color: "#c62828"
+                color: Theme.danger
                 wrapMode: Text.Wrap
                 textFormat: Text.PlainText
             }
         }
     }
 
-    Dialog {
+    ThemedDialog {
         id: approveDialog
         property string peerId: ""
-        anchors.centerIn: Overlay.overlay
-        modal: true
+        width: Math.min(380, window.width - 32)
         closePolicy: Popup.NoAutoClose // an answer is required; the sidecar times out unanswered requests
         title: qsTr("Someone wants to join")
-        standardButtons: Dialog.Yes | Dialog.No
-        Label {
-            text: qsTr("Allow peer %1… into your room?").arg(approveDialog.peerId.slice(0, 8))
+
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 24
+
+            Label {
+                Layout.fillWidth: true
+                text: qsTr("Allow peer %1… into your room? Only allow people you invited.").arg(approveDialog.peerId.slice(0, 8))
+                color: Theme.textSecondary
+                wrapMode: Text.Wrap
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 12
+                FlatButton {
+                    Layout.fillWidth: true
+                    text: qsTr("Decline")
+                    onClicked: {
+                        p2p.approve(approveDialog.peerId, false)
+                        approveDialog.close()
+                    }
+                }
+                FlatButton {
+                    Layout.fillWidth: true
+                    accent: true
+                    text: qsTr("Allow")
+                    onClicked: {
+                        p2p.approve(approveDialog.peerId, true)
+                        approveDialog.close()
+                    }
+                }
+            }
         }
-        onAccepted: p2p.approve(peerId, true)
-        onRejected: p2p.approve(peerId, false)
     }
 }

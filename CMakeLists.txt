@@ -6,9 +6,17 @@ qt_standard_project_setup(REQUIRES 6.8)
 
 qt_add_executable(openrave src/main.cpp)
 
+set_source_files_properties(src/qml/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+
 qt_add_qml_module(openrave
     URI OpenRave
-    QML_FILES src/qml/Main.qml
+    QML_FILES
+        src/qml/Main.qml
+        src/qml/Theme.qml
+        src/qml/IconButton.qml
+        src/qml/FlatButton.qml
+        src/qml/UnderlineField.qml
+        src/qml/ThemedDialog.qml
     SOURCES src/P2PBridge.h src/P2PBridge.cpp
     RESOURCES src/qml/icons/room.svg
 )
