@@ -27,6 +27,7 @@
   1. **Short code** (`472-purple-falcon-river`), read aloud or texted, secured with PAKE
   2. **Full link** (`openrave://join/<hex>`), tap to join
   3. **Saved contacts**, reconnect by public key, no code needed
+- **Media library (Seerr-style):** search movies and TV shows (TMDB metadata, posters), map each title to a file on disk in a local SQLite database, and pick from **Available** titles when starting a party. See §7b.
 - **Ready check and buffering coordination:** start only when everyone has buffered; pause all if anyone stalls.
 - **Later:** voice chat, subtitles sync, reactions.
 
@@ -62,6 +63,7 @@
 | **Torrent engine** | qBittorrent via Web API (desktop) | Download with sequential mode, report piece states |
 | **Player** | mpv via JSON IPC (desktop), embedded libmpv (mobile) | Playback, precise seek and speed control, every codec |
 | **P2P core** | Bare + Hyperswarm/HyperDHT, Protomux, Hyperdrive | Discovery, hole punching, encrypted connections, sync messages, file relay |
+| **Media library** | Qt SQL (SQLite) + TMDB API via `QNetworkAccessManager` | Search and metadata, title → file mapping, Available list, poster cache |
 | **Bridge** | `P2PBridge` interface | Sidecar backend (QProcess) on desktop; embedded Bare backend (C API) on mobile |
 
 **Key principle:** the room and sync protocol lives in one shared module. UI shell, torrent engine and player can be swapped later without touching it.
@@ -190,6 +192,71 @@ After the first party, store each other's public key. Each app listens on its ow
 
 ---
 
+## 7b. Media Library (Seerr-style)
+
+A Seerr-like browser for **your own files**: search a movie or show, see its details, point it at the file on disk, and it shows up under **Available**. Metadata only: the library never searches for or downloads content.
+
+### Flow
+1. **Search:** type a name → TMDB results with poster, year and overview.
+2. **Title page:** details, cast, and for TV the seasons and episodes.
+3. **Map file:** pick the file with a file dialog (movie), or one file per episode (TV). The mapping is saved in SQLite.
+4. **Available:** every title with at least one mapped file that still exists on disk. Files that went missing (drive unplugged, file moved) are shown as **Missing** with a "re-map" action.
+5. **Watch:** in a room, the host picks an Available title → playback starts from the mapped file (§8 `title` message).
+
+### Metadata source
+- **TMDB API v3** (`api.themoviedb.org/3`), the same main source Seerr uses. Movies and TV both come from TMDB in v1.
+- **API key:** the user enters their own free TMDB key in settings for v1. Don't reuse Seerr's built-in key; it belongs to their app. Whether OpenRave registers and ships its own key is an open question (§13).
+- **Attribution:** TMDB's terms require their logo and the notice "This product uses the TMDB API but is not endorsed or certified by TMDB" (About screen).
+- **Cache:** TMDB responses are stored in SQLite with a `fetched_at` time; posters are cached on disk under the app cache dir. Refresh after ~7 days. The library works offline.
+- **Later:** TheTVDB as an optional TV/anime source (Seerr's pattern), not in v1.
+
+### Storage
+SQLite through Qt SQL (`QSQLITE` ships with Qt, so no new dependency), at `QStandardPaths::AppDataLocation/library.db`.
+
+```sql
+CREATE TABLE titles (
+  tmdb_id     INTEGER NOT NULL,
+  media_type  TEXT    NOT NULL CHECK (media_type IN ('movie', 'tv')),
+  name        TEXT    NOT NULL,
+  year        INTEGER,
+  poster_path TEXT,                    -- TMDB path; image cached locally
+  metadata    TEXT    NOT NULL,        -- raw TMDB JSON
+  fetched_at  INTEGER NOT NULL,
+  PRIMARY KEY (tmdb_id, media_type)    -- TMDB movie and TV ids overlap
+);
+
+CREATE TABLE files (
+  id          INTEGER PRIMARY KEY,
+  tmdb_id     INTEGER NOT NULL,
+  media_type  TEXT    NOT NULL,
+  season      INTEGER,                 -- NULL for movies
+  episode     INTEGER,                 -- NULL for movies
+  path        TEXT    NOT NULL UNIQUE,
+  size        INTEGER NOT NULL,
+  hash        TEXT    NOT NULL,        -- size + first/last 64 KB (OpenSubtitles-style)
+  added_at    INTEGER NOT NULL,
+  FOREIGN KEY (tmdb_id, media_type) REFERENCES titles (tmdb_id, media_type) ON DELETE CASCADE
+);
+```
+
+- Store paths as absolute, native paths. Check `exists()` when the Available list is shown, not on every query.
+- The hash is cheap (two 64 KB reads), so mapping a 20 GB file is instant.
+
+### In a room
+- Host picks a title → sends `title` (§8): `tmdbId`, `mediaType`, `season`, `episode`, `name`, `year`, `size`, `hash`.
+- Each guest checks their **own** library for the same `tmdbId` (and episode) **with the same `size` + `hash`**:
+  - **Match:** play the local copy. No download, no relay.
+  - **No match:** fall back to the torrent (§7) or Hyperdrive relay.
+- Same title is not enough: different cuts or encodes of one movie differ in length, and sync would drift scene by scene. The hash proves it's the same file.
+- Guests without a TMDB key still see `name` and `year` from the message.
+
+### Later
+- Folder scan with filename parsing (`Movie.Name.2019.1080p.mkv` → TMDB search) and a confirm step.
+- Watch history and "continue watching".
+- TVDB as an optional source.
+
+---
+
 ## 8. Sync Protocol
 
 **Model:** host-authoritative, star topology (guests connect to host).
@@ -204,6 +271,7 @@ After the first party, store each other's public key. Each app listens on its ow
 | `buffering` | any → host | `position` |
 | `torrent` | host → all | `infoHash`, `magnet`, `fileIndex`, `name`, `size` |
 | `relay` | host → guest | `driveKey`, `path` |
+| `title` | host → all | `tmdbId`, `mediaType`, `season`, `episode`, `name`, `year`, `size`, `hash` (§7b) |
 | `chat` | any → all | `text`, `from`, `ts` |
 | `request` | guest → host | `play` / `pause` / `seek` (host decides) |
 
@@ -243,6 +311,8 @@ else              → speed 1.0
 - **qBittorrent Web UI:** keep it bound to `127.0.0.1`; store credentials securely (OS keychain).
 - **Local IPC:** authenticate local sockets with a random token passed at launch (especially TCP on Windows).
 - **Crypto code:** PAKE must be audited or use a vetted library.
+- **Media library:** stays local; only the title being watched is shared with the room. Searches and title lookups go to TMDB (with your IP), so disclose that. Store the TMDB key in the OS keychain.
+- **SQL:** use prepared statements with bound values (`QSqlQuery::prepare`/`bindValue`) everywhere; TMDB JSON and file paths are untrusted input.
 
 ---
 
@@ -265,6 +335,8 @@ openrave/
 │  ├─ QbtClient.{h,cpp}         # qBittorrent Web API
 │  ├─ P2PBridge.{h,cpp}         # interface + SidecarBridge / EmbeddedBridge
 │  ├─ SyncController.{h,cpp}    # offset, drift, ready, buffering, download-edge
+│  ├─ TmdbClient.{h,cpp}        # TMDB search/details, poster cache
+│  ├─ LibraryDb.{h,cpp}         # SQLite: titles, file mappings, Available list
 │  └─ qml/                      # UI
 ├─ p2p/                         # Bare P2P core (JS)
 │  ├─ index.js                  # bridge protocol (JSON lines)
@@ -285,6 +357,7 @@ openrave/
 |---|---|
 | **0. Spike** | Bare sidecar + Qt `P2PBridge`: two machines join a topic and exchange messages (proves hole punching in our setup) |
 | **1. Sync MVP** | Desktop: room via full link, mpv control, synced playback of local files, chat |
+| **1b. Media library** | TMDB search and title pages, map files to titles in SQLite, Available list, `title` message with local-copy match |
 | **2. Torrents** | qBittorrent integration, torrent sharing, ready check, download-edge guard |
 | **3. Short codes** | CPace PAKE over Hyperswarm, invite policy, host approval |
 | **4. Relay** | Hyperdrive relay for guests without torrents |
@@ -305,6 +378,7 @@ openrave/
 | Hole punching failures | Relay fallback; clear error messaging |
 | Qt licensing on iOS (static linking under LGPL) | Review LGPL terms or use a commercial licence for iOS |
 | Battery/data use on mobile | Foreground-only; warn on mobile data |
+| TMDB terms, rate limits or key revocation | Cache everything locally; user-supplied key in v1; attribution on About screen |
 | Legal exposure from torrent use | No built-in search or piracy indexes; position the app for content users have rights to |
 
 **Open questions**
@@ -312,9 +386,10 @@ openrave/
 - Max party size target (mesh limits for voice ~4–6)?
 - Bundle mpv/qBittorrent, or require users to install them?
 - Ship our own bootstrap/relay nodes from day one, or rely on the public DHT?
+- TMDB key: user-supplied (v1) or register an OpenRave key and ship it like Seerr does?
 
 ---
 
 ## 14. Legal Note
 
-The app is a sync and P2P tool. It should be positioned and designed for content users have the rights to share (personal files, public-domain and Creative Commons films). No integrated torrent search or links to infringing sources.
+The app is a sync and P2P tool. It should be positioned and designed for content users have the rights to share (personal files, public-domain and Creative Commons films). No integrated torrent search or links to infringing sources. The media library (§7b) only fetches metadata (titles, posters, descriptions) and maps files the user already has.
