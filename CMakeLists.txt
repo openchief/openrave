@@ -23,6 +23,12 @@ qt_add_qml_module(openrave
     RESOURCES src/qml/icons/door.svg src/qml/icons/gear.svg
 )
 
+# Be Vietnam Pro (SIL OFL 1.1), the UI font; registered at startup in main.cpp.
+qt_add_resources(openrave fonts
+    PREFIX /
+    FILES src/fonts/BeVietnamPro-Regular.ttf src/fonts/BeVietnamPro-SemiBold.ttf
+)
+
 set_target_properties(openrave PROPERTIES
     MACOSX_BUNDLE TRUE
     WIN32_EXECUTABLE TRUE

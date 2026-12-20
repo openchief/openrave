@@ -1,3 +1,5 @@
+#include <QDirIterator>
+#include <QFontDatabase>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
@@ -8,6 +10,12 @@ int main(int argc, char *argv[])
     QGuiApplication app(argc, argv);
     app.setApplicationName("OpenRave");
     app.setOrganizationName("OpenRave"); // where QML Settings (username) are stored
+
+    // The bundled UI font (Theme.fontFamily); without it Qt falls back to the system font.
+    for (QDirIterator it(QStringLiteral(":/src/fonts"), {QStringLiteral("*.ttf")}); it.hasNext();) {
+        if (QFontDatabase::addApplicationFont(it.next()) < 0)
+            qWarning("could not load font %s", qPrintable(it.filePath()));
+    }
 
     QQmlApplicationEngine engine;
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed,
