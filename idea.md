@@ -1,6 +1,6 @@
 # OpenRave — P2P Watch Party App
 
-> Watch videos in sync with friends anywhere in the world. No accounts, no servers, no cloud uploads. Peers connect directly using the Holepunch P2P stack, torrents and video are handled by best-in-class tools, and invites are as simple as reading out `472-purple-falcon-river`.
+> Watch videos in sync with friends anywhere in the world. No accounts, no servers, no cloud uploads. Peers connect directly using the Holepunch P2P stack, torrents and video are handled by best-in-class tools, and invites are as simple as reading out `question-tool-bubble`.
 
 ---
 
@@ -24,7 +24,7 @@
 - **Torrent sharing:** host pastes a magnet link; the torrent info is shared with the room; every peer downloads and streams it independently.
 - **Hyperdrive relay fallback:** peers who can't torrent (iOS, blocked networks) stream the file from the host over P2P.
 - **Invites, three ways:**
-  1. **Short code** (`472-purple-falcon-river`), read aloud or texted, secured with PAKE
+  1. **Short code** (`question-tool-bubble`), read aloud or texted; the host approves each join (PAKE planned, §6.1)
   2. **Full link** (`openrave://join/<hex>`), tap to join
   3. **Saved contacts**, reconnect by public key, no code needed
 - **Media library (Seerr-style):** search movies and TV shows (TMDB metadata, posters), map each title to a file on disk in a local SQLite database, and pick from **Available** titles when starting a party. See §7b.
@@ -49,7 +49,7 @@
         │       │ (libtorrent)│   │ plays file  │  ┌────┴──────────────────────┐
         │       └─────────────┘   │ from disk   │  │ Bare P2P core (JS)        │
         │        writes file      └─────────────┘  │ · Hyperswarm (rooms)      │
-        │                                          │ · PAKE invites (CPace)    │
+        │                                          │ · Invite codes + approval │
         └──────────────── signals/slots ──────────►│ · Protomux channels       │
                                                    │ · Hyperdrive relay        │
                                                    └───────────────────────────┘
@@ -98,7 +98,7 @@ No server address is shipped in the app. Peers meet in the global HyperDHT.
 
 | Topic | Derived from | Purpose | Lifetime |
 |---|---|---|---|
-| Invite topic | `hash("openrave/invite/v1:" + nameplate)` (public part of the code only, see §6.1) | Guest finds host to run PAKE | Minutes |
+| Invite topic | `BLAKE2b("openrave/invite/v1:" + code)` (§6.1) | Guest finds the host and asks to join | While the host keeps the room open |
 | Room topic | `discoveryKey(roomSecret)` | Party members find each other | Duration of party |
 | — | Peer public key | Saved contacts dial directly (`dht.connect`) | Permanent |
 
@@ -110,56 +110,54 @@ No server address is shipped in the app. Peers meet in the global HyperDHT.
 
 ## 6. Invite System
 
-### 6.1 Short code + PAKE (primary)
+### 6.1 Short code + host approval (built, Phase 0)
 
-The code has two parts, and each does one job:
+The code finds the host; the **host's human decides** who gets in.
 
-```
-472-purple  -  falcon-river
-└─ nameplate ┘  └─ secret ──┘
-```
-
-| Part | Job | Seen by DHT nodes? |
-|---|---|---|
-| **Nameplate** (`472-purple`) | **Where to meet**: hashed → invite topic | Yes, treat it as public |
-| **Secret** (`falcon-river`) | **Who's allowed in**: never leaves the device except as PAKE input | No |
-
-The PAKE password is the **full normalized code** (nameplate + secret), so a PAKE run is tied to that nameplate.
-
-> **Why split it?** DHT nodes see topics. If the topic were `hash(ns + fullCode)`, a human-readable code (a few tens of bits of entropy) could be brute-forced **offline** from an observed announce: an attacker would hash every possible code, find the match, and then run PAKE with the correct password. PAKE's "one guess per attempt" guarantee only holds if the topic reveals nothing about the secret. Same design as magic-wormhole's nameplate + password, minus the server.
+- **Format:** 3 words from the BIP39 English wordlist joined by `-`, e.g. `question-tool-bubble`. 2048³ ≈ 8.6 billion codes (**33 bits**: 11 bits per word).
+- **Generation:** CSPRNG; each word is 2 random bytes masked to 11 bits, which is uniform because 65536 is a multiple of 2048.
+- **Typing:** case-insensitive, and spaces, `-`, `_` or `.` all work between words. Anything that isn't exactly 3 known words is rejected before touching the network.
+- **Code:** `p2p/invite.js`; wordlist `p2p/wordlist.js` (official `bitcoin/bips` list, SHA-256 `2f5eed53…24dbda`).
 
 ```
-Host                                                Guest
-generate "472-purple-falcon-river"
-topic = hash(ns + "472-purple") → join as server    types code → splits it → same topic → join as client
+Host                                                    Guest
+create: random 32-byte roomSecret, join room topic
+generate "question-tool-bubble"
+invite topic = BLAKE2b(ns + code) → join as server      types code → normalize → same topic → join as client
           ◄════ DHT lookup + hole punch + Noise ════►
-          sid = conn.handshakeHash
-          ◄──── CPace(password = full code, sid) ────►
-          ◄──── key-confirmation MACs ────►        (wrong secret = MAC fails)
-          ──── {roomSecret, hostPublicKey} ───►    (encrypted under the PAKE key)
-both join room topic → watch party
+          ◄──────────── {invite: 1} ──────────────      guest's first line
+host app: "Someone wants to join. Allow?"
+          ─────────── {secret} or {denied: 1} ──────►   over the Noise session, to the approved key
+guest joins the room topic; the host link becomes a member link
 ```
 
-- **PAKE:** CPace (or SPAKE2) on `sodium-native` (ristretto255). **Use an audited implementation or get it reviewed. Don't roll your own crypto.**
-- **Session binding:** include `conn.handshakeHash` as the CPace session ID, which defeats relay man-in-the-middle attacks.
-- **One guess per attempt:** the topic leaks only the nameplate, so an attacker can't test secrets offline; each guess costs a live connection and counts toward `maxFailures`.
-- **Code format:** `<3-digit number>-<word>-<word>-<word>` from a 2048-word list (e.g. BIP39).
-  - Nameplate = number + first word: 1000 × 2048 ≈ 2M values (~21 bits), so two unrelated hosts rarely share a topic.
-  - Secret = last two words: 2048² ≈ 4.2M values (~22 bits). With `maxFailures = 3`, an online attacker's chance per code is about 3 in 4.2M.
-  - Generate all parts with a CSPRNG. Normalize (lowercase, trim, unify separators to `-`) before splitting and hashing.
-- **Nameplate collisions:** if a guest finds several hosts on one topic, it runs PAKE with each and keeps the first that succeeds (`done` flag, §6.2). A collision costs the unrelated host one failure. That's acceptable because collisions are rare at ~21 bits; if it becomes a problem, add a digit to the nameplate.
+> **Why approval, not just the code?** DHT nodes see the invite topic, and 33 bits can be brute-forced offline from an observed announce in minutes. So the code is a **locator, not a password**: finding the host only earns a join request, and nothing secret is sent until the host clicks Allow.
+
+**Known limits (fixed by the Phase 3 upgrade below):**
+- The host can't tell a brute-forcer from the friend they invited; the dialog only shows the first 8 hex characters of the peer's key. Approve only when you expect someone.
+- The host app shows one request at a time; a second simultaneous request replaces the first, which then expires (§6.2).
+
+### 6.1b PAKE upgrade (planned, Phase 3)
+
+Make the code itself prove the guest is the invited friend, so approval becomes optional.
+
+- **Split the code:** a public **nameplate** picks the invite topic; the rest is a **secret** that never reaches the DHT. The PAKE password is the full normalized code, so a run is tied to its nameplate (magic-wormhole's design, minus the server).
+- **PAKE:** CPace (or SPAKE2) on `sodium-native` (ristretto255), session ID = `conn.handshakeHash` to defeat relay man-in-the-middle. **Use an audited implementation or get it reviewed. Don't roll your own crypto.**
+- **One guess per attempt:** an attacker can't test secrets offline; each guess costs a live connection and counts toward `maxFailures`.
+- **Open decision, code length:** with 3 words, a 1-word nameplate (11 bits) makes unrelated hosts share topics often, and a 2-word secret is only 22 bits. Options: 4 words (1 public + 3 secret), or a number + 3 words (`472-purple-falcon-river`: ~21-bit nameplate, ~22-bit secret, ≈ 3 in 4.2M per code with `maxFailures = 3`).
+- **Collisions:** a guest that finds several hosts runs PAKE with each and keeps the first that succeeds (`done` flag, §6.2); each collision costs the unrelated host one failure.
 
 ### 6.2 Invite policy
 
-| Setting | Default | Notes |
+| Setting | Value | Status |
 |---|---|---|
-| `maxGuests` | 8 | Multi-use code for group parties |
-| `maxFailures` | 3 | Too many wrong PAKE attempts → code closed, host warned |
-| `ttl` | 15 min | Code expires; host stops announcing |
-| `approve` | on | Host prompt: "Someone wants to join. Allow?" |
-
-- Each connection runs its **own PAKE state**, so simultaneous guests are safe.
-- Guest uses a `done` flag: accepts exactly **one** host, drops others (handles code collisions).
+| `approve` | always on | **Built.** Host prompt: "Someone wants to join. Allow?" |
+| Approval timeout | 120 s | **Built.** An unanswered request is dropped. |
+| Find-host timeout | 60 s | **Built.** Guest gives up with "no host found for that code" and can retry. |
+| `done` flag | — | **Built.** Guest accepts the first host that sends a secret and drops the others. |
+| `maxGuests` | 8 | Planned. Multi-use code for group parties (today the code stays open while the host is in the room). |
+| `maxFailures` | 3 | Planned with PAKE. Too many wrong attempts → code closed, host warned. |
+| `ttl` | 15 min | Planned. Code expires; host stops announcing. |
 
 ### 6.3 Full link (fallback, no server, no PAKE)
 `openrave://join/<roomSecret-hex>`: register the URL scheme so the link opens the app directly.
@@ -261,6 +259,16 @@ CREATE TABLE files (
 
 **Model:** host-authoritative, star topology (guests connect to host).
 
+### Connection handshake (built)
+
+Every connection starts with one JSON line before any room traffic. Today the whole channel is newline-delimited JSON over the Noise stream; Protomux replaces it later.
+
+| First line | Sent by | Meaning |
+|---|---|---|
+| `{auth}` | room member | `BLAKE2b(key = roomSecret, "openrave/room-auth/v1" ‖ handshakeHash ‖ role)`. The receiver checks it in constant time against the other role, so echoing a proof back fails. Wrong or missing within 10 s → dropped. |
+| `{invite: 1}` | guest with a code | Asks to join; becomes a join request on the host (§6.1). |
+| `{secret}` / `{denied: 1}` | host → guest | The host's answer to an invite. |
+
 ### Messages (over a Protomux channel `openrave/room/v1`)
 
 | Message | Direction | Payload |
@@ -306,7 +314,7 @@ else              → speed 1.0
 ## 9. Security & Privacy
 
 - **Encryption:** all P2P traffic is Noise-encrypted end to end (Hyperswarm).
-- **Authorization:** PAKE for short codes; room-secret check (HMAC over handshake hash) for room joins; host keeps an allowlist of guest public keys.
+- **Authorization:** room members must prove the room secret on every connection (keyed BLAKE2b over the handshake hash, bound to the connection role; built, §8). Short codes: host approval (built), PAKE planned (§6.1b). Later: the host keeps an allowlist of guest public keys.
 - **IP exposure:** peers in a swarm see each other's IP; torrent swarms see your IP. Disclose this in the app.
 - **qBittorrent Web UI:** keep it bound to `127.0.0.1`; store credentials securely (OS keychain).
 - **Local IPC:** authenticate local sockets with a random token passed at launch (especially TCP on Windows).
@@ -339,14 +347,15 @@ openrave/
 │  ├─ LibraryDb.{h,cpp}         # SQLite: titles, file mappings, Available list
 │  └─ qml/                      # UI
 ├─ p2p/                         # Bare P2P core (JS)
-│  ├─ index.js                  # bridge protocol (JSON lines)
-│  ├─ room.js                   # Hyperswarm room, Protomux channels
-│  ├─ invite.js                 # short codes, PAKE (CPace), policy
+│  ├─ index.js                  # bridge protocol (JSON lines), room join + auth, invite flow
+│  ├─ room.js                   # (later) room logic split out of index.js, Protomux channels
+│  ├─ invite.js                 # short codes: generate, normalize, invite topic (PAKE later)
 │  ├─ relay.js                  # Hyperdrive relay + range server
-│  ├─ wordlist.js
+│  ├─ wordlist.js               # BIP39 English, 2048 words
+│  ├─ test.js                   # sidecars over the real DHT: invite, approve, deny, intruder, chat
 │  └─ package.json
-└─ docs/
-   └─ idea.md
+├─ Makefile                     # release builds: darwin, linux, windows, android
+└─ idea.md
 ```
 
 ---
@@ -355,11 +364,11 @@ openrave/
 
 | Phase | Deliverable |
 |---|---|
-| **0. Spike** | Bare sidecar + Qt `P2PBridge`: two machines join a topic and exchange messages (proves hole punching in our setup) |
+| **0. Spike** ✅ | Bare sidecar + Qt `P2PBridge`, room button, invite codes with host approval, room-secret auth, plain-text chat. Tested with two instances on one machine; **still to prove:** two different networks |
 | **1. Sync MVP** | Desktop: room via full link, mpv control, synced playback of local files, chat |
 | **1b. Media library** | TMDB search and title pages, map files to titles in SQLite, Available list, `title` message with local-copy match |
 | **2. Torrents** | qBittorrent integration, torrent sharing, ready check, download-edge guard |
-| **3. Short codes** | CPace PAKE over Hyperswarm, invite policy, host approval |
+| **3. Short codes** | CPace PAKE over Hyperswarm (§6.1b), code-length decision, `maxGuests` / `maxFailures` / `ttl` |
 | **4. Relay** | Hyperdrive relay for guests without torrents |
 | **5. Mobile guest** | Qt Android/iOS build, embedded Bare + libmpv, guest via relay |
 | **6. Polish** | Saved contacts, setup wizard (detect qBittorrent/mpv), voice chat (Opus over Hyperswarm), subtitles |
