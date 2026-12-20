@@ -23,8 +23,26 @@ ApplicationWindow {
     Shortcut {
         id: roomShortcut
         sequence: "Ctrl+B" // Cmd+B on macOS: Qt maps Ctrl to Command there
+        enabled: !approveDialog.visible // nothing moves behind a pending join request
         onActivated: window.roomOpen = !window.roomOpen
     }
+    Shortcut {
+        sequence: "Esc"
+        enabled: !approveDialog.visible
+        onActivated: window.back()
+    }
+
+    // Esc / Android Back: close the full-width room, then Settings; only then may Back leave the app.
+    function back() {
+        if (window.mobile && window.roomOpen) { window.roomOpen = false; return true }
+        if (window.showSettings) { window.showSettings = false; return true }
+        if (window.roomOpen) { window.roomOpen = false; return true }
+        return false
+    }
+    onClosing: (close) => { if (Qt.platform.os === "android" && window.back()) close.accepted = false }
+
+    // Keyboard users land in the room when it opens, and back on its button when it closes.
+    onRoomOpenChanged: roomOpen ? Qt.callLater(roomPanel.focusInput) : roomButton.forceActiveFocus()
 
     Settings {
         id: settings
@@ -59,7 +77,9 @@ ApplicationWindow {
         onPeerLeft: (label) => chatModel.append({ kind: "system", who: "", body: qsTr("%1 disconnected").arg(label) })
         onErrorOccurred: (message) => {
             roomPanel.error = message
-            if (!(window.mobile && window.showSettings)) window.roomOpen = true // errors show in the room panel
+            // Errors show in the room panel; on mobile with Settings open, a toast instead of hiding Settings.
+            if (window.mobile && window.showSettings) toast.show(message)
+            else window.roomOpen = true
         }
         onStateChanged: {
             if (state !== "idle") return
@@ -148,7 +168,7 @@ ApplicationWindow {
                 }
             }
 
-            Rectangle { Layout.fillWidth: true; height: 1; color: Theme.divider }
+            Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.divider }
 
             // Main area on the left; the room docks on the right (drag the line to resize).
             SplitView {
@@ -170,6 +190,7 @@ ApplicationWindow {
 
                     SettingsPage {
                         visible: window.showSettings
+                        active: window.showSettings
                         anchors { fill: parent; topMargin: 40; rightMargin: 24 }
                         username: settings.username
                         onSaved: (name) => {
@@ -213,36 +234,42 @@ ApplicationWindow {
     // buttons answer the request that was shown.
     ThemedDialog {
         id: approveDialog
-        property var queue: [] // [{ id, label }], head is the one on screen
-        readonly property var current: queue.length > 0 ? queue[0] : null
+        property var queue: [] // [{ id, label }], waiting to be shown
+        property var current: null // the request on screen: fixed while the dialog is up, even as it fades out
         width: Math.min(400, window.width - 32)
         closePolicy: Popup.NoAutoClose // an answer is required; the sidecar times out unanswered requests
         title: qsTr("Someone wants to join")
 
         function enqueue(id, label) {
-            if (queue.some((r) => r.id === id)) return
+            if (enqueueCheck(id)) return
             queue = queue.concat([{ id: id, label: label }])
             if (!visible) open()
         }
         // Answered elsewhere or withdrawn: forget it, and if it's on screen, move on.
         function drop(id) {
-            const wasShown = current !== null && current.id === id
             queue = queue.filter((r) => r.id !== id)
-            if (wasShown) close()
+            if (current !== null && current.id === id) close()
         }
+        // Only while fully open, so a fast second click can't land on the next request.
         function answer(allow) {
-            if (current === null) return
-            const id = current.id
-            queue = queue.slice(1)
-            p2p.approve(id, allow)
+            if (!opened || current === null) return
+            p2p.approve(current.id, allow)
             close()
         }
         function clearAll() {
             queue = []
             close()
         }
+        function enqueueCheck(id) { return queue.some((r) => r.id === id) || (current !== null && current.id === id) }
+        onAboutToShow: {
+            current = queue[0]
+            queue = queue.slice(1)
+        }
         onOpened: declineButton.forceActiveFocus() // the safe default for Enter/Space
-        onClosed: if (queue.length > 0) open() // show the next one once this one has faded out
+        onClosed: {
+            current = null
+            if (queue.length > 0) open() // show the next one once this one has faded out
+        }
 
         ColumnLayout {
             anchors.fill: parent
@@ -251,7 +278,7 @@ ApplicationWindow {
             Label {
                 Layout.fillWidth: true
                 text: approveDialog.current === null ? ""
-                      : qsTr("Allow %1 into the room? Everyone in the room gets this request and the first answer counts. Only allow people you know.").arg(approveDialog.current.label)
+                      : qsTr("Someone calling themselves %1 wants to join. The name is their own claim: check the key with them if unsure. Everyone in the room gets this request and the first answer counts.").arg(approveDialog.current.label)
                 color: Theme.textSecondary
                 wrapMode: Text.Wrap
                 textFormat: Text.PlainText
@@ -265,8 +292,8 @@ ApplicationWindow {
                 textFormat: Text.PlainText
             }
             Label {
-                visible: approveDialog.queue.length > 1
-                text: qsTr("%n more waiting", "", approveDialog.queue.length - 1)
+                visible: approveDialog.queue.length > 0
+                text: qsTr("%n more waiting", "", approveDialog.queue.length)
                 color: Theme.textTertiary
                 font.pixelSize: Theme.fontSmall
             }
@@ -277,16 +304,49 @@ ApplicationWindow {
                 FlatButton {
                     id: declineButton
                     Layout.fillWidth: true
+                    enabled: approveDialog.opened
                     text: qsTr("Decline")
                     onClicked: approveDialog.answer(false)
                 }
                 FlatButton {
                     Layout.fillWidth: true
                     accent: true
+                    enabled: approveDialog.opened
                     text: qsTr("Allow")
                     onClicked: approveDialog.answer(true)
                 }
             }
         }
+    }
+
+    // Short-lived message at the bottom, for errors when the room panel can't be shown.
+    Rectangle {
+        id: toast
+        function show(message) {
+            toastText.text = message
+            opacity = 1
+            toastTimer.restart()
+        }
+        anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 24 }
+        width: Math.min(toastText.implicitWidth + 32, window.width - 32)
+        height: toastText.implicitHeight + 20
+        radius: Theme.radiusButton
+        color: Theme.control
+        border.width: 1
+        border.color: Theme.divider
+        opacity: 0
+        visible: opacity > 0
+        Behavior on opacity { NumberAnimation { duration: Theme.duration } }
+        Accessible.role: Accessible.AlertMessage
+        Accessible.name: toastText.text
+        Label {
+            id: toastText
+            anchors.centerIn: parent
+            width: parent.width - 32
+            color: Theme.danger
+            wrapMode: Text.Wrap
+            textFormat: Text.PlainText
+        }
+        Timer { id: toastTimer; interval: 5000; onTriggered: toast.opacity = 0 }
     }
 }

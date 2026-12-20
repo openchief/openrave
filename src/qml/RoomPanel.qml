@@ -14,6 +14,12 @@ Item {
     readonly property bool inRoom: bridge.state === "inRoom"
     readonly property bool busy: bridge.state === "joining" || bridge.state === "creating"
 
+    // Where keyboard focus goes when the panel opens.
+    function focusInput() {
+        if (inRoom) chatField.forceActiveFocus()
+        else if (bridge.state === "idle") codeField.forceActiveFocus()
+    }
+
     Connections {
         target: panel.bridge
         function onStateChanged() {
@@ -21,6 +27,7 @@ Item {
                 panel.error = "" // a new room, or back to the start: old errors no longer apply
             if (panel.bridge.state === "idle")
                 chatField.clear() // don't carry a draft into the next room
+            chatView.following = true // each room starts at its newest message
         }
     }
 
@@ -79,9 +86,9 @@ Item {
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 12
-                Rectangle { Layout.fillWidth: true; height: 1; color: Theme.divider }
+                Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.divider }
                 Label { text: qsTr("or"); color: Theme.textTertiary }
-                Rectangle { Layout.fillWidth: true; height: 1; color: Theme.divider }
+                Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.divider }
             }
             FlatButton {
                 Layout.fillWidth: true
@@ -104,6 +111,8 @@ Item {
                 implicitHeight: codeText.implicitHeight + 32
                 radius: Theme.radiusTile
                 color: Theme.olive500
+                border.width: codeText.activeFocus ? 2 : 0 // focus ring for keyboard users
+                border.color: Theme.gray100
                 TextEdit {
                     id: codeText
                     anchors { fill: parent; margins: 16 }
@@ -152,7 +161,7 @@ Item {
             textFormat: Text.PlainText
         }
 
-        Rectangle { visible: panel.inRoom; Layout.fillWidth: true; height: 1; color: Theme.divider }
+        Rectangle { visible: panel.inRoom; Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.divider }
 
         ListView {
             id: chatView
@@ -173,6 +182,8 @@ Item {
 
                 width: ListView.view.width
                 height: kind === "system" ? notice.implicitHeight : bubbleColumn.implicitHeight
+                Accessible.role: Accessible.StaticText
+                Accessible.name: kind === "system" ? body : (mine ? qsTr("You: %1").arg(body) : who + ": " + body)
 
                 // Connect / disconnect: dim, centered
                 Label {
@@ -182,7 +193,6 @@ Item {
                     horizontalAlignment: Text.AlignHCenter
                     text: row.body
                     color: Theme.textTertiary
-                    opacity: 0.7
                     font.pixelSize: Theme.fontSmall
                     wrapMode: Text.Wrap
                     textFormat: Text.PlainText
@@ -225,6 +235,7 @@ Item {
                 }
             }
             onMovementEnded: following = atYEnd
+            onHeightChanged: if (following) Qt.callLater(positionViewAtEnd) // resizing the panel keeps the newest in view
             onCountChanged: if (following) Qt.callLater(positionViewAtEnd) // after the new delegate has its height
         }
 
@@ -237,6 +248,7 @@ Item {
                 Layout.fillWidth: true
                 placeholderText: qsTr("Message")
                 Accessible.name: qsTr("Message")
+                maximumLength: 4000 // what peers show; see P2PBridge::MaxChatLength
                 onAccepted: if (sendButton.enabled) sendButton.clicked()
             }
             FlatButton {

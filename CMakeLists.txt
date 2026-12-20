@@ -19,7 +19,7 @@ qt_add_qml_module(openrave
         src/qml/ThemedDialog.qml
         src/qml/SettingsPage.qml
         src/qml/RoomPanel.qml
-    SOURCES src/P2PBridge.h src/P2PBridge.cpp src/PeerName.h
+    SOURCES src/P2PBridge.h src/P2PBridge.cpp
     RESOURCES src/qml/icons/door.svg src/qml/icons/gear.svg
 )
 
@@ -74,10 +74,12 @@ if(NOT ANDROID AND NOT APPLE)
     install(SCRIPT ${deploy_script})
 endif()
 
-# Unit tests: `ctest --test-dir build`
-enable_testing()
-qt_add_executable(peername_test tests/peername_test.cpp)
-set_target_properties(peername_test PROPERTIES MACOSX_BUNDLE FALSE WIN32_EXECUTABLE FALSE)
-target_include_directories(peername_test PRIVATE src)
-target_link_libraries(peername_test PRIVATE Qt6::Core)
-add_test(NAME peername COMMAND peername_test)
+# Unit tests: `ctest --test-dir build` (desktop only; on Android/iOS a test executable would become an app package)
+if(NOT ANDROID AND NOT IOS)
+    enable_testing()
+    qt_add_executable(peername_test tests/peername_test.cpp)
+    set_target_properties(peername_test PROPERTIES MACOSX_BUNDLE FALSE WIN32_EXECUTABLE FALSE)
+    target_include_directories(peername_test PRIVATE src)
+    target_link_libraries(peername_test PRIVATE Qt6::Core)
+    add_test(NAME peername COMMAND peername_test)
+endif()

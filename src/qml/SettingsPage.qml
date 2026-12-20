@@ -10,7 +10,8 @@ ColumnLayout {
     signal closed()
 
     spacing: 24
-    onVisibleChanged: if (visible) nameField.text = username // drop unsaved edits
+    property bool active: false // true while Settings is the open page (it can be hidden under the room on mobile)
+    onActiveChanged: if (active) nameField.text = username // a fresh open drops unsaved edits; hiding doesn't
 
     Label { text: qsTr("Settings"); color: Theme.textPrimary; font.pixelSize: Theme.fontTitle; font.weight: Font.DemiBold }
 

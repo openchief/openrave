@@ -41,9 +41,11 @@ endef
 darwin:
 	$(call require_host,Darwin,darwin)
 	$(call desktop,darwin)
-	@# Bundle Qt into the app (follows Homebrew's symlinks; see CMakeLists.txt) and ad-hoc sign it.
-	macdeployqt $(DIST)/darwin/$(APP).app -qmldir=src/qml
-	hdiutil create -volname OpenRave -srcfolder $(DIST)/darwin/$(APP).app -ov -format UDZO \
+	@# Bundle Qt into the app (follows Homebrew's symlinks; see CMakeLists.txt) and ad-hoc sign all of it.
+	macdeployqt $(DIST)/darwin/$(APP).app -qmldir=src/qml -codesign=-
+	@# The disk image holds the app and an Applications shortcut to drag it onto.
+	rm -rf $(DIST)/dmg && mkdir -p $(DIST)/dmg && cp -R $(DIST)/darwin/$(APP).app $(DIST)/dmg/ && ln -s /Applications $(DIST)/dmg/Applications
+	hdiutil create -volname OpenRave -srcfolder $(DIST)/dmg -ov -format UDZO \
 		$(DIST)/$(APP)-$(VERSION)-darwin-$(ARCH).dmg
 
 linux:
@@ -57,6 +59,8 @@ windows:
 	cd $(DIST)/windows && $(CMAKE) -E tar cf ../$(APP)-$(VERSION)-windows-$(ARCH).zip --format=zip .
 
 android:
+	@# The P2P sidecar runs as a desktop process; on Android it must be embedded (idea.md Phase 5). Until then the APK can't connect.
+	@test "$(FORCE)" = 1 || { echo "make android: the APK can't use rooms yet (no embedded Bare sidecar, idea.md Phase 5). Use FORCE=1 to build it anyway."; exit 1; }
 	@test -n "$(QT_ANDROID)" || { echo "set QT_ANDROID to a Qt for Android kit, e.g. ~/Qt/6.12.1/android_arm64_v8a"; exit 1; }
 	@test -n "$(ANDROID_SDK_ROOT)" && test -n "$(ANDROID_NDK_ROOT)" || { echo "set ANDROID_SDK_ROOT and ANDROID_NDK_ROOT"; exit 1; }
 	$(QT_ANDROID)/bin/qt-cmake -S . -B build/release-android -G Ninja -DCMAKE_BUILD_TYPE=Release \

@@ -32,9 +32,9 @@ int main()
     expect(PeerName::label(QString::fromUcs4(U"\U000E0041\U000E0042"), id), "a1b2c3", "tag-character-only name counts as none");
     expect(PeerName::clean(QString::fromUcs4(U"Al\U000E0041")), "Al", "tag characters removed");
     // Joiners stay: emoji sequences and Persian need them.
-    const QString family = QString::fromUcs4(U"\U0001F468‍\U0001F469‍\U0001F467");
+    const QString family = QString::fromUcs4(U"\U0001F468\u200D\U0001F469\u200D\U0001F467");
     expect(PeerName::clean(family), family, "ZWJ emoji sequence kept whole");
-    const QString persian = QString::fromUcs4(U"می‌خواهم");
+    const QString persian = QString::fromUcs4(U"می\u200Cخواهم");
     expect(PeerName::clean(persian), persian, "ZWNJ in Persian kept");
     // A cut right after a space leaves no trailing space.
     expect(PeerName::clean(QString(23, 'x') + " yyy"), QString(23, 'x'), "no trailing space after the cut");
@@ -42,6 +42,11 @@ int main()
     expect(PeerName::label(QString(3, QChar(0x3164)), id), "a1b2c3", "Hangul filler name counts as none");
     expect(PeerName::label(QString(QChar(0x200D)), id), "a1b2c3", "joiner-only name counts as none");
     expect(PeerName::label(QString(QChar(0x034F)), id), "a1b2c3", "combining-mark-only name counts as none");
+    // Private-use and unassigned code points show as boxes: dropped.
+    expect(PeerName::clean(QString::fromUcs4(U"Al\uE000ice\U000E0080")), "Alice", "private-use/unassigned removed");
+    // At most 3 combining marks in a row ("zalgo").
+    expect(PeerName::clean(QString::fromUcs4(U"a\u0301\u0302\u0303\u0304\u0305")), QString::fromUcs4(U"a\u0301\u0302\u0303"), "stacked marks capped");
+    expect(PeerName::label("Alice", id, 12), "Alice (a1b2c3d4e5f6)", "longer id on request");
 
     if (failures == 0)
         std::printf("PASS\n");

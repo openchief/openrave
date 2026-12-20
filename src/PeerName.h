@@ -36,6 +36,7 @@ inline QString clean(const QString &raw)
 {
     QString out;
     out.reserve(raw.size());
+    int marks = 0; // combining marks in a row
     for (qsizetype i = 0; i < raw.size();) {
         const char32_t u = next(raw, i);
         if (QChar::isSpace(u)) { // tabs/newlines separate words: keep them as a space
@@ -44,8 +45,13 @@ inline QString clean(const QString &raw)
         }
         const auto cat = QChar::category(u);
         const bool joiner = u == 0x200C || u == 0x200D;
-        if (cat == QChar::Other_Surrogate || isBlankFiller(u)
-            || ((cat == QChar::Other_Control || cat == QChar::Other_Format) && !joiner))
+        const bool mark = cat == QChar::Mark_NonSpacing || cat == QChar::Mark_Enclosing;
+        if (cat == QChar::Other_Surrogate || cat == QChar::Other_PrivateUse || cat == QChar::Other_NotAssigned
+            || isBlankFiller(u) || ((cat == QChar::Other_Control || cat == QChar::Other_Format) && !joiner))
+            continue;
+        // Stacked marks ("zalgo") smear over other lines; real scripts rarely need more than 3 in a row.
+        marks = mark ? marks + 1 : 0;
+        if (marks > 3)
             continue;
         out.append(QChar::fromUcs4(u));
     }
@@ -63,10 +69,10 @@ inline QString clean(const QString &raw)
 }
 
 // "name (a1b2c3)", or just "a1b2c3" when the peer set no name. The short id keeps two "Alice"s apart.
-inline QString label(const QString &rawName, const QString &peerId)
+inline QString label(const QString &rawName, const QString &peerId, int idChars = 6)
 {
     const QString name = clean(rawName);
-    const QString id = peerId.left(6);
+    const QString id = peerId.left(idChars);
     return name.isEmpty() ? id : name + QStringLiteral(" (") + id + QLatin1Char(')');
 }
 

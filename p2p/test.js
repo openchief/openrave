@@ -44,6 +44,7 @@ async function main () {
   const alice = sidecar('A')
   const sam = sidecar('S')
   const tom = sidecar('T')
+  const una = sidecar('U')
 
   alice.send({ type: 'join', code: 'not-a-code' })
   assert((await alice.next('error')).message.includes('3 words'), 'bad code accepted')
@@ -118,9 +119,21 @@ async function main () {
   host.send({ type: 'leave' })
   for (const m of await gone) assert(m.name === 'Hana', 'name on peer-left')
 
+  // Una asks Alice and Sam; Alice declines and Sam allows at the same moment. Whichever wins,
+  // Una's sidecar must survive the late answer (it used to crash on a null guest).
+  una.send({ type: 'join', code: created.code, name: 'Una' })
+  const [reqUa, reqUs] = await Promise.all([alice.next('join-request'), sam.next('join-request')])
+  const outcome = Promise.race([una.next('joined'), una.next('error')])
+  alice.send({ type: 'approve', id: reqUa.id, allow: false })
+  sam.send({ type: 'approve', id: reqUs.id, allow: true })
+  console.log('Una:', (await outcome).type)
+  una.send({ type: 'join', code: 'not-a-code' })
+  const alive = await Promise.race([una.next('error'), new Promise((resolve) => setTimeout(() => resolve(null), 5000))])
+  assert(alive !== null, "Una's sidecar died after a deny and an approve raced")
+
   console.log('PASS')
   clearTimeout(timer)
-  for (const m of [alice, sam, tom]) m.kill()
+  for (const m of [alice, sam, tom, una]) m.kill()
 }
 
 main().catch((err) => { console.error('FAIL:', err.message); process.exit(1) })

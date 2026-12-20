@@ -1,6 +1,8 @@
 #include "P2PBridge.h"
 #include "PeerName.h"
 
+#include <algorithm>
+
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
@@ -24,9 +26,11 @@ QString p2pDir()
 #else
     const QString bundled = QCoreApplication::applicationDirPath() + QStringLiteral("/p2p");
 #endif
-    if (QFileInfo::exists(bundled + QStringLiteral("/index.js")))
-        return QDir(bundled).absolutePath();
-    return QStringLiteral(OPENRAVE_P2P_DIR);
+#ifndef NDEBUG
+    if (!QFileInfo::exists(bundled + QStringLiteral("/index.js")))
+        return QStringLiteral(OPENRAVE_P2P_DIR); // dev builds run it from the source tree
+#endif
+    return QDir(bundled).absolutePath(); // release builds never run code from outside the app
 }
 
 // The native Bare binary npm installed for this platform (node_modules/.bin/bare is a Node wrapper).
@@ -79,18 +83,30 @@ P2PBridge::P2PBridge(QObject *parent)
         emit errorOccurred(tr("P2P core failed to start: %1").arg(m_proc.errorString()));
     });
     connect(&m_proc, &QProcess::finished, this, [this] {
+        m_leaveKill.stop();
         m_code.clear();
         m_peers.clear();
-        m_outbox.clear();
-        setState(QStringLiteral("idle"));
         emit peersChanged();
         if (m_leaving) {
             // Leaving a room = a fresh sidecar: no room state, a new identity, ready to create or join again.
+            // A Create/Join clicked during the leave waits in the outbox and keeps its state.
             m_leaving = false;
+            if (m_outbox.isEmpty())
+                setState(QStringLiteral("idle"));
             startSidecar();
         } else {
-            emit errorOccurred(tr("P2P core stopped"));
+            // Crashed or exited on its own. The next action starts a new one (see send()).
+            m_outbox.clear();
+            setState(QStringLiteral("idle"));
+            emit errorOccurred(tr("P2P core stopped; it restarts on your next action"));
         }
+    });
+
+    m_leaveKill.setSingleShot(true);
+    m_leaveKill.setInterval(4000); // the sidecar gives up on a clean leave after 3 s
+    connect(&m_leaveKill, &QTimer::timeout, this, [this] {
+        if (m_leaving)
+            m_proc.kill(); // still not gone: stop it so the UI never hangs
     });
 
     startSidecar();
@@ -103,6 +119,8 @@ void P2PBridge::startSidecar()
     if (bare.isEmpty()) {
         // Deferred so QML has connected its handlers by the time this fires.
         QTimer::singleShot(0, this, [this, dir] {
+            m_outbox.clear();
+            setState(QStringLiteral("idle"));
             emit errorOccurred(tr("Bare runtime not found in %1/node_modules (run npm install in p2p/)").arg(dir));
         });
         return;
@@ -118,9 +136,10 @@ P2PBridge::~P2PBridge()
     if (m_proc.state() == QProcess::NotRunning)
         return;
     m_proc.closeWriteChannel(); // sidecar leaves the swarm cleanly on stdin EOF
-    if (!m_proc.waitForFinished(3000)) {
+    // Short, so quitting never freezes the window; peers see the link drop either way.
+    if (!m_proc.waitForFinished(1000)) {
         m_proc.kill();
-        m_proc.waitForFinished(1000);
+        m_proc.waitForFinished(500);
     }
 }
 
@@ -141,12 +160,10 @@ void P2PBridge::leave()
     if (m_proc.state() == QProcess::NotRunning || m_leaving)
         return;
     m_leaving = true;
-    send({{"type", "leave"}}); // the sidecar leaves the swarm and exits; finished() starts a new one
-    // The sidecar gives up on a clean leave after 3 s; if it still hasn't exited, stop it so the UI never hangs.
-    QTimer::singleShot(4000, this, [this] {
-        if (m_leaving)
-            m_proc.kill();
-    });
+    m_outbox.clear();
+    // Written directly: send() holds commands back while leaving. The sidecar exits; finished() starts a new one.
+    m_proc.write(QJsonDocument(QJsonObject{{"type", "leave"}}).toJson(QJsonDocument::Compact) + '\n');
+    m_leaveKill.start();
 }
 
 void P2PBridge::approve(const QString &id, bool allow)
@@ -162,6 +179,10 @@ void P2PBridge::sendChat(const QString &text)
 void P2PBridge::send(const QJsonObject &msg)
 {
     const QByteArray line = QJsonDocument(msg).toJson(QJsonDocument::Compact) + '\n';
+    if (m_leaving) { // the old sidecar is on its way out: this goes to the next one
+        m_outbox += line;
+        return;
+    }
     switch (m_proc.state()) {
     case QProcess::Running:
         m_proc.write(line);
@@ -169,9 +190,9 @@ void P2PBridge::send(const QJsonObject &msg)
     case QProcess::Starting: // e.g. a quick Create right after Disconnect
         m_outbox += line;
         break;
-    case QProcess::NotRunning:
-        setState(QStringLiteral("idle"));
-        emit errorOccurred(tr("P2P core is not running"));
+    case QProcess::NotRunning: // crashed earlier: start a new one and send this once it's up
+        m_outbox += line;
+        startSidecar();
         break;
     }
 }
@@ -194,7 +215,10 @@ void P2PBridge::handle(const QJsonObject &msg)
         const QString id = msg.value("id").toString();
         if (id.isEmpty() || m_peers.contains(id))
             return;
-        const QString label = PeerName::label(msg.value("name").toString(), id);
+        QString label = PeerName::label(msg.value("name").toString(), id);
+        // Someone already looks exactly like this (same name, same 6-char id): show more of the key.
+        if (std::find(m_peers.cbegin(), m_peers.cend(), label) != m_peers.cend())
+            label = PeerName::label(msg.value("name").toString(), id, 12);
         m_peers.insert(id, label);
         emit peersChanged();
         emit peerJoined(label);
@@ -206,8 +230,9 @@ void P2PBridge::handle(const QJsonObject &msg)
         emit peerLeft(label);
     } else if (type == "message") {
         const QJsonObject data = msg.value("data").toObject();
+        const QString from = msg.value("from").toString();
         if (data.value("type").toString() == "chat")
-            emit chatReceived(PeerName::label(msg.value("name").toString(), msg.value("from").toString()),
+            emit chatReceived(m_peers.value(from, PeerName::label(msg.value("name").toString(), from)),
                               data.value("text").toString().left(MaxChatLength));
     } else if (type == "error") {
         if (m_state != "inRoom")

@@ -3,6 +3,7 @@
 #include <QJsonObject>
 #include <QObject>
 #include <QProcess>
+#include <QTimer>
 #include <QHash>
 #include <QtQml/qqmlregistration.h>
 
@@ -17,7 +18,7 @@ class P2PBridge : public QObject
     Q_PROPERTY(QString code READ code NOTIFY stateChanged)
     Q_PROPERTY(int peerCount READ peerCount NOTIFY peersChanged)
     // Our display name, sent with join requests and chat (peers clean it; see PeerName.h)
-    Q_PROPERTY(QString username MEMBER m_username)
+    Q_PROPERTY(QString username MEMBER m_username NOTIFY usernameChanged)
 
 public:
     explicit P2PBridge(QObject *parent = nullptr);
@@ -35,6 +36,7 @@ public:
 
 signals:
     void stateChanged();
+    void usernameChanged();
     void peersChanged();
     // label is "name (a1b2c3)" or "a1b2c3", already cleaned for display
     void joinRequest(const QString &id, const QString &label);
@@ -57,6 +59,7 @@ private:
     QHash<QString, QString> m_peers; // id -> display label
     QString m_username;
     bool m_leaving = false;
+    QTimer m_leaveKill;
     QByteArray m_outbox; // commands written while the sidecar is still starting
     static constexpr int MaxChatLength = 4000; // characters shown per chat message
 };
