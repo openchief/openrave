@@ -53,7 +53,12 @@ ApplicationWindow {
         onPeerJoined: (label) => chatModel.append({ kind: "system", who: "", body: qsTr("%1 connected").arg(label) })
         onPeerLeft: (label) => chatModel.append({ kind: "system", who: "", body: qsTr("%1 disconnected").arg(label) })
         onErrorOccurred: (message) => roomDialog.error = message
-        onStateChanged: if (state === "inRoom" && code === "") roomDialog.close()
+        onStateChanged: {
+            if (state === "inRoom" && roomDialog.joining) roomDialog.close() // guests land in the chat
+            if (state !== "joining") roomDialog.joining = false
+            if (state === "idle") chatModel.clear() // left the room
+        }
+        onJoinRequestClosed: (id) => { if (approveDialog.peerId === id) approveDialog.close() }
     }
 
     ListModel { id: chatModel }
@@ -250,6 +255,7 @@ ApplicationWindow {
     ThemedDialog {
         id: roomDialog
         property string error: ""
+        property bool joining: false // closes the dialog once the join succeeds
         width: Math.min(380, window.width - 32)
         title: p2p.state === "inRoom" ? qsTr("Your room") : qsTr("Join a room")
         onOpened: error = ""
@@ -258,14 +264,14 @@ ApplicationWindow {
             anchors.fill: parent
             spacing: 16
 
-            // Hosting: the code to share, on an olive tile
+            // In a room (host or guest): the code to share, on an olive tile, and Disconnect
             ColumnLayout {
                 visible: p2p.state === "inRoom"
                 Layout.fillWidth: true
                 spacing: 12
 
                 Label {
-                    text: p2p.code !== "" ? qsTr("Share this invite code") : qsTr("You're in the room.")
+                    text: qsTr("Share this invite code")
                     color: Theme.textTertiary
                 }
                 Rectangle {
@@ -292,6 +298,15 @@ ApplicationWindow {
                     text: qsTr("%n peer(s) connected", "", p2p.peerCount)
                     color: Theme.textTertiary
                 }
+                FlatButton {
+                    Layout.fillWidth: true
+                    Layout.topMargin: 8
+                    text: qsTr("Disconnect")
+                    onClicked: {
+                        p2p.leave()
+                        roomDialog.close()
+                    }
+                }
             }
 
             // Not in a room: invite code + Join, then "or", then Create
@@ -316,6 +331,7 @@ ApplicationWindow {
                     enabled: codeField.text.trim().length > 0
                     onClicked: {
                         roomDialog.error = ""
+                        roomDialog.joining = true
                         p2p.join(codeField.text)
                     }
                 }
@@ -363,7 +379,7 @@ ApplicationWindow {
 
             Label {
                 Layout.fillWidth: true
-                text: qsTr("Allow %1 into your room? Only allow people you invited.").arg(approveDialog.peerLabel)
+                text: qsTr("Allow %1 into the room? Everyone in the room gets this request and the first answer counts. Only allow people you know.").arg(approveDialog.peerLabel)
                 color: Theme.textSecondary
                 wrapMode: Text.Wrap
                 textFormat: Text.PlainText

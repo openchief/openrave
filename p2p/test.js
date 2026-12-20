@@ -1,4 +1,4 @@
-// Spawns sidecars and runs the invite flow over the real DHT: create, join by code, approve, deny, chat, leave.
+// Spawns sidecars and runs the invite flow over the real DHT: create, join by code, shared approval, deny, chat, leave.
 const { spawn } = require('bare-subprocess')
 const b4a = require('b4a')
 const Hyperswarm = require('hyperswarm')
@@ -41,28 +41,45 @@ async function main () {
   assert(invite.normalize('abandon-ability') === null && invite.normalize('abandon-ability-notaword') === null, 'reject')
 
   const host = sidecar('H')
-  const guest = sidecar('G')
-  const stranger = sidecar('S')
+  const alice = sidecar('A')
+  const sam = sidecar('S')
+  const tom = sidecar('T')
 
-  guest.send({ type: 'join', code: 'not-a-code' })
-  assert((await guest.next('error')).message.includes('3 words'), 'bad code accepted')
+  alice.send({ type: 'join', code: 'not-a-code' })
+  assert((await alice.next('error')).message.includes('3 words'), 'bad code accepted')
 
   host.send({ type: 'create', name: 'Hana' })
   const created = await host.next('created')
 
-  // Approved guest gets in.
-  guest.send({ type: 'join', code: created.code.toUpperCase().replace(/-/g, ' '), name: 'Alice' })
-  const req = await host.next('join-request')
-  assert(req.name === 'Alice', 'guest name not passed to host: ' + JSON.stringify(req))
-  host.send({ type: 'approve', id: req.id, allow: true })
-  const [, guestSaw, hostSaw] = await Promise.all([guest.next('joined'), guest.next('peer'), host.next('peer')])
-  assert(guestSaw.name === 'Hana' && hostSaw.name === 'Alice', 'names on peer events: ' + JSON.stringify([guestSaw, hostSaw]))
+  // The host lets Alice in. Alice typed the code loosely; she still learns the normalized code.
+  alice.send({ type: 'join', code: created.code.toUpperCase().replace(/-/g, ' '), name: 'Alice' })
+  const reqA = await host.next('join-request')
+  assert(reqA.name === 'Alice', 'guest name not passed: ' + JSON.stringify(reqA))
+  host.send({ type: 'approve', id: reqA.id, allow: true })
+  const [joinedA, aliceSaw, hostSaw] = await Promise.all([alice.next('joined'), alice.next('peer'), host.next('peer')])
+  assert(joinedA.code === created.code, 'guest should know the room code')
+  assert(aliceSaw.name === 'Hana' && hostSaw.name === 'Alice', 'names on peer events')
 
-  // Declined stranger stays out.
-  stranger.send({ type: 'join', code: created.code })
-  const req2 = await host.next('join-request')
-  host.send({ type: 'approve', id: req2.id, allow: false })
-  assert((await stranger.next('error')).message.includes('declined'), 'stranger not declined')
+  // Sam asks; everyone in the room gets the request. Alice (not the host) lets him in,
+  // and the host's open request closes by itself as Sam proves the secret.
+  sam.send({ type: 'join', code: created.code, name: 'Sam' })
+  const [reqSh, reqSa] = await Promise.all([host.next('join-request'), alice.next('join-request')])
+  assert(reqSh.name === 'Sam' && reqSa.name === 'Sam', 'everyone gets the request')
+  // Wait on everything before acting: these events can fire before an await placed after the send.
+  const samIn = Promise.all([sam.next('joined'), host.next('join-closed'), host.next('peer'), sam.next('peer')])
+  alice.send({ type: 'approve', id: reqSa.id, allow: true })
+  const [, closedAtHost, hostSawSam] = await samIn
+  assert(closedAtHost.id === reqSh.id && hostSawSam.id === reqSh.id, 'host request for Sam not resolved')
+  console.log('a guest approved a newcomer; the host was updated')
+
+  // Tom asks; the host declines; Tom is told and Alice's dialog closes.
+  tom.send({ type: 'join', code: created.code, name: 'Tom' })
+  const [reqTh] = await Promise.all([host.next('join-request'), alice.next('join-request')])
+  const tomOut = Promise.all([tom.next('error'), alice.next('join-closed')])
+  host.send({ type: 'approve', id: reqTh.id, allow: false })
+  const [tomErr, closedAtAlice] = await tomOut
+  assert(tomErr.message.includes('declined'), 'Tom not declined')
+  assert(closedAtAlice.id === reqTh.id, "Alice's request for Tom not closed")
 
   // Intruder knows the room topic (DHT nodes see it) but not the secret. It replays the proof it receives.
   const intruder = new Hyperswarm()
@@ -71,17 +88,17 @@ async function main () {
     intruder.on('connection', (conn) => {
       conn.on('error', () => {})
       conn.once('data', (chunk) => conn.write(chunk))
-      conn.on('close', () => { if (++closes === 2) resolve() })
+      conn.on('close', () => { if (++closes === 3) resolve() })
     })
   })
   intruder.join(b4a.from(created.topic, 'hex'), { server: false, client: true })
   await dropped
   await intruder.destroy()
-  const outsiders = new Set([b4a.toString(intruder.keyPair.publicKey, 'hex')])
-  const admitted = [...host.events, ...guest.events].filter((m) => m.type === 'peer').map((m) => m.id)
-  assert(admitted.length === 2 && !admitted.some((id) => outsiders.has(id)), 'outsider admitted: ' + admitted)
-  assert(!host.events.some((m) => m.type === 'peer' && m.id === req2.id), 'declined stranger admitted')
-  console.log('intruder and stranger kept out')
+  const members = [host, alice, sam]
+  const admitted = members.flatMap((m) => m.events).filter((m) => m.type === 'peer').map((m) => m.id)
+  const outsiders = new Set([b4a.toString(intruder.keyPair.publicKey, 'hex'), reqTh.id])
+  assert(admitted.length === 6 && !admitted.some((id) => outsiders.has(id)), 'wrong members: ' + admitted)
+  console.log('intruder and Tom kept out')
 
   // Split the command mid-character to check multi-byte text survives chunking.
   const cmd = b4a.from(JSON.stringify({ type: 'send', data: { type: 'chat', text: 'héllo ദ' } }) + '\n')
@@ -89,16 +106,15 @@ async function main () {
   host.raw(cmd.subarray(0, cut))
   await new Promise((resolve) => setTimeout(resolve, 50))
   host.raw(cmd.subarray(cut))
-  const got = await guest.next('message')
-  assert(got.data.text === 'héllo ദ', 'wrong message: ' + JSON.stringify(got))
+  for (const m of [alice, sam]) assert((await m.next('message')).data.text === 'héllo ദ', 'chat did not arrive intact')
 
   host.send({ type: 'leave' })
-  assert((await guest.next('peer-left')).name === 'Hana', 'name on peer-left')
+  assert((await alice.next('peer-left')).name === 'Hana', 'name on peer-left')
+  await sam.next('peer-left')
 
   console.log('PASS')
   clearTimeout(timer)
-  guest.kill()
-  stranger.kill()
+  for (const m of [alice, sam, tom]) m.kill()
 }
 
 main().catch((err) => { console.error('FAIL:', err.message); process.exit(1) })

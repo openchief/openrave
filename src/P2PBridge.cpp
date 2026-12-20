@@ -56,10 +56,20 @@ P2PBridge::P2PBridge(QObject *parent)
         m_peers.clear();
         setState(QStringLiteral("idle"));
         emit peersChanged();
-        if (!m_quitting)
+        if (m_leaving) {
+            // Leaving a room = a fresh sidecar: no room state, a new identity, ready to create or join again.
+            m_leaving = false;
+            startSidecar();
+        } else if (!m_quitting) {
             emit errorOccurred(tr("P2P core stopped"));
+        }
     });
 
+    startSidecar();
+}
+
+void P2PBridge::startSidecar()
+{
     const QString dir = p2pDir();
     const QString bare = bareBinary(dir);
     if (bare.isEmpty()) {
@@ -97,6 +107,14 @@ void P2PBridge::join(const QString &code)
     send({{"type", "join"}, {"code", code}, {"name", m_username}});
 }
 
+void P2PBridge::leave()
+{
+    if (m_proc.state() != QProcess::Running)
+        return;
+    m_leaving = true;
+    send({{"type", "leave"}}); // the sidecar leaves the swarm and exits; finished() starts a new one
+}
+
 void P2PBridge::approve(const QString &id, bool allow)
 {
     send({{"type", "approve"}, {"id", id}, {"allow", allow}});
@@ -125,7 +143,11 @@ void P2PBridge::handle(const QJsonObject &msg)
         setState(QStringLiteral("inRoom"));
         emit stateChanged(); // code changed even if state was already inRoom
     } else if (type == "joined") {
+        m_code = msg.value("code").toString(); // guests can share the code too
         setState(QStringLiteral("inRoom"));
+        emit stateChanged(); // code changed
+    } else if (type == "join-closed") {
+        emit joinRequestClosed(msg.value("id").toString());
     } else if (type == "join-request") {
         const QString id = msg.value("id").toString();
         emit joinRequest(id, PeerName::label(msg.value("name").toString(), id));

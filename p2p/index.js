@@ -2,13 +2,15 @@
 //
 // app -> core: {type:'create', name}            host a new room; answers 'created' with an invite code
 //              {type:'join', code, name}        ask the host behind an invite code to let us in
-//              {type:'approve', id, allow}      host's answer to a 'join-request'
+//              {type:'approve', id, allow}      our answer to a 'join-request' (any member may answer; first wins)
 //              {type:'send', data} | {type:'leave'}
-// core -> app: {type:'created', code, topic} | {type:'join-request', id, name} | {type:'joined', topic}
+// core -> app: {type:'created', code, topic} | {type:'joined', code, topic}
+//              {type:'join-request', id, name} | {type:'join-closed', id}  (answered elsewhere, or the guest gave up)
 //              {type:'peer', id, name} | {type:'peer-left', id, name} | {type:'message', from, data} | {type:'error', message}
 //
 // Wire (first line on every connection): {auth, name} from room members, {invite:1, name} from a guest with a code.
-// The host answers an approved guest with {secret}, or {denied:1}.
+// Every member listens on the invite topic, so a guest asks all of them at once. The first member to answer sends
+// {secret} or {denied:1}. A guest let in by one member proves the secret to the others on the links it already has.
 
 const Hyperswarm = require('hyperswarm')
 const crypto = require('hypercore-crypto')
@@ -19,17 +21,18 @@ const invite = require('./invite.js')
 
 const MAX_LINE = 64 * 1024
 const AUTH_TIMEOUT = 10000 // to send a valid first line
-const APPROVAL_TIMEOUT = 120000 // for the host's human to click Allow
-const FIND_HOST_TIMEOUT = 60000 // for a guest to reach a host
+const APPROVAL_TIMEOUT = 120000 // for someone in the room to click Allow
+const FIND_HOST_TIMEOUT = 60000 // for a guest to reach anyone in the room
 const AUTH_NS = b4a.from('openrave/room-auth/v1')
 const HEX64 = /^[0-9a-f]{64}$/
 
 const swarm = new Hyperswarm()
 const peers = new Map() // id hex -> member connection
-const pending = new Map() // id hex -> guest connection waiting for the host's approval
+const pending = new Map() // id hex -> guest connection waiting for our answer
+const asking = new Set() // guest side: connections to members we asked to let us in
 let roomSecret = null
-let hosting = false // true while our invite code is open
-let guest = null // { topic, timer } while we look for a host
+let inviteOpen = false // true once we're in a room: we answer join requests too
+let guest = null // { topic, code, timer } while we look for the room
 let myName = '' // our display name, sent in every first line
 
 const emit = (msg) => process.stdout.write(JSON.stringify(msg) + '\n')
@@ -70,8 +73,9 @@ function validProof (conn, auth) {
 
 swarm.on('connection', (conn, info) => {
   const id = hex(info.publicKey)
-  let state = 'new' // -> 'member', 'requesting' (host side) or 'asking' (guest side)
+  let state = 'new' // -> 'member', 'requesting' (we decide on them) or 'asking' (we asked them)
   let name = '' // the peer's display name from its first line; untrusted, the app cleans it
+  let theirAuth = null // a member's {auth} that arrived while we were still asking; checked once we hold the secret
   conn.on('error', () => {}) // close follows; nothing to recover
   let timer = setTimeout(() => conn.destroy(), AUTH_TIMEOUT)
 
@@ -83,34 +87,58 @@ swarm.on('connection', (conn, info) => {
     if (!known) emit({ type: 'peer', id, name })
   }
 
+  // Another member just let us in: prove the secret here too and check the proof this member sent us.
+  // Hyperswarm keeps one link per peer, so this link has to become the member link.
+  conn.upgrade = () => {
+    asking.delete(conn)
+    send(conn, { auth: hex(proof(conn.handshakeHash, conn.isInitiator)), name: myName })
+    if (validProof(conn, theirAuth)) conn.admit()
+    else conn.destroy()
+  }
+
   if (roomSecret) send(conn, { auth: hex(proof(conn.handshakeHash, conn.isInitiator)), name: myName })
   else if (guest) {
     send(conn, { invite: 1, name: myName })
     state = 'asking'
-    clearTimeout(guest.timer) // found a host; now we wait for its human
+    asking.add(conn)
+    clearTimeout(guest.timer) // found the room; now we wait for someone to answer
   } else return conn.destroy()
 
   onLines(conn, (msg) => {
-    if (state === 'member') return emit({ type: 'message', from: id, data: msg.data })
-    // Capped so a peer can't push huge strings through; the host's name arrives on its {auth} line.
+    if (state === 'member') {
+      if ('data' in msg) emit({ type: 'message', from: id, data: msg.data })
+      return
+    }
+    // Capped so a peer can't push huge strings through; members send theirs on the {auth} line.
     if (typeof msg.name === 'string') name = msg.name.slice(0, 64)
 
     if (state === 'asking') {
+      if (typeof msg.auth === 'string') theirAuth = msg.auth
       if (typeof msg.secret === 'string' && HEX64.test(msg.secret)) {
-        if (roomSecret) return conn.destroy() // another host already let us in (code collision)
+        if (roomSecret) return conn.destroy() // already let in by someone else
+        asking.delete(conn)
         conn.admit()
-        return enterRoom(msg.secret).then((topic) => emit({ type: 'joined', topic }))
+        const code = guest.code
+        const entered = enterRoom(msg.secret, code) // sets roomSecret before its first await
+        for (const other of [...asking]) other.upgrade()
+        return entered.then((topic) => emit({ type: 'joined', code, topic }))
       }
       if (msg.denied) {
         state = 'done'
         conn.destroy()
-        return stopLooking('the host declined your request')
+        return stopLooking('your request to join was declined')
       }
-      return // ignore the host's {auth}: we can't check it without the secret
+      return
     }
 
+    // A guest we were deciding on got in through another member and now proves the secret to us.
+    if (state === 'requesting' && validProof(conn, msg.auth)) {
+      pending.delete(id)
+      emit({ type: 'join-closed', id })
+      return conn.admit()
+    }
     if (state === 'new' && roomSecret && validProof(conn, msg.auth)) return conn.admit()
-    if (state === 'new' && hosting && msg.invite) {
+    if (state === 'new' && inviteOpen && msg.invite) {
       state = 'requesting'
       clearTimeout(timer)
       timer = setTimeout(() => conn.destroy(), APPROVAL_TIMEOUT)
@@ -122,44 +150,56 @@ swarm.on('connection', (conn, info) => {
 
   conn.on('close', () => {
     clearTimeout(timer)
-    if (pending.get(id) === conn) pending.delete(id)
-    if (state === 'asking') return stopLooking('the host did not answer')
+    if (pending.get(id) === conn) {
+      pending.delete(id)
+      emit({ type: 'join-closed', id })
+    }
+    if (state === 'asking') {
+      asking.delete(conn)
+      if (asking.size === 0) stopLooking('nobody in the room answered')
+      return
+    }
     if (state !== 'member' || peers.get(id) !== conn) return // never admitted, or replaced by a newer connection
     peers.delete(id)
     emit({ type: 'peer-left', id, name })
   })
 })
 
-// Joins the room topic once we hold the secret.
+// Joins the room topic once we hold the secret, then opens the invite code so we can answer join requests too.
 // shortcut: mesh (server+client), not the host star from idea.md §8; switch in Phase 1
-async function enterRoom (secretHex) {
+async function enterRoom (secretHex, code) {
   roomSecret = b4a.from(secretHex, 'hex')
   const topic = crypto.discoveryKey(roomSecret) // hashed, so DHT nodes never see the secret
-  if (guest) {
-    clearTimeout(guest.timer)
-    swarm.leave(guest.topic).catch(() => {})
-    guest = null
+  const wasGuest = guest
+  guest = null
+  if (wasGuest) {
+    clearTimeout(wasGuest.timer)
+    await swarm.leave(wasGuest.topic).catch(() => {}) // rejoined below as a server
   }
   await swarm.join(topic, { server: true, client: true }).flushed()
+  inviteOpen = true
+  // Announced before we report the room, so a code shared right away already finds us.
+  await swarm.join(invite.topic(code), { server: true, client: false }).flushed()
   return hex(topic)
 }
 
 async function create (name) {
-  setName(name)
   if (roomSecret || guest) throw new Error('already in a room')
-  const topic = await enterRoom(hex(crypto.randomBytes(32)))
+  setName(name)
   const code = invite.generate()
-  hosting = true
-  await swarm.join(invite.topic(code), { server: true, client: false }).flushed()
+  const topic = await enterRoom(hex(crypto.randomBytes(32)), code)
   emit({ type: 'created', code, topic })
 }
 
-// Guest gives up on an invite code: stop looking and let the app try again.
+// Guest gives up on an invite code: stop looking, drop every open request, and let the app try again.
 function stopLooking (message) {
   if (!guest) return
-  clearTimeout(guest.timer)
-  swarm.leave(guest.topic).catch(() => {})
+  const { topic, timer } = guest
   guest = null
+  clearTimeout(timer)
+  swarm.leave(topic).catch(() => {})
+  for (const conn of [...asking]) conn.destroy() // their join dialogs close too
+  asking.clear()
   emit({ type: 'error', message })
 }
 
@@ -173,7 +213,7 @@ function join (input, name) {
   if (!code) throw new Error('an invite code is 3 words, like purple-falcon-river')
   const topic = invite.topic(code)
   setName(name)
-  guest = { topic, timer: setTimeout(() => stopLooking('no host found for that code'), FIND_HOST_TIMEOUT) }
+  guest = { topic, code, timer: setTimeout(() => stopLooking('no room found for that code'), FIND_HOST_TIMEOUT) }
   swarm.join(topic, { server: false, client: true })
 }
 
@@ -185,7 +225,7 @@ function approve (id, allow) {
     send(conn, { denied: 1 })
     return conn.end()
   }
-  send(conn, { secret: hex(roomSecret) }) // over the Noise session, to the key the host just approved
+  send(conn, { secret: hex(roomSecret) }) // over the Noise session, to the key we just approved
   conn.admit()
 }
 
