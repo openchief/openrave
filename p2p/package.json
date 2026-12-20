@@ -1,0 +1,27 @@
+{
+  "name": "openrave-p2p",
+  "version": "0.0.1",
+  "private": true,
+  "main": "index.js",
+  "imports": {
+    "process": {
+      "bare": "bare-process",
+      "default": "process"
+    }
+  },
+  "scripts": {
+    "start": "bare index.js",
+    "test": "bare test.js"
+  },
+  "dependencies": {
+    "b4a": "^1.9.1",
+    "bare-process": "^4.5.1",
+    "hypercore-crypto": "^3.7.0",
+    "hyperswarm": "^4.17.2",
+    "sodium-universal": "^5.0.1"
+  },
+  "devDependencies": {
+    "bare": "^1.40.2",
+    "bare-subprocess": "^6.2.3"
+  }
+}

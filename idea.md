@@ -1,4 +1,4 @@
-# WatchParty — P2P Watch Party App
+# OpenRave — P2P Watch Party App
 
 > Watch videos in sync with friends anywhere in the world. No accounts, no servers, no cloud uploads. Peers connect directly using the Holepunch P2P stack, torrents and video are handled by best-in-class tools, and invites are as simple as reading out `472-purple-falcon-river`.
 
@@ -25,7 +25,7 @@
 - **Hyperdrive relay fallback:** peers who can't torrent (iOS, blocked networks) stream the file from the host over P2P.
 - **Invites, three ways:**
   1. **Short code** (`472-purple-falcon-river`), read aloud or texted, secured with PAKE
-  2. **Full link** (`watchparty://join/<hex>`), tap to join
+  2. **Full link** (`openrave://join/<hex>`), tap to join
   3. **Saved contacts**, reconnect by public key, no code needed
 - **Ready check and buffering coordination:** start only when everyone has buffered; pause all if anyone stalls.
 - **Later:** voice chat, subtitles sync, reactions.
@@ -96,12 +96,12 @@ No server address is shipped in the app. Peers meet in the global HyperDHT.
 
 | Topic | Derived from | Purpose | Lifetime |
 |---|---|---|---|
-| Invite topic | `hash("watchparty/invite/v1:" + nameplate)` (public part of the code only, see §6.1) | Guest finds host to run PAKE | Minutes |
+| Invite topic | `hash("openrave/invite/v1:" + nameplate)` (public part of the code only, see §6.1) | Guest finds host to run PAKE | Minutes |
 | Room topic | `discoveryKey(roomSecret)` | Party members find each other | Duration of party |
 | — | Peer public key | Saved contacts dial directly (`dht.connect`) | Permanent |
 
 - Always **hash secrets** before using them as topics (DHT nodes see topics).
-- Always **namespace** topics with `watchparty/…`.
+- Always **namespace** topics with `openrave/…`.
 - **A topic is not a password.** Authenticate after connecting.
 
 ---
@@ -160,7 +160,7 @@ both join room topic → watch party
 - Guest uses a `done` flag: accepts exactly **one** host, drops others (handles code collisions).
 
 ### 6.3 Full link (fallback, no server, no PAKE)
-`watchparty://join/<roomSecret-hex>`: register the URL scheme so the link opens the app directly.
+`openrave://join/<roomSecret-hex>`: register the URL scheme so the link opens the app directly.
 
 ### 6.4 Saved contacts
 After the first party, store each other's public key. Each app listens on its own key pair; reconnect with `dht.connect(publicKey)`.
@@ -194,7 +194,7 @@ After the first party, store each other's public key. Each app listens on its ow
 
 **Model:** host-authoritative, star topology (guests connect to host).
 
-### Messages (over a Protomux channel `watchparty/room/v1`)
+### Messages (over a Protomux channel `openrave/room/v1`)
 
 | Message | Direction | Payload |
 |---|---|---|
@@ -257,7 +257,7 @@ else              → speed 1.0
 ## 11. Project Layout
 
 ```
-watchparty/
+openrave/
 ├─ CMakeLists.txt
 ├─ src/
 │  ├─ main.cpp
