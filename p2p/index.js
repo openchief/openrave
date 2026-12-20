@@ -1,13 +1,13 @@
 // OpenRave P2P sidecar. Talks to the Qt app with JSON lines on stdin/stdout.
 //
-// app -> core: {type:'create'}                  host a new room; answers 'created' with an invite code
+// app -> core: {type:'create', name}            host a new room; answers 'created' with an invite code
 //              {type:'join', code, name}        ask the host behind an invite code to let us in
 //              {type:'approve', id, allow}      host's answer to a 'join-request'
 //              {type:'send', data} | {type:'leave'}
 // core -> app: {type:'created', code, topic} | {type:'join-request', id, name} | {type:'joined', topic}
-//              {type:'peer', id} | {type:'peer-left', id} | {type:'message', from, data} | {type:'error', message}
+//              {type:'peer', id, name} | {type:'peer-left', id, name} | {type:'message', from, data} | {type:'error', message}
 //
-// Wire (first line on every connection): {auth} from room members, {invite:1, name} from a guest with a code.
+// Wire (first line on every connection): {auth, name} from room members, {invite:1, name} from a guest with a code.
 // The host answers an approved guest with {secret}, or {denied:1}.
 
 const Hyperswarm = require('hyperswarm')
@@ -29,7 +29,8 @@ const peers = new Map() // id hex -> member connection
 const pending = new Map() // id hex -> guest connection waiting for the host's approval
 let roomSecret = null
 let hosting = false // true while our invite code is open
-let guest = null // { topic, timer, name } while we look for a host
+let guest = null // { topic, timer } while we look for a host
+let myName = '' // our display name, sent in every first line
 
 const emit = (msg) => process.stdout.write(JSON.stringify(msg) + '\n')
 const send = (conn, msg) => conn.write(JSON.stringify(msg) + '\n')
@@ -70,6 +71,7 @@ function validProof (conn, auth) {
 swarm.on('connection', (conn, info) => {
   const id = hex(info.publicKey)
   let state = 'new' // -> 'member', 'requesting' (host side) or 'asking' (guest side)
+  let name = '' // the peer's display name from its first line; untrusted, the app cleans it
   conn.on('error', () => {}) // close follows; nothing to recover
   let timer = setTimeout(() => conn.destroy(), AUTH_TIMEOUT)
 
@@ -78,18 +80,20 @@ swarm.on('connection', (conn, info) => {
     clearTimeout(timer)
     const known = peers.has(id) // reconnect while the old connection is still open
     peers.set(id, conn)
-    if (!known) emit({ type: 'peer', id })
+    if (!known) emit({ type: 'peer', id, name })
   }
 
-  if (roomSecret) send(conn, { auth: hex(proof(conn.handshakeHash, conn.isInitiator)) })
+  if (roomSecret) send(conn, { auth: hex(proof(conn.handshakeHash, conn.isInitiator)), name: myName })
   else if (guest) {
-    send(conn, { invite: 1, name: guest.name })
+    send(conn, { invite: 1, name: myName })
     state = 'asking'
     clearTimeout(guest.timer) // found a host; now we wait for its human
   } else return conn.destroy()
 
   onLines(conn, (msg) => {
     if (state === 'member') return emit({ type: 'message', from: id, data: msg.data })
+    // Capped so a peer can't push huge strings through; the host's name arrives on its {auth} line.
+    if (typeof msg.name === 'string') name = msg.name.slice(0, 64)
 
     if (state === 'asking') {
       if (typeof msg.secret === 'string' && HEX64.test(msg.secret)) {
@@ -111,8 +115,7 @@ swarm.on('connection', (conn, info) => {
       clearTimeout(timer)
       timer = setTimeout(() => conn.destroy(), APPROVAL_TIMEOUT)
       pending.set(id, conn)
-      // Display name is untrusted; the app cleans it. Capped here so a peer can't push huge strings through.
-      return emit({ type: 'join-request', id, name: typeof msg.name === 'string' ? msg.name.slice(0, 64) : '' })
+      return emit({ type: 'join-request', id, name })
     }
     conn.destroy()
   })
@@ -123,7 +126,7 @@ swarm.on('connection', (conn, info) => {
     if (state === 'asking') return stopLooking('the host did not answer')
     if (state !== 'member' || peers.get(id) !== conn) return // never admitted, or replaced by a newer connection
     peers.delete(id)
-    emit({ type: 'peer-left', id })
+    emit({ type: 'peer-left', id, name })
   })
 })
 
@@ -141,7 +144,8 @@ async function enterRoom (secretHex) {
   return hex(topic)
 }
 
-async function create () {
+async function create (name) {
+  setName(name)
   if (roomSecret || guest) throw new Error('already in a room')
   const topic = await enterRoom(hex(crypto.randomBytes(32)))
   const code = invite.generate()
@@ -159,12 +163,17 @@ function stopLooking (message) {
   emit({ type: 'error', message })
 }
 
+function setName (name) {
+  myName = typeof name === 'string' ? name.slice(0, 64) : ''
+}
+
 function join (input, name) {
   if (roomSecret || guest) throw new Error('already in a room')
   const code = invite.normalize(input)
   if (!code) throw new Error('an invite code is 3 words, like purple-falcon-river')
   const topic = invite.topic(code)
-  guest = { topic, name: typeof name === 'string' ? name.slice(0, 64) : '', timer: setTimeout(() => stopLooking('no host found for that code'), FIND_HOST_TIMEOUT) }
+  setName(name)
+  guest = { topic, timer: setTimeout(() => stopLooking('no host found for that code'), FIND_HOST_TIMEOUT) }
   swarm.join(topic, { server: false, client: true })
 }
 
@@ -182,7 +191,7 @@ function approve (id, allow) {
 
 async function handle (msg) {
   switch (msg.type) {
-    case 'create': return create()
+    case 'create': return create(msg.name)
     case 'join': return join(msg.code, msg.name)
     case 'approve': return approve(msg.id, msg.allow === true)
     case 'send': {

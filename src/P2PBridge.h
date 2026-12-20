@@ -3,7 +3,7 @@
 #include <QJsonObject>
 #include <QObject>
 #include <QProcess>
-#include <QSet>
+#include <QHash>
 #include <QtQml/qqmlregistration.h>
 
 // Runs the Bare P2P sidecar (p2p/index.js) and speaks its JSON-lines protocol on stdin/stdout.
@@ -38,6 +38,8 @@ signals:
     // label is "name (a1b2c3)" or "a1b2c3", already cleaned for display
     void joinRequest(const QString &id, const QString &label);
     void chatReceived(const QString &from, const QString &text);
+    void peerJoined(const QString &label);
+    void peerLeft(const QString &label);
     void errorOccurred(const QString &message);
 
 private:
@@ -48,7 +50,7 @@ private:
     QProcess m_proc;
     QString m_state = QStringLiteral("idle");
     QString m_code;
-    QSet<QString> m_peers;
+    QHash<QString, QString> m_peers; // id -> display label
     QString m_username;
     bool m_quitting = false;
 };

@@ -88,7 +88,7 @@ P2PBridge::~P2PBridge()
 void P2PBridge::create()
 {
     setState(QStringLiteral("creating"));
-    send({{"type", "create"}});
+    send({{"type", "create"}, {"name", m_username}});
 }
 
 void P2PBridge::join(const QString &code)
@@ -130,11 +130,19 @@ void P2PBridge::handle(const QJsonObject &msg)
         const QString id = msg.value("id").toString();
         emit joinRequest(id, PeerName::label(msg.value("name").toString(), id));
     } else if (type == "peer") {
-        m_peers.insert(msg.value("id").toString());
+        const QString id = msg.value("id").toString();
+        if (m_peers.contains(id))
+            return;
+        const QString label = PeerName::label(msg.value("name").toString(), id);
+        m_peers.insert(id, label);
         emit peersChanged();
+        emit peerJoined(label);
     } else if (type == "peer-left") {
-        m_peers.remove(msg.value("id").toString());
+        const QString label = m_peers.take(msg.value("id").toString());
+        if (label.isEmpty())
+            return;
         emit peersChanged();
+        emit peerLeft(label);
     } else if (type == "message") {
         const QJsonObject data = msg.value("data").toObject();
         if (data.value("type").toString() == "chat")

@@ -48,7 +48,10 @@ ApplicationWindow {
             approveDialog.peerLabel = label
             approveDialog.open()
         }
-        onChatReceived: (from, text) => chatModel.append({ who: from, body: text })
+        // kind: "me" (right bubble), "peer" (left bubble) or "system" (dim centered notice)
+        onChatReceived: (from, text) => chatModel.append({ kind: "peer", who: from, body: text })
+        onPeerJoined: (label) => chatModel.append({ kind: "system", who: "", body: qsTr("%1 connected").arg(label) })
+        onPeerLeft: (label) => chatModel.append({ kind: "system", who: "", body: qsTr("%1 disconnected").arg(label) })
         onErrorOccurred: (message) => roomDialog.error = message
         onStateChanged: if (state === "inRoom" && code === "") roomDialog.close()
     }
@@ -155,25 +158,65 @@ ApplicationWindow {
                     clip: true
                     spacing: 12
                     model: chatModel
-                    delegate: ColumnLayout {
+                    delegate: Item {
+                        id: row
+                        required property string kind
                         required property string who
                         required property string body
+                        readonly property bool mine: kind === "me"
+                        readonly property real maxBubble: width * 0.7
+
                         width: ListView.view.width
-                        spacing: 2
+                        height: kind === "system" ? notice.implicitHeight : bubbleColumn.implicitHeight
+
+                        // Connect / disconnect: dim, centered
                         Label {
-                            Layout.fillWidth: true
-                            text: who
+                            id: notice
+                            visible: row.kind === "system"
+                            width: parent.width
+                            horizontalAlignment: Text.AlignHCenter
+                            text: row.body
                             color: Theme.textTertiary
+                            opacity: 0.7
                             font.pixelSize: Theme.fontSmall
-                            wrapMode: Text.Wrap // long names wrap instead of running off the edge
+                            wrapMode: Text.Wrap
                             textFormat: Text.PlainText
                         }
-                        Label {
-                            Layout.fillWidth: true
-                            text: body
-                            color: Theme.textPrimary
-                            wrapMode: Text.Wrap
-                            textFormat: Text.PlainText // peer text: never render it as HTML
+
+                        // Messages: mine on the right (mint), others on the left (gray) with their name above
+                        Column {
+                            id: bubbleColumn
+                            visible: row.kind !== "system"
+                            anchors.right: row.mine ? parent.right : undefined
+                            anchors.left: row.mine ? undefined : parent.left
+                            spacing: 4
+
+                            Label {
+                                visible: !row.mine
+                                width: Math.min(implicitWidth, row.maxBubble)
+                                text: row.who
+                                color: Theme.textTertiary
+                                font.pixelSize: Theme.fontSmall
+                                wrapMode: Text.Wrap // long names wrap instead of running off the edge
+                                textFormat: Text.PlainText
+                            }
+                            Rectangle {
+                                anchors.right: row.mine ? parent.right : undefined
+                                width: message.width + 24
+                                height: message.implicitHeight + 16
+                                radius: Theme.radiusTile
+                                color: row.mine ? Theme.accent : Theme.control
+                                Label {
+                                    id: message
+                                    x: 12
+                                    y: 8
+                                    width: Math.min(implicitWidth, row.maxBubble - 24)
+                                    text: row.body
+                                    color: row.mine ? Theme.onAccent : Theme.textPrimary
+                                    wrapMode: Text.Wrap
+                                    textFormat: Text.PlainText // peer text: never render it as HTML
+                                }
+                            }
                         }
                     }
                     onCountChanged: positionViewAtEnd()
@@ -195,7 +238,7 @@ ApplicationWindow {
                         enabled: chatField.text.trim().length > 0 && p2p.peerCount > 0
                         onClicked: {
                             p2p.sendChat(chatField.text)
-                            chatModel.append({ who: settings.username !== "" ? qsTr("%1 (you)").arg(settings.username) : qsTr("you"), body: chatField.text })
+                            chatModel.append({ kind: "me", who: "", body: chatField.text })
                             chatField.clear()
                         }
                     }

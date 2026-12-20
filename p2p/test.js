@@ -47,7 +47,7 @@ async function main () {
   guest.send({ type: 'join', code: 'not-a-code' })
   assert((await guest.next('error')).message.includes('3 words'), 'bad code accepted')
 
-  host.send({ type: 'create' })
+  host.send({ type: 'create', name: 'Hana' })
   const created = await host.next('created')
 
   // Approved guest gets in.
@@ -55,7 +55,8 @@ async function main () {
   const req = await host.next('join-request')
   assert(req.name === 'Alice', 'guest name not passed to host: ' + JSON.stringify(req))
   host.send({ type: 'approve', id: req.id, allow: true })
-  await Promise.all([guest.next('joined'), guest.next('peer'), host.next('peer')])
+  const [, guestSaw, hostSaw] = await Promise.all([guest.next('joined'), guest.next('peer'), host.next('peer')])
+  assert(guestSaw.name === 'Hana' && hostSaw.name === 'Alice', 'names on peer events: ' + JSON.stringify([guestSaw, hostSaw]))
 
   // Declined stranger stays out.
   stranger.send({ type: 'join', code: created.code })
@@ -92,7 +93,7 @@ async function main () {
   assert(got.data.text === 'héllo ദ', 'wrong message: ' + JSON.stringify(got))
 
   host.send({ type: 'leave' })
-  await guest.next('peer-left')
+  assert((await guest.next('peer-left')).name === 'Hana', 'name on peer-left')
 
   console.log('PASS')
   clearTimeout(timer)
