@@ -75,3 +75,6 @@ node_modules/
 build/
 dist/
 dist-css/
+
+# Local notes (not shared)
+handover/
