@@ -216,7 +216,9 @@ A Seerr-like browser for **your own files**: search a movie or show, see its det
 - **Later:** TheTVDB as an optional TV/anime source (Seerr's pattern), not in v1.
 
 ### Storage
-SQLite through Qt SQL (`QSQLITE` ships with Qt, so no new dependency), at `QStandardPaths::AppDataLocation/library.db`.
+SQLite through Qt SQL (`QSQLITE` ships with Qt, so no new dependency), at `~/.openrave/library.db`.
+
+Everything OpenRave saves lives in one folder, **`~/.openrave`** (override with `OPENRAVE_HOME`), created readable only by the user: `config.ini` (settings, e.g. username) and `library.db`. Paths come from `src/AppHome.h`.
 
 ```sql
 CREATE TABLE titles (

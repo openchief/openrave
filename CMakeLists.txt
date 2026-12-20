@@ -19,7 +19,7 @@ qt_add_qml_module(openrave
         src/qml/ThemedDialog.qml
         src/qml/SettingsPage.qml
         src/qml/RoomPanel.qml
-    SOURCES src/P2PBridge.h src/P2PBridge.cpp
+    SOURCES src/P2PBridge.h src/P2PBridge.cpp src/AppHome.h
     RESOURCES src/qml/icons/door.svg src/qml/icons/gear.svg
 )
 

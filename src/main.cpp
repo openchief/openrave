@@ -1,3 +1,5 @@
+#include "AppHome.h"
+
 #include <QDirIterator>
 #include <QFontDatabase>
 #include <QGuiApplication>
@@ -9,7 +11,6 @@ int main(int argc, char *argv[])
 {
     QGuiApplication app(argc, argv);
     app.setApplicationName("OpenRave");
-    app.setOrganizationName("OpenRave"); // where QML Settings (username) are stored
 
     // The bundled UI font (Theme.fontFamily); without it Qt falls back to the system font.
     for (QDirIterator it(QStringLiteral(":/src/fonts"), {QStringLiteral("*.ttf")}); it.hasNext();) {
@@ -17,7 +18,12 @@ int main(int argc, char *argv[])
             qWarning("could not load font %s", qPrintable(it.filePath()));
     }
 
+    // Everything we save lives in ~/.openrave (or $OPENRAVE_HOME): config.ini now, library.db later.
+    if (!AppHome::ensure())
+        qWarning("could not create %s; settings won't be saved", qPrintable(AppHome::path()));
+
     QQmlApplicationEngine engine;
+    engine.setInitialProperties({{QStringLiteral("configFile"), QUrl::fromLocalFile(AppHome::configFile())}});
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed,
                      &app, [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
     engine.loadFromModule("OpenRave", "Main");

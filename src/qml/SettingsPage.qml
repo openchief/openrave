@@ -12,6 +12,7 @@ ColumnLayout {
     spacing: 24
     property bool active: false // true while Settings is the open page (it can be hidden under the room on mobile)
     onActiveChanged: if (active) nameField.text = username // a fresh open drops unsaved edits; hiding doesn't
+    Component.onCompleted: nameField.text = username // also when Settings is open from the start
 
     Label { text: qsTr("Settings"); color: Theme.textPrimary; font.pixelSize: Theme.fontTitle; font.weight: Font.DemiBold }
 

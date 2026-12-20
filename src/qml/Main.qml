@@ -44,8 +44,11 @@ ApplicationWindow {
     // Keyboard users land in the room when it opens, and back on its button when it closes.
     onRoomOpenChanged: roomOpen ? Qt.callLater(roomPanel.focusInput) : roomButton.forceActiveFocus()
 
+    required property url configFile // <OpenRave home>/config.ini, set by main.cpp
+
     Settings {
         id: settings
+        location: window.configFile
         property string username: ""
     }
 
