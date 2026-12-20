@@ -24,7 +24,7 @@
 - **Torrent sharing:** host pastes a magnet link; the torrent info is shared with the room; every peer downloads and streams it independently.
 - **Hyperdrive relay fallback:** peers who can't torrent (iOS, blocked networks) stream the file from the host over P2P.
 - **Invites, three ways:**
-  1. **Short code** (`question-tool-bubble`), read aloud or texted; the host approves each join (PAKE planned, §6.1)
+  1. **Short code** (`question-tool-bubble`), read aloud or texted; anyone already in the room can approve the join (PAKE planned, §6.1)
   2. **Full link** (`openrave://join/<hex>`), tap to join
   3. **Saved contacts**, reconnect by public key, no code needed
 - **Media library (Seerr-style):** search movies and TV shows (TMDB metadata, posters), map each title to a file on disk in a local SQLite database, and pick from **Available** titles when starting a party. See §7b.
@@ -98,7 +98,7 @@ No server address is shipped in the app. Peers meet in the global HyperDHT.
 
 | Topic | Derived from | Purpose | Lifetime |
 |---|---|---|---|
-| Invite topic | `BLAKE2b("openrave/invite/v1:" + code)` (§6.1) | Guest finds the host and asks to join | While the host keeps the room open |
+| Invite topic | `BLAKE2b("openrave/invite/v1:" + code)` (§6.1) | Guest finds the room's members and asks to join | While anyone is in the room |
 | Room topic | `discoveryKey(roomSecret)` | Party members find each other | Duration of party |
 | — | Peer public key | Saved contacts dial directly (`dht.connect`) | Permanent |
 
@@ -110,32 +110,39 @@ No server address is shipped in the app. Peers meet in the global HyperDHT.
 
 ## 6. Invite System
 
-### 6.1 Short code + host approval (built, Phase 0)
+### 6.1 Short code + shared approval (built, Phase 0)
 
-The code finds the host; the **host's human decides** who gets in.
+The code finds the room; **anyone already in it decides** who gets in, like gather.town: everyone gets the request and the first answer counts.
 
 - **Format:** 3 words from the BIP39 English wordlist joined by `-`, e.g. `question-tool-bubble`. 2048³ ≈ 8.6 billion codes (**33 bits**: 11 bits per word).
 - **Generation:** CSPRNG; each word is 2 random bytes masked to 11 bits, which is uniform because 65536 is a multiple of 2048.
 - **Typing:** case-insensitive, and spaces, `-`, `_` or `.` all work between words. Anything that isn't exactly 3 known words is rejected before touching the network.
+- **Sharing:** every member sees the code (room panel), not just the creator.
 - **Code:** `p2p/invite.js`; wordlist `p2p/wordlist.js` (official `bitcoin/bips` list, SHA-256 `2f5eed53…24dbda`).
 
 ```
-Host                                                    Guest
-create: random 32-byte roomSecret, join room topic
-generate "question-tool-bubble"
-invite topic = BLAKE2b(ns + code) → join as server      types code → normalize → same topic → join as client
-          ◄════ DHT lookup + hole punch + Noise ════►
-          ◄──────────── {invite: 1} ──────────────      guest's first line
-host app: "Someone wants to join. Allow?"
+Members (host and guests alike)                         New guest
+every member: join invite topic = BLAKE2b(ns + code)    types code → normalize → same topic → join as client
+as a server, once inside the room
+          ◄════ DHT lookup + hole punch + Noise ════►   one link to each member it finds
+          ◄──────────── {invite: 1, name} ─────────     same first line to every member
+each member's app: "Someone wants to join. Allow?"
+first member to answer:
           ─────────── {secret} or {denied: 1} ──────►   over the Noise session, to the approved key
-guest joins the room topic; the host link becomes a member link
+allowed:  guest proves the secret to the other members on the links it already has ({auth});
+          their dialogs close (join-closed) and those links become member links
+denied:   guest closes every link; every member's dialog closes
 ```
 
-> **Why approval, not just the code?** DHT nodes see the invite topic, and 33 bits can be brute-forced offline from an observed announce in minutes. So the code is a **locator, not a password**: finding the host only earns a join request, and nothing secret is sent until the host clicks Allow.
+- **Why the guest reuses its links:** Hyperswarm keeps one link per peer, so the link a guest used to ask a member must become its member link; a second connection would not open.
+- **Any member can decline**, and a decline ends the request for everyone.
+
+> **Why approval, not just the code?** DHT nodes see the invite topic, and 33 bits can be brute-forced offline from an observed announce in minutes. So the code is a **locator, not a password**: finding the room only earns a join request, and nothing secret is sent until someone in the room clicks Allow.
 
 **Known limits (fixed by the Phase 3 upgrade below):**
-- The host can't tell a brute-forcer from the friend they invited; the dialog only shows the first 8 hex characters of the peer's key. Approve only when you expect someone.
-- The host app shows one request at a time; a second simultaneous request replaces the first, which then expires (§6.2).
+- No one can tell a brute-forcer from the friend who was invited; the dialog shows the requester's self-chosen name and the first 6 hex characters of their key. Approve only when you expect someone.
+- Shared approval means the most trusting member decides; a room can't yet require the creator's approval.
+- Each app shows one request at a time; a second simultaneous request replaces the first, which another member can still answer or which then expires (§6.2).
 
 ### 6.1b PAKE upgrade (planned, Phase 3)
 
@@ -151,13 +158,13 @@ Make the code itself prove the guest is the invited friend, so approval becomes 
 
 | Setting | Value | Status |
 |---|---|---|
-| `approve` | always on | **Built.** Host prompt: "Someone wants to join. Allow?" |
+| `approve` | always on, shared | **Built.** Every member gets "Someone wants to join. Allow?"; the first answer counts and the others' dialogs close. |
 | Approval timeout | 120 s | **Built.** An unanswered request is dropped. |
-| Find-host timeout | 60 s | **Built.** Guest gives up with "no host found for that code" and can retry. |
-| `done` flag | — | **Built.** Guest accepts the first host that sends a secret and drops the others. |
-| `maxGuests` | 8 | Planned. Multi-use code for group parties (today the code stays open while the host is in the room). |
-| `maxFailures` | 3 | Planned with PAKE. Too many wrong attempts → code closed, host warned. |
-| `ttl` | 15 min | Planned. Code expires; host stops announcing. |
+| Find-room timeout | 60 s | **Built.** Guest gives up with "no room found for that code" and can retry. |
+| `done` flag | — | **Built.** Guest accepts the first member that sends a secret and upgrades its other links to member links. |
+| `maxGuests` | 8 | Planned. Multi-use code for group parties (today the code stays open while anyone is in the room). |
+| `maxFailures` | 3 | Planned with PAKE. Too many wrong attempts → code closed, room warned. |
+| `ttl` | 15 min | Planned. Code expires; members stop announcing. |
 
 ### 6.3 Full link (fallback, no server, no PAKE)
 `openrave://join/<roomSecret-hex>`: register the URL scheme so the link opens the app directly.
@@ -265,9 +272,11 @@ Every connection starts with one JSON line before any room traffic. Today the wh
 
 | First line | Sent by | Meaning |
 |---|---|---|
-| `{auth}` | room member | `BLAKE2b(key = roomSecret, "openrave/room-auth/v1" ‖ handshakeHash ‖ role)`. The receiver checks it in constant time against the other role, so echoing a proof back fails. Wrong or missing within 10 s → dropped. |
-| `{invite: 1}` | guest with a code | Asks to join; becomes a join request on the host (§6.1). |
-| `{secret}` / `{denied: 1}` | host → guest | The host's answer to an invite. |
+| `{auth, name}` | room member | `BLAKE2b(key = roomSecret, "openrave/room-auth/v1" ‖ handshakeHash ‖ role)`. The receiver checks it in constant time against the other role, so echoing a proof back fails. Wrong or missing within 10 s → dropped. |
+| `{invite: 1, name}` | guest with a code | Asks to join; becomes a join request on every member it reaches (§6.1). |
+| `{secret}` / `{denied: 1}` | member → guest | The first member's answer to an invite. |
+
+`name` is a self-chosen display name (≤ 24 characters). It is untrusted: the app strips control and invisible formatting characters before showing it as `name (a1b2c3)` (`src/PeerName.h`, unit-tested).
 
 ### Messages (over a Protomux channel `openrave/room/v1`)
 
@@ -314,7 +323,7 @@ else              → speed 1.0
 ## 9. Security & Privacy
 
 - **Encryption:** all P2P traffic is Noise-encrypted end to end (Hyperswarm).
-- **Authorization:** room members must prove the room secret on every connection (keyed BLAKE2b over the handshake hash, bound to the connection role; built, §8). Short codes: host approval (built), PAKE planned (§6.1b). Later: the host keeps an allowlist of guest public keys.
+- **Authorization:** room members must prove the room secret on every connection (keyed BLAKE2b over the handshake hash, bound to the connection role; built, §8). Short codes: shared approval by any member (built), PAKE planned (§6.1b). Later: the host keeps an allowlist of guest public keys.
 - **IP exposure:** peers in a swarm see each other's IP; torrent swarms see your IP. Disclose this in the app.
 - **qBittorrent Web UI:** keep it bound to `127.0.0.1`; store credentials securely (OS keychain).
 - **Local IPC:** authenticate local sockets with a random token passed at launch (especially TCP on Windows).
@@ -364,7 +373,7 @@ openrave/
 
 | Phase | Deliverable |
 |---|---|
-| **0. Spike** ✅ | Bare sidecar + Qt `P2PBridge`, room button, invite codes with host approval, room-secret auth, plain-text chat. Tested with two instances on one machine; **still to prove:** two different networks |
+| **0. Spike** ✅ | Bare sidecar + Qt `P2PBridge`, room dock (Ctrl/⌘+B), invite codes with shared approval, room-secret auth, usernames, chat. Tested with several instances on one machine; **still to prove:** two different networks |
 | **1. Sync MVP** | Desktop: room via full link, mpv control, synced playback of local files, chat |
 | **1b. Media library** | TMDB search and title pages, map files to titles in SQLite, Available list, `title` message with local-copy match |
 | **2. Torrents** | qBittorrent integration, torrent sharing, ready check, download-edge guard |
