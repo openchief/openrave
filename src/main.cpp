@@ -7,6 +7,7 @@ int main(int argc, char *argv[])
 {
     QGuiApplication app(argc, argv);
     app.setApplicationName("OpenRave");
+    app.setOrganizationName("OpenRave"); // where QML Settings (username) are stored
 
     QQmlApplicationEngine engine;
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed,

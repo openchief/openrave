@@ -1,3 +1,4 @@
+import QtCore
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
@@ -14,6 +15,12 @@ ApplicationWindow {
     title: "OpenRave"
 
     readonly property real vw: width / 100
+    property bool showSettings: false
+
+    Settings {
+        id: settings
+        property string username: ""
+    }
 
     color: Theme.page
     font.family: Theme.fontFamily
@@ -35,8 +42,10 @@ ApplicationWindow {
 
     P2PBridge {
         id: p2p
-        onJoinRequest: (id) => {
+        username: settings.username
+        onJoinRequest: (id, label) => {
             approveDialog.peerId = id
+            approveDialog.peerLabel = label
             approveDialog.open()
         }
         onChatReceived: (from, text) => chatModel.append({ who: from, body: text })
@@ -83,6 +92,15 @@ ApplicationWindow {
                 }
 
                 IconButton {
+                    large: true
+                    icon.source: "icons/gear.svg" // Phosphor "gear" (regular)
+                    Accessible.name: qsTr("Settings")
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Settings")
+                    onClicked: window.showSettings = !window.showSettings
+                }
+
+                IconButton {
                     id: roomButton
                     large: true
                     icon.source: "icons/door.svg" // Phosphor "door" (regular)
@@ -95,9 +113,22 @@ ApplicationWindow {
 
             Rectangle { Layout.fillWidth: true; height: 1; color: Theme.divider }
 
+            SettingsPage {
+                visible: window.showSettings
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.topMargin: 40
+                username: settings.username
+                onSaved: (name) => {
+                    settings.username = name
+                    window.showSettings = false
+                }
+                onClosed: window.showSettings = false
+            }
+
             // Not in a room yet
             ColumnLayout {
-                visible: p2p.state !== "inRoom"
+                visible: !window.showSettings && p2p.state !== "inRoom"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 Layout.topMargin: 40
@@ -110,7 +141,7 @@ ApplicationWindow {
 
             // In a room: chat
             ColumnLayout {
-                visible: p2p.state === "inRoom"
+                visible: !window.showSettings && p2p.state === "inRoom"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 Layout.topMargin: 40
@@ -129,7 +160,14 @@ ApplicationWindow {
                         required property string body
                         width: ListView.view.width
                         spacing: 2
-                        Label { text: who; color: Theme.textTertiary; font.pixelSize: Theme.fontSmall; textFormat: Text.PlainText }
+                        Label {
+                            Layout.fillWidth: true
+                            text: who
+                            color: Theme.textTertiary
+                            font.pixelSize: Theme.fontSmall
+                            wrapMode: Text.Wrap // long names wrap instead of running off the edge
+                            textFormat: Text.PlainText
+                        }
                         Label {
                             Layout.fillWidth: true
                             text: body
@@ -157,7 +195,7 @@ ApplicationWindow {
                         enabled: chatField.text.trim().length > 0 && p2p.peerCount > 0
                         onClicked: {
                             p2p.sendChat(chatField.text)
-                            chatModel.append({ who: qsTr("you"), body: chatField.text })
+                            chatModel.append({ who: settings.username !== "" ? qsTr("%1 (you)").arg(settings.username) : qsTr("you"), body: chatField.text })
                             chatField.clear()
                         }
                     }
@@ -271,6 +309,7 @@ ApplicationWindow {
     ThemedDialog {
         id: approveDialog
         property string peerId: ""
+        property string peerLabel: ""
         width: Math.min(380, window.width - 32)
         closePolicy: Popup.NoAutoClose // an answer is required; the sidecar times out unanswered requests
         title: qsTr("Someone wants to join")
@@ -281,9 +320,10 @@ ApplicationWindow {
 
             Label {
                 Layout.fillWidth: true
-                text: qsTr("Allow peer %1… into your room? Only allow people you invited.").arg(approveDialog.peerId.slice(0, 8))
+                text: qsTr("Allow %1 into your room? Only allow people you invited.").arg(approveDialog.peerLabel)
                 color: Theme.textSecondary
                 wrapMode: Text.Wrap
+                textFormat: Text.PlainText
             }
 
             RowLayout {

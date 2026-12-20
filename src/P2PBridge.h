@@ -16,6 +16,8 @@ class P2PBridge : public QObject
     // Invite code while we host a room, empty otherwise
     Q_PROPERTY(QString code READ code NOTIFY stateChanged)
     Q_PROPERTY(int peerCount READ peerCount NOTIFY peersChanged)
+    // Our display name, sent with join requests and chat (peers clean it; see PeerName.h)
+    Q_PROPERTY(QString username MEMBER m_username)
 
 public:
     explicit P2PBridge(QObject *parent = nullptr);
@@ -33,7 +35,8 @@ public:
 signals:
     void stateChanged();
     void peersChanged();
-    void joinRequest(const QString &id);
+    // label is "name (a1b2c3)" or "a1b2c3", already cleaned for display
+    void joinRequest(const QString &id, const QString &label);
     void chatReceived(const QString &from, const QString &text);
     void errorOccurred(const QString &message);
 
@@ -46,5 +49,6 @@ private:
     QString m_state = QStringLiteral("idle");
     QString m_code;
     QSet<QString> m_peers;
+    QString m_username;
     bool m_quitting = false;
 };

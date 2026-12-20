@@ -51,8 +51,9 @@ async function main () {
   const created = await host.next('created')
 
   // Approved guest gets in.
-  guest.send({ type: 'join', code: created.code.toUpperCase().replace(/-/g, ' ') })
+  guest.send({ type: 'join', code: created.code.toUpperCase().replace(/-/g, ' '), name: 'Alice' })
   const req = await host.next('join-request')
+  assert(req.name === 'Alice', 'guest name not passed to host: ' + JSON.stringify(req))
   host.send({ type: 'approve', id: req.id, allow: true })
   await Promise.all([guest.next('joined'), guest.next('peer'), host.next('peer')])
 

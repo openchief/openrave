@@ -1,4 +1,5 @@
 #include "P2PBridge.h"
+#include "PeerName.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -93,7 +94,7 @@ void P2PBridge::create()
 void P2PBridge::join(const QString &code)
 {
     setState(QStringLiteral("joining"));
-    send({{"type", "join"}, {"code", code}});
+    send({{"type", "join"}, {"code", code}, {"name", m_username}});
 }
 
 void P2PBridge::approve(const QString &id, bool allow)
@@ -103,7 +104,7 @@ void P2PBridge::approve(const QString &id, bool allow)
 
 void P2PBridge::sendChat(const QString &text)
 {
-    send({{"type", "send"}, {"data", QJsonObject{{"type", "chat"}, {"text", text}}}});
+    send({{"type", "send"}, {"data", QJsonObject{{"type", "chat"}, {"text", text}, {"name", m_username}}}});
 }
 
 void P2PBridge::send(const QJsonObject &msg)
@@ -126,7 +127,8 @@ void P2PBridge::handle(const QJsonObject &msg)
     } else if (type == "joined") {
         setState(QStringLiteral("inRoom"));
     } else if (type == "join-request") {
-        emit joinRequest(msg.value("id").toString());
+        const QString id = msg.value("id").toString();
+        emit joinRequest(id, PeerName::label(msg.value("name").toString(), id));
     } else if (type == "peer") {
         m_peers.insert(msg.value("id").toString());
         emit peersChanged();
@@ -136,7 +138,8 @@ void P2PBridge::handle(const QJsonObject &msg)
     } else if (type == "message") {
         const QJsonObject data = msg.value("data").toObject();
         if (data.value("type").toString() == "chat")
-            emit chatReceived(msg.value("from").toString().left(8), data.value("text").toString());
+            emit chatReceived(PeerName::label(data.value("name").toString(), msg.value("from").toString()),
+                              data.value("text").toString());
     } else if (type == "error") {
         if (m_state != "inRoom")
             setState(QStringLiteral("idle")); // a failed create/join leaves us able to try again
