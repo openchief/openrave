@@ -88,7 +88,14 @@ ApplicationWindow {
                 ColumnLayout {
                     spacing: 0
                     Label { text: "OpenRave"; color: Theme.textPrimary; font.weight: Font.DemiBold; font.pixelSize: 16 }
-                    Label { text: qsTr("Built with holepunch.to"); color: Theme.textTertiary }
+                    Label {
+                        text: qsTr("Built with <a href=\"https://pears.com\">Pears</a>") // our own static text, so styled text is safe
+                        textFormat: Text.StyledText
+                        color: Theme.textTertiary
+                        linkColor: Theme.textSecondary
+                        onLinkActivated: (link) => Qt.openUrlExternally(link)
+                        HoverHandler { cursorShape: parent.hoveredLink !== "" ? Qt.PointingHandCursor : Qt.ArrowCursor }
+                    }
                 }
 
                 Item { Layout.fillWidth: true }
