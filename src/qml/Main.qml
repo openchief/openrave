@@ -13,8 +13,6 @@ ApplicationWindow {
     visibility: Window.Maximized
     title: "OpenRave"
 
-    // Phone-sized windows drop the outer page margin, like the reference's mobile layout.
-    readonly property bool compact: width < 700
     readonly property real vw: width / 100
 
     color: Theme.page
@@ -48,18 +46,11 @@ ApplicationWindow {
 
     ListModel { id: chatModel }
 
-    // .app: the surface card centered on the black page
+    // .app surface fills the whole window
     Rectangle {
         id: appSurface
         color: Theme.surface
-        width: window.compact ? parent.width : Math.min(parent.width * 0.95, 1600)
-        anchors {
-            horizontalCenter: parent.horizontalCenter
-            top: parent.top
-            bottom: parent.bottom
-            topMargin: window.compact ? 0 : 3 * window.vw
-            bottomMargin: window.compact ? 0 : 3 * window.vw
-        }
+        anchors.fill: parent
 
         ColumnLayout {
             anchors {
