@@ -7,27 +7,59 @@ namespace PeerName {
 
 constexpr int MaxLength = 24;
 
-// Drops control and invisible formatting characters (newlines, RTL overrides, zero-width marks)
-// that could break layout or fake another name, collapses whitespace, and caps the length.
+// Characters that render as blank but aren't spaces or format characters, so they could fake an empty name.
+inline bool isBlankFiller(char32_t u)
+{
+    return u == 0x115F || u == 0x1160 || u == 0x3164 || u == 0xFFA0 || u == 0x2800;
+}
+
+// Letters, digits, punctuation and symbols: what makes a name actually readable.
+inline bool isVisible(char32_t u)
+{
+    const auto cat = QChar::category(u);
+    return (cat >= QChar::Number_DecimalDigit && cat <= QChar::Number_Other) || cat >= QChar::Letter_Uppercase;
+}
+
+// Reads the code point at i (joining a surrogate pair) and moves i past it.
+inline char32_t next(const QString &s, qsizetype &i)
+{
+    const QChar c = s.at(i++);
+    if (c.isHighSurrogate() && i < s.size() && s.at(i).isLowSurrogate())
+        return QChar::surrogateToUcs4(c, s.at(i++));
+    return c.unicode();
+}
+
+// Drops control and invisible formatting characters (newlines, RTL overrides, zero-width spaces, tag
+// characters) that could break layout or fake another name, keeps the zero-width (non-)joiner that
+// emoji sequences and Persian/Indic text need, collapses whitespace, and caps the length.
 inline QString clean(const QString &raw)
 {
     QString out;
     out.reserve(raw.size());
-    for (const QChar c : raw) {
-        if (c.isSpace()) { // tabs/newlines separate words: keep them as a space
+    for (qsizetype i = 0; i < raw.size();) {
+        const char32_t u = next(raw, i);
+        if (QChar::isSpace(u)) { // tabs/newlines separate words: keep them as a space
             out.append(QLatin1Char(' '));
             continue;
         }
-        const auto cat = c.category();
-        if (cat == QChar::Other_Control || cat == QChar::Other_Format)
+        const auto cat = QChar::category(u);
+        const bool joiner = u == 0x200C || u == 0x200D;
+        if (cat == QChar::Other_Surrogate || isBlankFiller(u)
+            || ((cat == QChar::Other_Control || cat == QChar::Other_Format) && !joiner))
             continue;
-        out.append(c);
+        out.append(QChar::fromUcs4(u));
     }
     out = out.simplified().left(MaxLength);
-    // Don't leave half of a surrogate pair (emoji) at the cut.
-    if (!out.isEmpty() && out.back().isHighSurrogate())
+    if (!out.isEmpty() && out.back().isHighSurrogate()) // don't leave half of an emoji at the cut
         out.chop(1);
-    return out;
+    out = out.trimmed(); // the cut can land right after a space
+
+    // Only joiners, combining marks or variation selectors left: that's no name at all.
+    for (qsizetype i = 0; i < out.size();) {
+        if (isVisible(next(out, i)))
+            return out;
+    }
+    return {};
 }
 
 // "name (a1b2c3)", or just "a1b2c3" when the peer set no name. The short id keeps two "Alice"s apart.

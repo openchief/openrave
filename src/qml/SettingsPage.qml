@@ -40,7 +40,7 @@ ColumnLayout {
                 wrapMode: Text.Wrap
                 textFormat: Text.PlainText
             }
-            Label { text: nameField.length + "/24"; color: Theme.textTertiary; font.pixelSize: Theme.fontSmall }
+            Label { text: nameField.length + "/" + nameField.maximumLength; color: Theme.textTertiary; font.pixelSize: Theme.fontSmall }
         }
     }
 

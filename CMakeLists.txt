@@ -45,6 +45,26 @@ install(TARGETS openrave
     BUNDLE  DESTINATION .
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
 )
+# Ship the Bare sidecar (p2p/ with its node_modules) inside the app; P2PBridge looks there first.
+# Only this platform's native prebuilds are copied, and test-only files are left out.
+if(NOT ANDROID)
+    if(APPLE)
+        set(P2P_DEST openrave.app/Contents/Resources/p2p)
+        set(P2P_FOREIGN android-* ios-* linux-* win32-*)
+    elseif(WIN32)
+        set(P2P_DEST ${CMAKE_INSTALL_BINDIR}/p2p)
+        set(P2P_FOREIGN android-* ios-* linux-* darwin-*)
+    else()
+        set(P2P_DEST ${CMAKE_INSTALL_BINDIR}/p2p)
+        set(P2P_FOREIGN android-* ios-* darwin-* win32-*)
+    endif()
+    set(P2P_EXCLUDES PATTERN test.js EXCLUDE PATTERN package-lock.json EXCLUDE PATTERN bare-subprocess EXCLUDE)
+    foreach(platform IN LISTS P2P_FOREIGN)
+        list(APPEND P2P_EXCLUDES PATTERN ${platform} EXCLUDE)
+    endforeach()
+    install(DIRECTORY p2p/ DESTINATION ${P2P_DEST} USE_SOURCE_PERMISSIONS ${P2P_EXCLUDES})
+endif()
+
 if(NOT ANDROID AND NOT APPLE)
     qt_generate_deploy_qml_app_script(
         TARGET openrave

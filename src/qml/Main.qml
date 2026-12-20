@@ -52,21 +52,21 @@ ApplicationWindow {
     P2PBridge {
         id: p2p
         username: settings.username
-        onJoinRequest: (id, label) => {
-            approveDialog.peerId = id
-            approveDialog.peerLabel = label
-            approveDialog.open()
-        }
+        onJoinRequest: (id, label) => approveDialog.enqueue(id, label)
         // kind: "me" (right bubble), "peer" (left bubble) or "system" (dim centered notice)
         onChatReceived: (from, text) => chatModel.append({ kind: "peer", who: from, body: text })
         onPeerJoined: (label) => chatModel.append({ kind: "system", who: "", body: qsTr("%1 connected").arg(label) })
         onPeerLeft: (label) => chatModel.append({ kind: "system", who: "", body: qsTr("%1 disconnected").arg(label) })
         onErrorOccurred: (message) => {
             roomPanel.error = message
-            window.roomOpen = true // errors are shown in the room panel
+            if (!(window.mobile && window.showSettings)) window.roomOpen = true // errors show in the room panel
         }
-        onStateChanged: if (state === "idle") chatModel.clear() // left the room
-        onJoinRequestClosed: (id) => { if (approveDialog.peerId === id) approveDialog.close() }
+        onStateChanged: {
+            if (state !== "idle") return
+            chatModel.clear() // left the room
+            approveDialog.clearAll() // requests for a room we're no longer in
+        }
+        onJoinRequestClosed: (id) => approveDialog.drop(id)
     }
 
     ListModel { id: chatModel }
@@ -100,8 +100,13 @@ ApplicationWindow {
                         text: qsTr("Built with <a href=\"https://pears.com\">Pears</a>") // our own static text, so styled text is safe
                         textFormat: Text.StyledText
                         color: Theme.textTertiary
-                        linkColor: Theme.textSecondary
+                        linkColor: activeFocus ? Theme.textPrimary : Theme.textSecondary
+                        activeFocusOnTab: true
+                        Accessible.role: Accessible.Link
+                        Accessible.name: qsTr("Built with Pears, opens pears.com")
                         onLinkActivated: (link) => Qt.openUrlExternally(link)
+                        Keys.onReturnPressed: Qt.openUrlExternally("https://pears.com")
+                        Keys.onSpacePressed: Qt.openUrlExternally("https://pears.com")
                         HoverHandler { cursorShape: parent.hoveredLink !== "" ? Qt.PointingHandCursor : Qt.ArrowCursor }
                     }
                 }
@@ -121,8 +126,12 @@ ApplicationWindow {
                     ToolTip.visible: hovered
                     ToolTip.text: qsTr("Settings")
                     onClicked: {
-                        window.showSettings = !window.showSettings
-                        if (window.mobile) window.roomOpen = false // settings live under the full-width room
+                        if (window.mobile && window.roomOpen) { // settings live under the full-width room
+                            window.roomOpen = false
+                            window.showSettings = true
+                        } else {
+                            window.showSettings = !window.showSettings
+                        }
                     }
                 }
 
@@ -200,13 +209,40 @@ ApplicationWindow {
         }
     }
 
+    // Join requests wait in a queue: the dialog never changes under the user's click, and the
+    // buttons answer the request that was shown.
     ThemedDialog {
         id: approveDialog
-        property string peerId: ""
-        property string peerLabel: ""
-        width: Math.min(380, window.width - 32)
+        property var queue: [] // [{ id, label }], head is the one on screen
+        readonly property var current: queue.length > 0 ? queue[0] : null
+        width: Math.min(400, window.width - 32)
         closePolicy: Popup.NoAutoClose // an answer is required; the sidecar times out unanswered requests
         title: qsTr("Someone wants to join")
+
+        function enqueue(id, label) {
+            if (queue.some((r) => r.id === id)) return
+            queue = queue.concat([{ id: id, label: label }])
+            if (!visible) open()
+        }
+        // Answered elsewhere or withdrawn: forget it, and if it's on screen, move on.
+        function drop(id) {
+            const wasShown = current !== null && current.id === id
+            queue = queue.filter((r) => r.id !== id)
+            if (wasShown) close()
+        }
+        function answer(allow) {
+            if (current === null) return
+            const id = current.id
+            queue = queue.slice(1)
+            p2p.approve(id, allow)
+            close()
+        }
+        function clearAll() {
+            queue = []
+            close()
+        }
+        onOpened: declineButton.forceActiveFocus() // the safe default for Enter/Space
+        onClosed: if (queue.length > 0) open() // show the next one once this one has faded out
 
         ColumnLayout {
             anchors.fill: parent
@@ -214,31 +250,41 @@ ApplicationWindow {
 
             Label {
                 Layout.fillWidth: true
-                text: qsTr("Allow %1 into the room? Everyone in the room gets this request and the first answer counts. Only allow people you know.").arg(approveDialog.peerLabel)
+                text: approveDialog.current === null ? ""
+                      : qsTr("Allow %1 into the room? Everyone in the room gets this request and the first answer counts. Only allow people you know.").arg(approveDialog.current.label)
                 color: Theme.textSecondary
                 wrapMode: Text.Wrap
                 textFormat: Text.PlainText
+            }
+            Label {
+                Layout.fillWidth: true
+                // A longer fingerprint than the 6 characters in the label, to tell lookalike names apart.
+                text: approveDialog.current === null ? "" : qsTr("Key %1").arg(approveDialog.current.id.slice(0, 12))
+                color: Theme.textTertiary
+                font.pixelSize: Theme.fontSmall
+                textFormat: Text.PlainText
+            }
+            Label {
+                visible: approveDialog.queue.length > 1
+                text: qsTr("%n more waiting", "", approveDialog.queue.length - 1)
+                color: Theme.textTertiary
+                font.pixelSize: Theme.fontSmall
             }
 
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 12
                 FlatButton {
+                    id: declineButton
                     Layout.fillWidth: true
                     text: qsTr("Decline")
-                    onClicked: {
-                        p2p.approve(approveDialog.peerId, false)
-                        approveDialog.close()
-                    }
+                    onClicked: approveDialog.answer(false)
                 }
                 FlatButton {
                     Layout.fillWidth: true
                     accent: true
                     text: qsTr("Allow")
-                    onClicked: {
-                        p2p.approve(approveDialog.peerId, true)
-                        approveDialog.close()
-                    }
+                    onClicked: approveDialog.answer(true)
                 }
             }
         }

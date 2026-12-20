@@ -12,6 +12,17 @@ Item {
     property real sidePadding: 24 // gap after the drag handle; 0 when full width
 
     readonly property bool inRoom: bridge.state === "inRoom"
+    readonly property bool busy: bridge.state === "joining" || bridge.state === "creating"
+
+    Connections {
+        target: panel.bridge
+        function onStateChanged() {
+            if (panel.bridge.state === "inRoom" || panel.bridge.state === "idle")
+                panel.error = "" // a new room, or back to the start: old errors no longer apply
+            if (panel.bridge.state === "idle")
+                chatField.clear() // don't carry a draft into the next room
+        }
+    }
 
     ColumnLayout {
         anchors { fill: parent; leftMargin: panel.sidePadding; topMargin: 24 }
@@ -32,6 +43,11 @@ Item {
                 text: qsTr("Disconnect")
                 onClicked: panel.bridge.leave()
             }
+            FlatButton {
+                visible: panel.busy // a wrong code would otherwise leave the form locked for a minute
+                text: qsTr("Cancel")
+                onClicked: panel.bridge.leave()
+            }
         }
 
         // Not in a room: invite code + Join, then "or", then Create
@@ -45,6 +61,7 @@ Item {
                 id: codeField
                 Layout.fillWidth: true
                 placeholderText: "purple-falcon-river"
+                Accessible.name: qsTr("Invite code")
                 inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
                 onAccepted: if (joinButton.enabled) joinButton.clicked()
             }
@@ -76,26 +93,47 @@ Item {
             }
         }
 
-        // In a room: the code to share on an olive tile, and who's here
-        Rectangle {
+        // In a room: the code to share on an olive tile, a Copy button, and who's here
+        RowLayout {
             visible: panel.inRoom && panel.bridge.code !== ""
             Layout.fillWidth: true
-            implicitHeight: codeText.implicitHeight + 32
-            radius: Theme.radiusTile
-            color: Theme.olive500
-            TextEdit {
-                id: codeText
-                anchors { fill: parent; margins: 16 }
-                text: panel.bridge.code
-                readOnly: true
-                selectByMouse: true
-                wrapMode: TextEdit.Wrap
-                color: Theme.gray900
-                selectionColor: Theme.gray300
-                font.family: Theme.fontFamily
-                font.pixelSize: 20
-                font.weight: Font.DemiBold
-                verticalAlignment: TextEdit.AlignVCenter
+            spacing: 12
+
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: codeText.implicitHeight + 32
+                radius: Theme.radiusTile
+                color: Theme.olive500
+                TextEdit {
+                    id: codeText
+                    anchors { fill: parent; margins: 16 }
+                    text: panel.bridge.code
+                    readOnly: true
+                    selectByMouse: true
+                    activeFocusOnTab: true
+                    Accessible.name: qsTr("Invite code: %1").arg(text)
+                    wrapMode: TextEdit.Wrap
+                    color: Theme.gray900
+                    selectionColor: Theme.gray300
+                    font.family: Theme.fontFamily
+                    font.pixelSize: 20
+                    font.weight: Font.DemiBold
+                    verticalAlignment: TextEdit.AlignVCenter
+                }
+            }
+            FlatButton {
+                id: copyButton
+                property bool copied: false
+                text: copied ? qsTr("Copied") : qsTr("Copy")
+                Accessible.name: qsTr("Copy invite code")
+                onClicked: {
+                    codeText.selectAll()
+                    codeText.copy()
+                    codeText.deselect()
+                    copied = true
+                    copiedTimer.restart()
+                }
+                Timer { id: copiedTimer; interval: 1500; onTriggered: copyButton.copied = false }
             }
         }
         Label {
@@ -117,6 +155,8 @@ Item {
         Rectangle { visible: panel.inRoom; Layout.fillWidth: true; height: 1; color: Theme.divider }
 
         ListView {
+            id: chatView
+            property bool following: true // stick to the newest message unless the user scrolled up to read
             visible: panel.inRoom
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -184,7 +224,8 @@ Item {
                     }
                 }
             }
-            onCountChanged: positionViewAtEnd()
+            onMovementEnded: following = atYEnd
+            onCountChanged: if (following) Qt.callLater(positionViewAtEnd) // after the new delegate has its height
         }
 
         RowLayout {
@@ -195,6 +236,7 @@ Item {
                 id: chatField
                 Layout.fillWidth: true
                 placeholderText: qsTr("Message")
+                Accessible.name: qsTr("Message")
                 onAccepted: if (sendButton.enabled) sendButton.clicked()
             }
             FlatButton {
@@ -204,6 +246,7 @@ Item {
                 enabled: chatField.text.trim().length > 0 && panel.bridge.peerCount > 0
                 onClicked: {
                     panel.bridge.sendChat(chatField.text)
+                    chatView.following = true // your own message always scrolls into view
                     panel.messages.append({ kind: "me", who: "", body: chatField.text })
                     chatField.clear()
                 }

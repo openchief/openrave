@@ -6,7 +6,8 @@
 #   make android   Android .apk          (any host; needs QT_ANDROID, ANDROID_SDK_ROOT, ANDROID_NDK_ROOT)
 #   make clean
 #
-# Desktop targets need Qt 6.8+, CMake 3.21+ and Ninja on PATH. Output goes to dist/.
+# Desktop targets need Qt 6.8+, CMake 3.21+ and Ninja on PATH, and `npm install` in p2p/ (the sidecar is
+# bundled into the app). Output goes to dist/.
 
 APP     := openrave
 VERSION := $(shell sed -n "s/^project.* VERSION \([0-9.]*\).*/\1/p" CMakeLists.txt)
@@ -22,7 +23,7 @@ ANDROID_NDK_ROOT ?=
 
 .PHONY: help darwin linux windows android clean
 help:
-	@sed -n '3,8p' Makefile | sed 's/^# *//'
+	@sed -n '3,7p' Makefile | sed 's/^# *//'
 
 # $(call desktop,<name>): configure, build, and install a self-contained app into dist/<name>
 define desktop
@@ -62,8 +63,10 @@ android:
 		-DANDROID_SDK_ROOT=$(ANDROID_SDK_ROOT) -DANDROID_NDK_ROOT=$(ANDROID_NDK_ROOT)
 	$(CMAKE) --build build/release-android --target apk
 	mkdir -p $(DIST)
-	# shortcut: release APK is unsigned; add QT_ANDROID_SIGN_APK + keystore before store upload
-	find build/release-android -name '*.apk' -path '*release*' -exec cp {} $(DIST)/$(APP)-$(VERSION)-android.apk \;
+	@# shortcut: release APK is unsigned; add QT_ANDROID_SIGN_APK + keystore before store upload
+	@apk=$$(find build/release-android -path '*/outputs/apk/release/*.apk' | head -n 1); \
+		test -n "$$apk" || { echo "no release APK found under build/release-android"; exit 1; }; \
+		cp "$$apk" $(DIST)/$(APP)-$(VERSION)-android.apk && echo "$(DIST)/$(APP)-$(VERSION)-android.apk"
 
 clean:
 	rm -rf build/release-* $(DIST)

@@ -56,6 +56,7 @@ private:
     QString m_code;
     QHash<QString, QString> m_peers; // id -> display label
     QString m_username;
-    bool m_quitting = false;
     bool m_leaving = false;
+    QByteArray m_outbox; // commands written while the sidecar is still starting
+    static constexpr int MaxChatLength = 4000; // characters shown per chat message
 };

@@ -30,7 +30,7 @@ function sidecar (name) {
   }
 }
 
-const timer = setTimeout(() => { console.error('FAIL: timed out'); process.exit(1) }, 90000)
+const timer = setTimeout(() => { console.error('FAIL: timed out'); process.exit(1) }, 120000)
 const assert = (ok, what) => { if (!ok) throw new Error(what) }
 
 async function main () {
@@ -55,6 +55,8 @@ async function main () {
   alice.send({ type: 'join', code: created.code.toUpperCase().replace(/-/g, ' '), name: 'Alice' })
   const reqA = await host.next('join-request')
   assert(reqA.name === 'Alice', 'guest name not passed: ' + JSON.stringify(reqA))
+  // A human takes a while: the guest must keep waiting past the 10s first-line timeout.
+  await new Promise((resolve) => setTimeout(resolve, 12000))
   host.send({ type: 'approve', id: reqA.id, allow: true })
   const [joinedA, aliceSaw, hostSaw] = await Promise.all([alice.next('joined'), alice.next('peer'), host.next('peer')])
   assert(joinedA.code === created.code, 'guest should know the room code')
@@ -101,16 +103,20 @@ async function main () {
   console.log('intruder and Tom kept out')
 
   // Split the command mid-character to check multi-byte text survives chunking.
+  const heard = Promise.all([alice.next('message'), sam.next('message')])
   const cmd = b4a.from(JSON.stringify({ type: 'send', data: { type: 'chat', text: 'héllo ദ' } }) + '\n')
   const cut = cmd.indexOf(0xc3) + 1 // inside the two-byte 'é'
   host.raw(cmd.subarray(0, cut))
   await new Promise((resolve) => setTimeout(resolve, 50))
   host.raw(cmd.subarray(cut))
-  for (const m of [alice, sam]) assert((await m.next('message')).data.text === 'héllo ദ', 'chat did not arrive intact')
+  for (const m of await heard) {
+    assert(m.data.text === 'héllo ദ', 'chat did not arrive intact')
+    assert(m.name === 'Hana', 'chat name should come from the link, not the message')
+  }
 
+  const gone = Promise.all([alice.next('peer-left'), sam.next('peer-left')])
   host.send({ type: 'leave' })
-  assert((await alice.next('peer-left')).name === 'Hana', 'name on peer-left')
-  await sam.next('peer-left')
+  for (const m of await gone) assert(m.name === 'Hana', 'name on peer-left')
 
   console.log('PASS')
   clearTimeout(timer)

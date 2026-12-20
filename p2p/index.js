@@ -6,7 +6,7 @@
 //              {type:'send', data} | {type:'leave'}
 // core -> app: {type:'created', code, topic} | {type:'joined', code, topic}
 //              {type:'join-request', id, name} | {type:'join-closed', id}  (answered elsewhere, or the guest gave up)
-//              {type:'peer', id, name} | {type:'peer-left', id, name} | {type:'message', from, data} | {type:'error', message}
+//              {type:'peer', id, name} | {type:'peer-left', id, name} | {type:'message', from, name, data} | {type:'error', message}
 //
 // Wire (first line on every connection): {auth, name} from room members, {invite:1, name} from a guest with a code.
 // Every member listens on the invite topic, so a guest asks all of them at once. The first member to answer sends
@@ -23,6 +23,8 @@ const MAX_LINE = 64 * 1024
 const AUTH_TIMEOUT = 10000 // to send a valid first line
 const APPROVAL_TIMEOUT = 120000 // for someone in the room to click Allow
 const FIND_HOST_TIMEOUT = 60000 // for a guest to reach anyone in the room
+const SHUTDOWN_TIMEOUT = 3000 // leave the swarm cleanly if we can, but never hang the app
+const MAX_PENDING = 8 // open join requests at once; more are dropped
 const AUTH_NS = b4a.from('openrave/room-auth/v1')
 const HEX64 = /^[0-9a-f]{64}$/
 
@@ -47,7 +49,9 @@ function onLines (stream, cb) {
     buf = buf.length ? b4a.concat([buf, chunk]) : chunk
     let i
     while ((i = buf.indexOf(0x0a)) !== -1) {
-      const line = b4a.toString(buf.subarray(0, i))
+      if (stream.destroyed) return // dropped mid-chunk: ignore whatever else it sent
+      const tooLong = i > MAX_LINE
+      const line = tooLong ? '' : b4a.toString(buf.subarray(0, i))
       buf = buf.subarray(i + 1)
       if (!line.trim()) continue
       let msg
@@ -60,24 +64,35 @@ function onLines (stream, cb) {
 
 // Proof that we know the room secret, bound to this Noise session and to our role in it.
 // The role byte stops an intruder from passing by echoing our own proof back to us.
-function proof (handshakeHash, initiator) {
+function proof (handshakeHash, initiator, key = roomSecret) {
   const out = b4a.alloc(32)
-  sodium.crypto_generichash(out, b4a.concat([AUTH_NS, handshakeHash, b4a.from([initiator ? 1 : 0])]), roomSecret)
+  sodium.crypto_generichash(out, b4a.concat([AUTH_NS, handshakeHash, b4a.from([initiator ? 1 : 0])]), key)
   return out
 }
 
-function validProof (conn, auth) {
+function validProof (conn, auth, key = roomSecret) {
   if (typeof auth !== 'string' || !HEX64.test(auth)) return false
-  return sodium.sodium_memcmp(b4a.from(auth, 'hex'), proof(conn.handshakeHash, !conn.isInitiator))
+  return sodium.sodium_memcmp(b4a.from(auth, 'hex'), proof(conn.handshakeHash, !conn.isInitiator, key))
+}
+
+// Guest side: whether to believe a {secret}. The sender must have proved that same secret on its {auth} line,
+// and if other members we asked already sent their proofs, at least one must agree. This stops a fake room
+// that only knows the (brute-forceable) code from out-racing the real one once any real member has spoken.
+// shortcut: a fake room that is the only one we reached still wins; idea.md §6.1b PAKE replaces this in Phase 3
+function trustSecret (sender, secret) {
+  const vouches = (c) => validProof(c, c.theirAuth, secret)
+  if (!vouches(sender)) return false
+  const others = [...asking].filter((c) => c !== sender && c.theirAuth)
+  return others.length === 0 || others.some(vouches)
 }
 
 swarm.on('connection', (conn, info) => {
   const id = hex(info.publicKey)
   let state = 'new' // -> 'member', 'requesting' (we decide on them) or 'asking' (we asked them)
   let name = '' // the peer's display name from its first line; untrusted, the app cleans it
-  let theirAuth = null // a member's {auth} that arrived while we were still asking; checked once we hold the secret
   conn.on('error', () => {}) // close follows; nothing to recover
   let timer = setTimeout(() => conn.destroy(), AUTH_TIMEOUT)
+  conn.theirAuth = null // a member's {auth} that arrived while we were still asking; checked once we hold the secret
 
   conn.admit = () => {
     state = 'member'
@@ -92,7 +107,13 @@ swarm.on('connection', (conn, info) => {
   conn.upgrade = () => {
     asking.delete(conn)
     send(conn, { auth: hex(proof(conn.handshakeHash, conn.isInitiator)), name: myName })
-    if (validProof(conn, theirAuth)) conn.admit()
+    if (conn.theirAuth === null) { // their proof hasn't arrived yet: wait for it like any new link
+      state = 'new'
+      clearTimeout(timer)
+      timer = setTimeout(() => conn.destroy(), AUTH_TIMEOUT)
+      return
+    }
+    if (validProof(conn, conn.theirAuth)) conn.admit()
     else conn.destroy()
   }
 
@@ -102,26 +123,32 @@ swarm.on('connection', (conn, info) => {
     state = 'asking'
     asking.add(conn)
     clearTimeout(guest.timer) // found the room; now we wait for someone to answer
+    clearTimeout(timer) // a human decides now: wait as long as members keep our request open
+    timer = setTimeout(() => conn.destroy(), APPROVAL_TIMEOUT + AUTH_TIMEOUT)
   } else return conn.destroy()
 
   onLines(conn, (msg) => {
     if (state === 'member') {
-      if ('data' in msg) emit({ type: 'message', from: id, data: msg.data })
+      // The name comes from this link's first line, not the message, so a member can't post as someone else.
+      if ('data' in msg) emit({ type: 'message', from: id, name, data: msg.data })
       return
     }
     // Capped so a peer can't push huge strings through; members send theirs on the {auth} line.
-    if (typeof msg.name === 'string') name = msg.name.slice(0, 64)
+    if (typeof msg.name === 'string' && state !== 'requesting') name = msg.name.slice(0, 64)
 
     if (state === 'asking') {
-      if (typeof msg.auth === 'string') theirAuth = msg.auth
+      if (typeof msg.auth === 'string') conn.theirAuth = msg.auth
       if (typeof msg.secret === 'string' && HEX64.test(msg.secret)) {
         if (roomSecret) return conn.destroy() // already let in by someone else
+        if (!trustSecret(conn, b4a.from(msg.secret, 'hex'))) return conn.destroy()
         asking.delete(conn)
         conn.admit()
         const code = guest.code
         const entered = enterRoom(msg.secret, code) // sets roomSecret before its first await
         for (const other of [...asking]) other.upgrade()
-        return entered.then((topic) => emit({ type: 'joined', code, topic }))
+        return entered.then(
+          (topic) => emit({ type: 'joined', code, topic }),
+          (err) => emit({ type: 'error', message: 'could not enter the room: ' + err.message }))
       }
       if (msg.denied) {
         state = 'done'
@@ -138,7 +165,9 @@ swarm.on('connection', (conn, info) => {
       return conn.admit()
     }
     if (state === 'new' && roomSecret && validProof(conn, msg.auth)) return conn.admit()
+    if (state === 'new' && roomSecret && (msg.secret || msg.denied)) return // a second member answered too late; harmless
     if (state === 'new' && inviteOpen && msg.invite) {
+      if (pending.size >= MAX_PENDING) return conn.destroy()
       state = 'requesting'
       clearTimeout(timer)
       timer = setTimeout(() => conn.destroy(), APPROVAL_TIMEOUT)
@@ -170,16 +199,27 @@ swarm.on('connection', (conn, info) => {
 async function enterRoom (secretHex, code) {
   roomSecret = b4a.from(secretHex, 'hex')
   const topic = crypto.discoveryKey(roomSecret) // hashed, so DHT nodes never see the secret
+  const inviteTopic = invite.topic(code)
   const wasGuest = guest
   guest = null
-  if (wasGuest) {
-    clearTimeout(wasGuest.timer)
-    await swarm.leave(wasGuest.topic).catch(() => {}) // rejoined below as a server
+  try {
+    if (wasGuest) {
+      clearTimeout(wasGuest.timer)
+      await swarm.leave(wasGuest.topic).catch(() => {}) // rejoined below as a server
+    }
+    await swarm.join(topic, { server: true, client: true }).flushed()
+    inviteOpen = true
+    // Announced before we report the room, so a code shared right away already finds us.
+    await swarm.join(inviteTopic, { server: true, client: false }).flushed()
+  } catch (err) {
+    // Leave no half-joined room behind, so the app can create or join again.
+    roomSecret = null
+    inviteOpen = false
+    for (const conn of [...peers.values(), ...asking]) conn.destroy()
+    swarm.leave(topic).catch(() => {})
+    swarm.leave(inviteTopic).catch(() => {})
+    throw err
   }
-  await swarm.join(topic, { server: true, client: true }).flushed()
-  inviteOpen = true
-  // Announced before we report the room, so a code shared right away already finds us.
-  await swarm.join(invite.topic(code), { server: true, client: false }).flushed()
   return hex(topic)
 }
 
@@ -248,8 +288,11 @@ let closing = false
 async function shutdown () {
   if (closing) return
   closing = true
-  await swarm.destroy()
-  process.exit(0)
+  try {
+    await Promise.race([swarm.destroy(), new Promise((resolve) => setTimeout(resolve, SHUTDOWN_TIMEOUT))])
+  } finally {
+    process.exit(0)
+  }
 }
 
 onLines(process.stdin, (msg) => handle(msg).catch((err) => emit({ type: 'error', message: err.message })))
