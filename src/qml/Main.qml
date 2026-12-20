@@ -94,7 +94,7 @@ ApplicationWindow {
                 IconButton {
                     id: roomButton
                     large: true
-                    icon.source: "icons/room.svg"
+                    icon.source: "icons/door.svg" // Phosphor "door" (regular)
                     Accessible.name: qsTr("Room")
                     ToolTip.visible: hovered
                     ToolTip.text: p2p.state === "inRoom" ? qsTr("Your room") : qsTr("Join or create a room")

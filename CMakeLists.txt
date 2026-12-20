@@ -18,7 +18,7 @@ qt_add_qml_module(openrave
         src/qml/UnderlineField.qml
         src/qml/ThemedDialog.qml
     SOURCES src/P2PBridge.h src/P2PBridge.cpp
-    RESOURCES src/qml/icons/room.svg
+    RESOURCES src/qml/icons/door.svg
 )
 
 set_target_properties(openrave PROPERTIES
