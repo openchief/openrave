@@ -17,3 +17,20 @@ set_target_properties(openrave PROPERTIES
 )
 
 target_link_libraries(openrave PRIVATE Qt6::Quick)
+
+# `cmake --install` produces a self-contained app with Qt bundled on Windows/Linux.
+# macOS: the Makefile runs macdeployqt directly, because this script copies Homebrew
+# Qt's symlinked QML files as broken links. Android packages through androiddeployqt.
+include(GNUInstallDirs)
+install(TARGETS openrave
+    BUNDLE  DESTINATION .
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+)
+if(NOT ANDROID AND NOT APPLE)
+    qt_generate_deploy_qml_app_script(
+        TARGET openrave
+        OUTPUT_SCRIPT deploy_script
+        NO_UNSUPPORTED_PLATFORM_ERROR
+    )
+    install(SCRIPT ${deploy_script})
+endif()
