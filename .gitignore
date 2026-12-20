@@ -69,3 +69,6 @@ Testing/
 
 # Node / Bare
 node_modules/
+
+# CMake build output
+build/
