@@ -88,7 +88,7 @@ ApplicationWindow {
                 ColumnLayout {
                     spacing: 0
                     Label { text: "OpenRave"; color: Theme.textPrimary; font.weight: Font.DemiBold; font.pixelSize: 16 }
-                    Label { text: qsTr("Peer-to-peer"); color: Theme.textTertiary }
+                    Label { text: qsTr("Built with holepunch.to"); color: Theme.textTertiary }
                 }
 
                 Item { Layout.fillWidth: true }
