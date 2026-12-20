@@ -17,7 +17,7 @@ Button {
 
     background: Rectangle {
         radius: width / 2
-        color: control.hovered || control.visualFocus || control.down ? Theme.controlHover : "transparent"
+        color: control.hovered || control.visualFocus || control.down || control.checked ? Theme.controlHover : "transparent"
         border.width: 1
         border.color: Theme.gray500
         Behavior on color { ColorAnimation { duration: Theme.duration; easing.type: Theme.easing } }

@@ -16,6 +16,15 @@ ApplicationWindow {
 
     readonly property real vw: width / 100
     property bool showSettings: false
+    property bool roomOpen: false
+    // Phones, and desktop windows too narrow for a side dock: the room takes the full width.
+    readonly property bool mobile: Qt.platform.os === "android" || Qt.platform.os === "ios" || width < 700
+
+    Shortcut {
+        id: roomShortcut
+        sequence: "Ctrl+B" // Cmd+B on macOS: Qt maps Ctrl to Command there
+        onActivated: window.roomOpen = !window.roomOpen
+    }
 
     Settings {
         id: settings
@@ -52,12 +61,11 @@ ApplicationWindow {
         onChatReceived: (from, text) => chatModel.append({ kind: "peer", who: from, body: text })
         onPeerJoined: (label) => chatModel.append({ kind: "system", who: "", body: qsTr("%1 connected").arg(label) })
         onPeerLeft: (label) => chatModel.append({ kind: "system", who: "", body: qsTr("%1 disconnected").arg(label) })
-        onErrorOccurred: (message) => roomDialog.error = message
-        onStateChanged: {
-            if (state === "inRoom" && roomDialog.joining) roomDialog.close() // guests land in the chat
-            if (state !== "joining") roomDialog.joining = false
-            if (state === "idle") chatModel.clear() // left the room
+        onErrorOccurred: (message) => {
+            roomPanel.error = message
+            window.roomOpen = true // errors are shown in the room panel
         }
+        onStateChanged: if (state === "idle") chatModel.clear() // left the room
         onJoinRequestClosed: (id) => { if (approveDialog.peerId === id) approveDialog.close() }
     }
 
@@ -112,7 +120,10 @@ ApplicationWindow {
                     Accessible.name: qsTr("Settings")
                     ToolTip.visible: hovered
                     ToolTip.text: qsTr("Settings")
-                    onClicked: window.showSettings = !window.showSettings
+                    onClicked: {
+                        window.showSettings = !window.showSettings
+                        if (window.mobile) window.roomOpen = false // settings live under the full-width room
+                    }
                 }
 
                 IconButton {
@@ -121,253 +132,70 @@ ApplicationWindow {
                     icon.source: "icons/door.svg" // Phosphor "door" (regular)
                     Accessible.name: qsTr("Room")
                     ToolTip.visible: hovered
-                    ToolTip.text: p2p.state === "inRoom" ? qsTr("Your room") : qsTr("Join or create a room")
-                    onClicked: roomDialog.open()
+                    ToolTip.text: qsTr("Room (%1)").arg(roomShortcut.nativeText)
+                    checkable: true
+                    checked: window.roomOpen
+                    onClicked: window.roomOpen = !window.roomOpen
                 }
             }
 
             Rectangle { Layout.fillWidth: true; height: 1; color: Theme.divider }
 
-            SettingsPage {
-                visible: window.showSettings
+            // Main area on the left; the room docks on the right (drag the line to resize).
+            SplitView {
+                id: split
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                Layout.topMargin: 40
-                username: settings.username
-                onSaved: (name) => {
-                    settings.username = name
-                    window.showSettings = false
+                orientation: Qt.Horizontal
+
+                handle: Rectangle {
+                    implicitWidth: 1
+                    color: SplitHandle.pressed || SplitHandle.hovered ? Theme.focusRing : Theme.divider
+                    containmentMask: Item { x: -6; width: 13; height: split.height } // easier to grab than 1px
                 }
-                onClosed: window.showSettings = false
-            }
 
-            // Not in a room yet
-            ColumnLayout {
-                visible: !window.showSettings && p2p.state !== "inRoom"
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                Layout.topMargin: 40
-                spacing: 8
+                Item {
+                    visible: !(window.mobile && window.roomOpen)
+                    SplitView.fillWidth: visible
+                    SplitView.minimumWidth: 240
 
-                Label { text: qsTr("Watch together"); color: Theme.textPrimary; font.pixelSize: Theme.fontDisplay; font.weight: Font.DemiBold }
-                Label { text: qsTr("Create a room or join one with an invite code from the room button."); color: Theme.textTertiary }
-                Item { Layout.fillHeight: true }
-            }
+                    SettingsPage {
+                        visible: window.showSettings
+                        anchors { fill: parent; topMargin: 40; rightMargin: 24 }
+                        username: settings.username
+                        onSaved: (name) => {
+                            settings.username = name
+                            window.showSettings = false
+                        }
+                        onClosed: window.showSettings = false
+                    }
 
-            // In a room: chat
-            ColumnLayout {
-                visible: !window.showSettings && p2p.state === "inRoom"
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                Layout.topMargin: 40
-                spacing: 16
-
-                Label { text: qsTr("Chat"); color: Theme.textPrimary; font.pixelSize: Theme.fontTitle; font.weight: Font.DemiBold }
-
-                ListView {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    clip: true
-                    spacing: 12
-                    model: chatModel
-                    delegate: Item {
-                        id: row
-                        required property string kind
-                        required property string who
-                        required property string body
-                        readonly property bool mine: kind === "me"
-                        readonly property real maxBubble: width * 0.7
-
-                        width: ListView.view.width
-                        height: kind === "system" ? notice.implicitHeight : bubbleColumn.implicitHeight
-
-                        // Connect / disconnect: dim, centered
+                    ColumnLayout {
+                        visible: !window.showSettings
+                        anchors { fill: parent; topMargin: 40; rightMargin: 24 }
+                        spacing: 8
+                        Label { text: qsTr("Watch together"); color: Theme.textPrimary; font.pixelSize: Theme.fontDisplay; font.weight: Font.DemiBold }
                         Label {
-                            id: notice
-                            visible: row.kind === "system"
-                            width: parent.width
-                            horizontalAlignment: Text.AlignHCenter
-                            text: row.body
+                            Layout.fillWidth: true
+                            text: qsTr("Open the room with the room button (%1) to create a room or join one with an invite code.").arg(roomShortcut.nativeText)
                             color: Theme.textTertiary
-                            opacity: 0.7
-                            font.pixelSize: Theme.fontSmall
                             wrapMode: Text.Wrap
-                            textFormat: Text.PlainText
                         }
-
-                        // Messages: mine on the right (mint), others on the left (gray) with their name above
-                        Column {
-                            id: bubbleColumn
-                            visible: row.kind !== "system"
-                            anchors.right: row.mine ? parent.right : undefined
-                            anchors.left: row.mine ? undefined : parent.left
-                            spacing: 4
-
-                            Label {
-                                visible: !row.mine
-                                width: Math.min(implicitWidth, row.maxBubble)
-                                text: row.who
-                                color: Theme.textTertiary
-                                font.pixelSize: Theme.fontSmall
-                                wrapMode: Text.Wrap // long names wrap instead of running off the edge
-                                textFormat: Text.PlainText
-                            }
-                            Rectangle {
-                                anchors.right: row.mine ? parent.right : undefined
-                                width: message.width + 24
-                                height: message.implicitHeight + 16
-                                radius: Theme.radiusTile
-                                color: row.mine ? Theme.accent : Theme.control
-                                Label {
-                                    id: message
-                                    x: 12
-                                    y: 8
-                                    width: Math.min(implicitWidth, row.maxBubble - 24)
-                                    text: row.body
-                                    color: row.mine ? Theme.onAccent : Theme.textPrimary
-                                    wrapMode: Text.Wrap
-                                    textFormat: Text.PlainText // peer text: never render it as HTML
-                                }
-                            }
-                        }
-                    }
-                    onCountChanged: positionViewAtEnd()
-                }
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 16
-                    UnderlineField {
-                        id: chatField
-                        Layout.fillWidth: true
-                        placeholderText: qsTr("Message")
-                        onAccepted: if (sendButton.enabled) sendButton.clicked()
-                    }
-                    FlatButton {
-                        id: sendButton
-                        accent: true
-                        text: qsTr("Send")
-                        enabled: chatField.text.trim().length > 0 && p2p.peerCount > 0
-                        onClicked: {
-                            p2p.sendChat(chatField.text)
-                            chatModel.append({ kind: "me", who: "", body: chatField.text })
-                            chatField.clear()
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    ThemedDialog {
-        id: roomDialog
-        property string error: ""
-        property bool joining: false // closes the dialog once the join succeeds
-        width: Math.min(380, window.width - 32)
-        title: p2p.state === "inRoom" ? qsTr("Your room") : qsTr("Join a room")
-        onOpened: error = ""
-
-        ColumnLayout {
-            anchors.fill: parent
-            spacing: 16
-
-            // In a room (host or guest): the code to share, on an olive tile, and Disconnect
-            ColumnLayout {
-                visible: p2p.state === "inRoom"
-                Layout.fillWidth: true
-                spacing: 12
-
-                Label {
-                    text: qsTr("Share this invite code")
-                    color: Theme.textTertiary
-                }
-                Rectangle {
-                    visible: p2p.code !== ""
-                    Layout.fillWidth: true
-                    implicitHeight: codeText.implicitHeight + 32
-                    radius: Theme.radiusTile
-                    color: Theme.olive500
-                    TextEdit {
-                        id: codeText
-                        anchors { fill: parent; margins: 16 }
-                        text: p2p.code
-                        readOnly: true
-                        selectByMouse: true
-                        color: Theme.gray900
-                        selectionColor: Theme.gray300
-                        font.family: Theme.fontFamily
-                        font.pixelSize: 20
-                        font.weight: Font.DemiBold
-                        verticalAlignment: TextEdit.AlignVCenter
-                    }
-                }
-                Label {
-                    text: qsTr("%n peer(s) connected", "", p2p.peerCount)
-                    color: Theme.textTertiary
-                }
-                FlatButton {
-                    Layout.fillWidth: true
-                    Layout.topMargin: 8
-                    text: qsTr("Disconnect")
-                    onClicked: {
-                        p2p.leave()
-                        roomDialog.close()
-                    }
-                }
-            }
-
-            // Not in a room: invite code + Join, then "or", then Create
-            ColumnLayout {
-                visible: p2p.state !== "inRoom"
-                enabled: p2p.state === "idle"
-                Layout.fillWidth: true
-                spacing: 16
-
-                UnderlineField {
-                    id: codeField
-                    Layout.fillWidth: true
-                    placeholderText: "purple-falcon-river"
-                    inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
-                    onAccepted: if (joinButton.enabled) joinButton.clicked()
-                }
-                FlatButton {
-                    id: joinButton
-                    Layout.fillWidth: true
-                    accent: true
-                    text: p2p.state === "joining" ? qsTr("Waiting for the host…") : qsTr("Join")
-                    enabled: codeField.text.trim().length > 0
-                    onClicked: {
-                        roomDialog.error = ""
-                        roomDialog.joining = true
-                        p2p.join(codeField.text)
+                        Item { Layout.fillHeight: true }
                     }
                 }
 
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 12
-                    Rectangle { Layout.fillWidth: true; height: 1; color: Theme.divider }
-                    Label { text: qsTr("or"); color: Theme.textTertiary }
-                    Rectangle { Layout.fillWidth: true; height: 1; color: Theme.divider }
+                RoomPanel {
+                    id: roomPanel
+                    visible: window.roomOpen
+                    bridge: p2p
+                    messages: chatModel
+                    sidePadding: window.mobile ? 0 : 24
+                    SplitView.fillWidth: window.mobile
+                    SplitView.preferredWidth: 380
+                    SplitView.minimumWidth: window.mobile ? 0 : 280
+                    SplitView.maximumWidth: window.mobile ? Number.POSITIVE_INFINITY : split.width * 0.6
                 }
-
-                FlatButton {
-                    Layout.fillWidth: true
-                    text: p2p.state === "creating" ? qsTr("Creating…") : qsTr("Create a room")
-                    onClicked: {
-                        roomDialog.error = ""
-                        p2p.create()
-                    }
-                }
-            }
-
-            Label {
-                visible: roomDialog.error !== ""
-                Layout.fillWidth: true
-                text: roomDialog.error
-                color: Theme.danger
-                wrapMode: Text.Wrap
-                textFormat: Text.PlainText
             }
         }
     }

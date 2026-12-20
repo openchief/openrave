@@ -1,0 +1,215 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+
+// The room: join or create when outside one; invite code, Disconnect and chat inside one.
+// Main.qml docks it on the right (resizable) on desktop and gives it the full width on mobile.
+Item {
+    id: panel
+    required property var bridge // P2PBridge
+    required property ListModel messages // kind: "me" | "peer" | "system", who, body
+    property string error: ""
+    property real sidePadding: 24 // gap after the drag handle; 0 when full width
+
+    readonly property bool inRoom: bridge.state === "inRoom"
+
+    ColumnLayout {
+        anchors { fill: parent; leftMargin: panel.sidePadding; topMargin: 24 }
+        spacing: 16
+
+        RowLayout {
+            Layout.fillWidth: true
+            Label {
+                Layout.fillWidth: true
+                text: panel.inRoom ? qsTr("Room") : qsTr("Join a room")
+                color: Theme.textPrimary
+                font.pixelSize: Theme.fontTitle
+                font.weight: Font.DemiBold
+                elide: Label.ElideRight
+            }
+            FlatButton {
+                visible: panel.inRoom
+                text: qsTr("Disconnect")
+                onClicked: panel.bridge.leave()
+            }
+        }
+
+        // Not in a room: invite code + Join, then "or", then Create
+        ColumnLayout {
+            visible: !panel.inRoom
+            enabled: panel.bridge.state === "idle"
+            Layout.fillWidth: true
+            spacing: 16
+
+            UnderlineField {
+                id: codeField
+                Layout.fillWidth: true
+                placeholderText: "purple-falcon-river"
+                inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
+                onAccepted: if (joinButton.enabled) joinButton.clicked()
+            }
+            FlatButton {
+                id: joinButton
+                Layout.fillWidth: true
+                accent: true
+                text: panel.bridge.state === "joining" ? qsTr("Waiting for someone in the room…") : qsTr("Join")
+                enabled: codeField.text.trim().length > 0
+                onClicked: {
+                    panel.error = ""
+                    panel.bridge.join(codeField.text)
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 12
+                Rectangle { Layout.fillWidth: true; height: 1; color: Theme.divider }
+                Label { text: qsTr("or"); color: Theme.textTertiary }
+                Rectangle { Layout.fillWidth: true; height: 1; color: Theme.divider }
+            }
+            FlatButton {
+                Layout.fillWidth: true
+                text: panel.bridge.state === "creating" ? qsTr("Creating…") : qsTr("Create a room")
+                onClicked: {
+                    panel.error = ""
+                    panel.bridge.create()
+                }
+            }
+        }
+
+        // In a room: the code to share on an olive tile, and who's here
+        Rectangle {
+            visible: panel.inRoom && panel.bridge.code !== ""
+            Layout.fillWidth: true
+            implicitHeight: codeText.implicitHeight + 32
+            radius: Theme.radiusTile
+            color: Theme.olive500
+            TextEdit {
+                id: codeText
+                anchors { fill: parent; margins: 16 }
+                text: panel.bridge.code
+                readOnly: true
+                selectByMouse: true
+                wrapMode: TextEdit.Wrap
+                color: Theme.gray900
+                selectionColor: Theme.gray300
+                font.family: Theme.fontFamily
+                font.pixelSize: 20
+                font.weight: Font.DemiBold
+                verticalAlignment: TextEdit.AlignVCenter
+            }
+        }
+        Label {
+            visible: panel.inRoom
+            text: qsTr("Share this invite code · %n peer(s) connected", "", panel.bridge.peerCount)
+            color: Theme.textTertiary
+            font.pixelSize: Theme.fontSmall
+        }
+
+        Label {
+            visible: panel.error !== ""
+            Layout.fillWidth: true
+            text: panel.error
+            color: Theme.danger
+            wrapMode: Text.Wrap
+            textFormat: Text.PlainText
+        }
+
+        Rectangle { visible: panel.inRoom; Layout.fillWidth: true; height: 1; color: Theme.divider }
+
+        ListView {
+            visible: panel.inRoom
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            clip: true
+            spacing: 12
+            model: panel.messages
+            delegate: Item {
+                id: row
+                required property string kind
+                required property string who
+                required property string body
+                readonly property bool mine: kind === "me"
+                readonly property real maxBubble: width * 0.8
+
+                width: ListView.view.width
+                height: kind === "system" ? notice.implicitHeight : bubbleColumn.implicitHeight
+
+                // Connect / disconnect: dim, centered
+                Label {
+                    id: notice
+                    visible: row.kind === "system"
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    text: row.body
+                    color: Theme.textTertiary
+                    opacity: 0.7
+                    font.pixelSize: Theme.fontSmall
+                    wrapMode: Text.Wrap
+                    textFormat: Text.PlainText
+                }
+
+                // Messages: mine on the right (mint), others on the left (gray) with their name above
+                Column {
+                    id: bubbleColumn
+                    visible: row.kind !== "system"
+                    anchors.right: row.mine ? parent.right : undefined
+                    anchors.left: row.mine ? undefined : parent.left
+                    spacing: 4
+
+                    Label {
+                        visible: !row.mine
+                        width: Math.min(implicitWidth, row.maxBubble)
+                        text: row.who
+                        color: Theme.textTertiary
+                        font.pixelSize: Theme.fontSmall
+                        wrapMode: Text.Wrap // long names wrap instead of running off the edge
+                        textFormat: Text.PlainText
+                    }
+                    Rectangle {
+                        anchors.right: row.mine ? parent.right : undefined
+                        width: message.width + 24
+                        height: message.implicitHeight + 16
+                        radius: Theme.radiusTile
+                        color: row.mine ? Theme.accent : Theme.control
+                        Label {
+                            id: message
+                            x: 12
+                            y: 8
+                            width: Math.min(implicitWidth, row.maxBubble - 24)
+                            text: row.body
+                            color: row.mine ? Theme.onAccent : Theme.textPrimary
+                            wrapMode: Text.Wrap
+                            textFormat: Text.PlainText // peer text: never render it as HTML
+                        }
+                    }
+                }
+            }
+            onCountChanged: positionViewAtEnd()
+        }
+
+        RowLayout {
+            visible: panel.inRoom
+            Layout.fillWidth: true
+            spacing: 12
+            UnderlineField {
+                id: chatField
+                Layout.fillWidth: true
+                placeholderText: qsTr("Message")
+                onAccepted: if (sendButton.enabled) sendButton.clicked()
+            }
+            FlatButton {
+                id: sendButton
+                accent: true
+                text: qsTr("Send")
+                enabled: chatField.text.trim().length > 0 && panel.bridge.peerCount > 0
+                onClicked: {
+                    panel.bridge.sendChat(chatField.text)
+                    panel.messages.append({ kind: "me", who: "", body: chatField.text })
+                    chatField.clear()
+                }
+            }
+        }
+
+        Item { visible: !panel.inRoom; Layout.fillHeight: true } // keeps the join form at the top
+    }
+}
