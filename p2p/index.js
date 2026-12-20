@@ -1,25 +1,39 @@
 // OpenRave P2P sidecar. Talks to the Qt app with JSON lines on stdin/stdout.
 //
-// app -> core: {type:'create'} | {type:'join', secret:<64 hex>} | {type:'send', data} | {type:'leave'}
-// core -> app: {type:'joined', secret, topic} | {type:'peer', id} | {type:'peer-left', id}
-//              {type:'message', from, data} | {type:'error', message}
+// app -> core: {type:'create'}                  host a new room; answers 'created' with an invite code
+//              {type:'join', code}              ask the host behind an invite code to let us in
+//              {type:'approve', id, allow}      host's answer to a 'join-request'
+//              {type:'send', data} | {type:'leave'}
+// core -> app: {type:'created', code, topic} | {type:'join-request', id} | {type:'joined', topic}
+//              {type:'peer', id} | {type:'peer-left', id} | {type:'message', from, data} | {type:'error', message}
+//
+// Wire (first line on every connection): {auth} from room members, {invite:1} from a guest with a code.
+// The host answers an approved guest with {secret}, or {denied:1}.
 
 const Hyperswarm = require('hyperswarm')
 const crypto = require('hypercore-crypto')
 const b4a = require('b4a')
 const sodium = require('sodium-universal')
 const process = require('process')
+const invite = require('./invite.js')
 
 const MAX_LINE = 64 * 1024
-const AUTH_TIMEOUT = 10000
+const AUTH_TIMEOUT = 10000 // to send a valid first line
+const APPROVAL_TIMEOUT = 120000 // for the host's human to click Allow
+const FIND_HOST_TIMEOUT = 60000 // for a guest to reach a host
 const AUTH_NS = b4a.from('openrave/room-auth/v1')
+const HEX64 = /^[0-9a-f]{64}$/
 
 const swarm = new Hyperswarm()
-const peers = new Map() // id hex -> authenticated connection
-let discovery = null
+const peers = new Map() // id hex -> member connection
+const pending = new Map() // id hex -> guest connection waiting for the host's approval
 let roomSecret = null
+let hosting = false // true while our invite code is open
+let guest = null // { topic, timer } while we look for a host
 
 const emit = (msg) => process.stdout.write(JSON.stringify(msg) + '\n')
+const send = (conn, msg) => conn.write(JSON.stringify(msg) + '\n')
+const hex = (buf) => b4a.toString(buf, 'hex')
 
 // Splits a byte stream into JSON objects, one per line. Drops bad or oversized lines.
 // Buffers bytes, not text, so a multi-byte character split across chunks decodes intact.
@@ -48,58 +62,128 @@ function proof (handshakeHash, initiator) {
   return out
 }
 
+function validProof (conn, auth) {
+  if (typeof auth !== 'string' || !HEX64.test(auth)) return false
+  return sodium.sodium_memcmp(b4a.from(auth, 'hex'), proof(conn.handshakeHash, !conn.isInitiator))
+}
+
 swarm.on('connection', (conn, info) => {
-  const id = b4a.toString(info.publicKey, 'hex')
-  let authed = false
+  const id = hex(info.publicKey)
+  let state = 'new' // -> 'member', 'requesting' (host side) or 'asking' (guest side)
   conn.on('error', () => {}) // close follows; nothing to recover
-  if (!roomSecret) return conn.destroy() // not in a room yet: nothing to authenticate against
-  const timer = setTimeout(() => conn.destroy(), AUTH_TIMEOUT)
+  let timer = setTimeout(() => conn.destroy(), AUTH_TIMEOUT)
 
-  conn.write(JSON.stringify({ auth: b4a.toString(proof(conn.handshakeHash, conn.isInitiator), 'hex') }) + '\n')
-
-  onLines(conn, (msg) => {
-    if (authed) return emit({ type: 'message', from: id, data: msg.data })
-    const expected = proof(conn.handshakeHash, !conn.isInitiator)
-    const got = typeof msg.auth === 'string' && /^[0-9a-f]{64}$/.test(msg.auth) ? b4a.from(msg.auth, 'hex') : null
-    if (!got || !sodium.sodium_memcmp(got, expected)) return conn.destroy()
-    authed = true
+  conn.admit = () => {
+    state = 'member'
     clearTimeout(timer)
     const known = peers.has(id) // reconnect while the old connection is still open
     peers.set(id, conn)
     if (!known) emit({ type: 'peer', id })
+  }
+
+  if (roomSecret) send(conn, { auth: hex(proof(conn.handshakeHash, conn.isInitiator)) })
+  else if (guest) {
+    send(conn, { invite: 1 })
+    state = 'asking'
+    clearTimeout(guest.timer) // found a host; now we wait for its human
+  } else return conn.destroy()
+
+  onLines(conn, (msg) => {
+    if (state === 'member') return emit({ type: 'message', from: id, data: msg.data })
+
+    if (state === 'asking') {
+      if (typeof msg.secret === 'string' && HEX64.test(msg.secret)) {
+        if (roomSecret) return conn.destroy() // another host already let us in (code collision)
+        conn.admit()
+        return enterRoom(msg.secret).then((topic) => emit({ type: 'joined', topic }))
+      }
+      if (msg.denied) {
+        state = 'done'
+        conn.destroy()
+        return stopLooking('the host declined your request')
+      }
+      return // ignore the host's {auth}: we can't check it without the secret
+    }
+
+    if (state === 'new' && roomSecret && validProof(conn, msg.auth)) return conn.admit()
+    if (state === 'new' && hosting && msg.invite) {
+      state = 'requesting'
+      clearTimeout(timer)
+      timer = setTimeout(() => conn.destroy(), APPROVAL_TIMEOUT)
+      pending.set(id, conn)
+      return emit({ type: 'join-request', id })
+    }
+    conn.destroy()
   })
 
   conn.on('close', () => {
     clearTimeout(timer)
-    if (!authed || peers.get(id) !== conn) return // never admitted, or replaced by a newer connection
+    if (pending.get(id) === conn) pending.delete(id)
+    if (state === 'asking') return stopLooking('the host did not answer')
+    if (state !== 'member' || peers.get(id) !== conn) return // never admitted, or replaced by a newer connection
     peers.delete(id)
     emit({ type: 'peer-left', id })
   })
 })
 
-async function join (secretHex) {
-  if (discovery) throw new Error('already in a room')
-  if (!/^[0-9a-f]{64}$/i.test(secretHex)) throw new Error('secret must be 64 hex chars')
+// Joins the room topic once we hold the secret.
+// shortcut: mesh (server+client), not the host star from idea.md §8; switch in Phase 1
+async function enterRoom (secretHex) {
   roomSecret = b4a.from(secretHex, 'hex')
   const topic = crypto.discoveryKey(roomSecret) // hashed, so DHT nodes never see the secret
-  // shortcut: mesh (server+client), not the host star from idea.md §8; switch in Phase 1
-  try {
-    discovery = swarm.join(topic, { server: true, client: true })
-    await discovery.flushed()
-  } catch (err) {
-    // leave no half-joined state, so the app can retry
-    await swarm.leave(topic).catch(() => {})
-    discovery = null
-    roomSecret = null
-    throw err
+  if (guest) {
+    clearTimeout(guest.timer)
+    swarm.leave(guest.topic).catch(() => {})
+    guest = null
   }
-  emit({ type: 'joined', secret: secretHex, topic: b4a.toString(topic, 'hex') })
+  await swarm.join(topic, { server: true, client: true }).flushed()
+  return hex(topic)
+}
+
+async function create () {
+  if (roomSecret || guest) throw new Error('already in a room')
+  const topic = await enterRoom(hex(crypto.randomBytes(32)))
+  const code = invite.generate()
+  hosting = true
+  await swarm.join(invite.topic(code), { server: true, client: false }).flushed()
+  emit({ type: 'created', code, topic })
+}
+
+// Guest gives up on an invite code: stop looking and let the app try again.
+function stopLooking (message) {
+  if (!guest) return
+  clearTimeout(guest.timer)
+  swarm.leave(guest.topic).catch(() => {})
+  guest = null
+  emit({ type: 'error', message })
+}
+
+function join (input) {
+  if (roomSecret || guest) throw new Error('already in a room')
+  const code = invite.normalize(input)
+  if (!code) throw new Error('an invite code is 3 words, like purple-falcon-river')
+  const topic = invite.topic(code)
+  guest = { topic, timer: setTimeout(() => stopLooking('no host found for that code'), FIND_HOST_TIMEOUT) }
+  swarm.join(topic, { server: false, client: true })
+}
+
+function approve (id, allow) {
+  const conn = pending.get(String(id))
+  if (!conn) throw new Error('that join request is gone')
+  pending.delete(String(id))
+  if (!allow) {
+    send(conn, { denied: 1 })
+    return conn.end()
+  }
+  send(conn, { secret: hex(roomSecret) }) // over the Noise session, to the key the host just approved
+  conn.admit()
 }
 
 async function handle (msg) {
   switch (msg.type) {
-    case 'create': return join(b4a.toString(crypto.randomBytes(32), 'hex'))
-    case 'join': return join(String(msg.secret))
+    case 'create': return create()
+    case 'join': return join(msg.code)
+    case 'approve': return approve(msg.id, msg.allow === true)
     case 'send': {
       const line = JSON.stringify({ data: msg.data }) + '\n'
       for (const conn of peers.values()) conn.write(line)

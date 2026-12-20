@@ -1,0 +1,50 @@
+#pragma once
+
+#include <QJsonObject>
+#include <QObject>
+#include <QProcess>
+#include <QSet>
+#include <QtQml/qqmlregistration.h>
+
+// Runs the Bare P2P sidecar (p2p/index.js) and speaks its JSON-lines protocol on stdin/stdout.
+class P2PBridge : public QObject
+{
+    Q_OBJECT
+    QML_ELEMENT
+    // "idle", "creating", "joining" or "inRoom"
+    Q_PROPERTY(QString state READ state NOTIFY stateChanged)
+    // Invite code while we host a room, empty otherwise
+    Q_PROPERTY(QString code READ code NOTIFY stateChanged)
+    Q_PROPERTY(int peerCount READ peerCount NOTIFY peersChanged)
+
+public:
+    explicit P2PBridge(QObject *parent = nullptr);
+    ~P2PBridge() override;
+
+    QString state() const { return m_state; }
+    QString code() const { return m_code; }
+    int peerCount() const { return int(m_peers.size()); }
+
+    Q_INVOKABLE void create();
+    Q_INVOKABLE void join(const QString &code);
+    Q_INVOKABLE void approve(const QString &id, bool allow);
+    Q_INVOKABLE void sendChat(const QString &text);
+
+signals:
+    void stateChanged();
+    void peersChanged();
+    void joinRequest(const QString &id);
+    void chatReceived(const QString &from, const QString &text);
+    void errorOccurred(const QString &message);
+
+private:
+    void send(const QJsonObject &msg);
+    void handle(const QJsonObject &msg);
+    void setState(const QString &state);
+
+    QProcess m_proc;
+    QString m_state = QStringLiteral("idle");
+    QString m_code;
+    QSet<QString> m_peers;
+    bool m_quitting = false;
+};

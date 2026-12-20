@@ -1,8 +1,9 @@
-// Spawns two sidecars, joins them to one room over the real DHT, and checks a message gets through.
+// Spawns sidecars and runs the invite flow over the real DHT: create, join by code, approve, deny, chat, leave.
 const { spawn } = require('bare-subprocess')
 const b4a = require('b4a')
 const Hyperswarm = require('hyperswarm')
 const process = require('process')
+const invite = require('./invite.js')
 
 function sidecar (name) {
   const child = spawn(process.execPath, [require.resolve('./index.js')], { stdio: ['pipe', 'pipe', 'inherit'] })
@@ -29,21 +30,39 @@ function sidecar (name) {
   }
 }
 
-const timer = setTimeout(() => { console.error('FAIL: timed out'); process.exit(1) }, 60000)
+const timer = setTimeout(() => { console.error('FAIL: timed out'); process.exit(1) }, 90000)
+const assert = (ok, what) => { if (!ok) throw new Error(what) }
 
 async function main () {
-  const a = sidecar('A')
-  const b = sidecar('B')
+  // Codes: 3 known words, normalized; anything else rejected.
+  const code = invite.generate()
+  assert(/^[a-z]+-[a-z]+-[a-z]+$/.test(code), 'bad generated code ' + code)
+  assert(invite.normalize('  Abandon ABILITY_able ') === 'abandon-ability-able', 'normalize')
+  assert(invite.normalize('abandon-ability') === null && invite.normalize('abandon-ability-notaword') === null, 'reject')
 
-  a.send({ type: 'join', secret: 'nothex' })
-  if (!(await a.next('error')).message.includes('64 hex')) throw new Error('bad secret accepted')
+  const host = sidecar('H')
+  const guest = sidecar('G')
+  const stranger = sidecar('S')
 
-  a.send({ type: 'create' })
-  const { secret, topic } = await a.next('joined')
-  b.send({ type: 'join', secret })
-  await Promise.all([a.next('peer'), b.next('peer')])
+  guest.send({ type: 'join', code: 'not-a-code' })
+  assert((await guest.next('error')).message.includes('3 words'), 'bad code accepted')
 
-  // Intruder knows the topic (DHT nodes see it) but not the secret. It replays the proof it receives.
+  host.send({ type: 'create' })
+  const created = await host.next('created')
+
+  // Approved guest gets in.
+  guest.send({ type: 'join', code: created.code.toUpperCase().replace(/-/g, ' ') })
+  const req = await host.next('join-request')
+  host.send({ type: 'approve', id: req.id, allow: true })
+  await Promise.all([guest.next('joined'), guest.next('peer'), host.next('peer')])
+
+  // Declined stranger stays out.
+  stranger.send({ type: 'join', code: created.code })
+  const req2 = await host.next('join-request')
+  host.send({ type: 'approve', id: req2.id, allow: false })
+  assert((await stranger.next('error')).message.includes('declined'), 'stranger not declined')
+
+  // Intruder knows the room topic (DHT nodes see it) but not the secret. It replays the proof it receives.
   const intruder = new Hyperswarm()
   const dropped = new Promise((resolve) => {
     let closes = 0
@@ -53,28 +72,31 @@ async function main () {
       conn.on('close', () => { if (++closes === 2) resolve() })
     })
   })
-  intruder.join(b4a.from(topic, 'hex'), { server: false, client: true })
+  intruder.join(b4a.from(created.topic, 'hex'), { server: false, client: true })
   await dropped
   await intruder.destroy()
-  const intruderId = b4a.toString(intruder.keyPair.publicKey, 'hex')
-  if ([...a.events, ...b.events].some((m) => m.type === 'peer' && m.id === intruderId)) throw new Error('intruder admitted')
-  console.log('intruder dropped by both sidecars')
+  const outsiders = new Set([b4a.toString(intruder.keyPair.publicKey, 'hex')])
+  const admitted = [...host.events, ...guest.events].filter((m) => m.type === 'peer').map((m) => m.id)
+  assert(admitted.length === 2 && !admitted.some((id) => outsiders.has(id)), 'outsider admitted: ' + admitted)
+  assert(!host.events.some((m) => m.type === 'peer' && m.id === req2.id), 'declined stranger admitted')
+  console.log('intruder and stranger kept out')
 
   // Split the command mid-character to check multi-byte text survives chunking.
   const cmd = b4a.from(JSON.stringify({ type: 'send', data: { type: 'chat', text: 'héllo ദ' } }) + '\n')
   const cut = cmd.indexOf(0xc3) + 1 // inside the two-byte 'é'
-  a.raw(cmd.subarray(0, cut))
+  host.raw(cmd.subarray(0, cut))
   await new Promise((resolve) => setTimeout(resolve, 50))
-  a.raw(cmd.subarray(cut))
-  const got = await b.next('message')
-  if (got.data.text !== 'héllo ദ') throw new Error('wrong message: ' + JSON.stringify(got))
+  host.raw(cmd.subarray(cut))
+  const got = await guest.next('message')
+  assert(got.data.text === 'héllo ദ', 'wrong message: ' + JSON.stringify(got))
 
-  a.send({ type: 'leave' })
-  await b.next('peer-left')
+  host.send({ type: 'leave' })
+  await guest.next('peer-left')
 
   console.log('PASS')
   clearTimeout(timer)
-  b.kill()
+  guest.kill()
+  stranger.kill()
 }
 
 main().catch((err) => { console.error('FAIL:', err.message); process.exit(1) })

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.21)
 project(openrave VERSION 0.0.1 LANGUAGES CXX)
 
-find_package(Qt6 6.8 REQUIRED COMPONENTS Quick)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Quick Svg)
 qt_standard_project_setup(REQUIRES 6.8)
 
 qt_add_executable(openrave src/main.cpp)
@@ -9,6 +9,8 @@ qt_add_executable(openrave src/main.cpp)
 qt_add_qml_module(openrave
     URI OpenRave
     QML_FILES src/qml/Main.qml
+    SOURCES src/P2PBridge.h src/P2PBridge.cpp
+    RESOURCES src/qml/icons/room.svg
 )
 
 set_target_properties(openrave PROPERTIES
@@ -16,7 +18,14 @@ set_target_properties(openrave PROPERTIES
     WIN32_EXECUTABLE TRUE
 )
 
-target_link_libraries(openrave PRIVATE Qt6::Quick)
+# Svg: the QML icons are SVG; linking it also makes the deploy tools ship the SVG image plugin.
+target_link_libraries(openrave PRIVATE Qt6::Quick Qt6::Svg)
+
+# The generated QML type registration includes P2PBridge.h by name.
+target_include_directories(openrave PRIVATE src)
+
+# Where the Bare P2P sidecar lives (dev builds run it from the source tree).
+target_compile_definitions(openrave PRIVATE OPENRAVE_P2P_DIR="${CMAKE_SOURCE_DIR}/p2p")
 
 # `cmake --install` produces a self-contained app with Qt bundled on Windows/Linux.
 # macOS: the Makefile runs macdeployqt directly, because this script copies Homebrew
