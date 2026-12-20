@@ -74,3 +74,4 @@ node_modules/
 # CMake build output
 build/
 dist/
+dist-css/
