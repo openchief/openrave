@@ -18,12 +18,14 @@ struct Step {
 };
 
 // drift = target - our position, in seconds. Big gaps jump; small ones are played away so nobody sees a skip.
-inline Step decide(double drift, bool playing)
+// nudging: we're already playing faster or slower. It starts at 100 ms and stops at 30 ms, so it doesn't flicker on
+// and off around one line (a jump lands ~150 ms late while the decoder catches up; this closes that too).
+inline Step decide(double drift, bool playing, bool nudging = false)
 {
     const double gap = std::abs(drift);
     if (gap > (playing ? 1.0 : 0.04)) // paused, speeding up does nothing: jump to the host's frame (within a frame)
         return {true, 1.0};
-    if (playing && gap > 0.15)
+    if (playing && gap > (nudging ? 0.03 : 0.1))
         return {false, drift > 0 ? 1.05 : 0.95};
     return {false, 1.0};
 }

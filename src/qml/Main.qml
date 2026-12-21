@@ -144,7 +144,9 @@ ApplicationWindow {
                     visible: !window.showSettings
                     bridge: p2p
                     fullscreen: window.fullscreen
+                    roomOpen: window.roomOpen
                     onToggleFullscreen: window.fullscreen = !window.fullscreen
+                    onToggleRoom: window.roomOpen = !window.roomOpen
                 }
 
                 SettingsPage {
@@ -164,7 +166,8 @@ ApplicationWindow {
                     id: overlaySlot
                     anchors { left: parent.left; right: parent.right; top: parent.top }
                     height: window.headerHeight
-                    opacity: window.showSettings || playerView.chromeVisible ? 1 : 0
+                    // Not in full screen: there it's just the film and its controls (the bar has a room button).
+                    opacity: window.showSettings || (playerView.chromeVisible && !window.fullscreen) ? 1 : 0
                     visible: opacity > 0
                     Behavior on opacity { NumberAnimation { duration: Theme.duration } }
                     Rectangle {

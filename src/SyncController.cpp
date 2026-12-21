@@ -90,7 +90,7 @@ bool SyncController::leading() const
 
 bool SyncController::playing() const
 {
-    return leading() ? m_wantPlay : m_remote.value("playing").toBool();
+    return leading() ? m_wantPlay : m_remote.value("playing").toBool() && !m_localPause;
 }
 
 bool SyncController::canControl() const
@@ -137,6 +137,11 @@ void SyncController::play()
     if (leading()) {
         m_wantPlay = true;
         apply();
+    } else if (m_localPause) { // back to wherever the room is now
+        m_localPause = false;
+        m_settleUntil = 0;
+        follow();
+        emit changed();
     } else if (canControl()) {
         m_bridge->control(QStringLiteral("play"));
     }
@@ -149,6 +154,11 @@ void SyncController::pause()
         apply();
     } else if (canControl()) {
         m_bridge->control(QStringLiteral("pause"));
+    } else { // no say over the room: pause just ours (the room doesn't wait for us)
+        m_localPause = true;
+        if (m_player)
+            m_player->setPaused(true);
+        emit changed();
     }
 }
 
@@ -203,7 +213,7 @@ void SyncController::broadcast()
 
 void SyncController::follow()
 {
-    if (!m_player || !m_player->loaded() || m_remote.isEmpty() || leading())
+    if (!m_player || !m_player->loaded() || m_remote.isEmpty() || leading() || m_localPause)
         return;
     const bool playing = m_remote.value("playing").toBool();
     const double rate = m_remote.value("rate").toDouble(1);
@@ -215,7 +225,8 @@ void SyncController::follow()
     const double target = Drift::target(playing, m_remote.value("position").toDouble(),
                                         // a double: the clock offset makes it fractional, and toInteger() gives 0 then
                                         qint64(m_remote.value("at").toDouble()), t, rate);
-    const Drift::Step step = Drift::decide(target - m_player->position(), playing);
+    const Drift::Step step = Drift::decide(target - m_player->position(), playing, m_nudging);
+    m_nudging = step.speed != 1.0;
     if (step.seek) {
         m_player->seek(target);
         m_settleUntil = t + SettleMs;
@@ -238,6 +249,8 @@ void SyncController::reportReady()
 
 void SyncController::onRoomChanged()
 {
+    if (!inRoom() || leading())
+        m_localPause = false;
     if (!inRoom()) {
         m_remote = {};
         m_ready.clear();

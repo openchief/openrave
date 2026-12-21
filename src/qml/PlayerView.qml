@@ -10,7 +10,9 @@ FocusScope {
     id: view
     required property P2PBridge bridge
     property bool fullscreen: false
+    property bool roomOpen: false
     signal toggleFullscreen()
+    signal toggleRoom()
     // The window's header shows over the video only while the controls do.
     readonly property bool chromeVisible: controlsShown || !player.loaded
     property bool controlsShown: true
@@ -31,7 +33,14 @@ FocusScope {
     function skip(seconds) { sync.seek(Math.min(Math.max(0, player.position + seconds), player.duration)) }
     function tracksOf(type) { return player.tracks.filter((t) => t.type === type) }
 
-    SyncController { id: sync; bridge: view.bridge; player: player; onPlayingChanged: view.wake() }
+    SyncController {
+        id: sync
+        bridge: view.bridge
+        player: player
+        property bool wasPlaying: false
+        // The notify signal also fires on every state from the host (every 2 s): wake only on a real change.
+        onPlayingChanged: if (playing !== wasPlaying) { wasPlaying = playing; view.wake() }
+    }
 
     Timer {
         id: hideTimer
@@ -72,8 +81,8 @@ FocusScope {
         if (!player.loaded) return
         switch (event.key) {
         case Qt.Key_Space: case Qt.Key_K: view.togglePlay(); break
-        case Qt.Key_Left: view.skip(-10); break
-        case Qt.Key_Right: view.skip(10); break
+        case Qt.Key_Left: if (sync.canControl) view.skip(-10); break
+        case Qt.Key_Right: if (sync.canControl) view.skip(10); break
         case Qt.Key_Up: player.volume = player.volume + 5; break
         case Qt.Key_Down: player.volume = player.volume - 5; break
         case Qt.Key_M: player.muted = !player.muted; break
@@ -136,7 +145,7 @@ FocusScope {
         display: AbstractButton.IconOnly
         icon.width: 22
         icon.height: 22
-        icon.color: enabled ? "white" : Theme.textTertiary
+        icon.color: !enabled ? Theme.textTertiary : checked ? Theme.accent : "white"
         hoverEnabled: true
         Accessible.name: tip
         ToolTip.visible: hovered && tip !== ""
@@ -221,7 +230,8 @@ FocusScope {
                 text: sync.waitingFor.length > 0 ? qsTr("Waiting for %1").arg(sync.waitingFor.join(", "))
                       : sync.hostFile !== "" && sync.hostFileSize !== player.fileSize
                         ? qsTr("Your file isn't the same size as the host's (%1, %2): it may be a different version.").arg(sync.hostFile).arg(view.size(sync.hostFileSize))
-                      : !sync.canControl ? qsTr("The host controls playback in this room.")
+                      : sync.localPause ? qsTr("Paused just for you. Press play to catch up with the room.")
+                      : !sync.canControl ? qsTr("The host controls playback in this room. You can still pause for yourself.")
                       : ""
                 color: Theme.gray300
                 font.pixelSize: Theme.fontSmall
@@ -234,7 +244,7 @@ FocusScope {
                 spacing: 4
 
                 BarButton {
-                    enabled: sync.canControl
+                    // Always usable: without control of the room, it pauses just this player (SyncController.localPause).
                     icon.source: sync.playing ? "icons/pause.svg" : "icons/play.svg" // Phosphor "play-fill" / "pause-fill"
                     tip: sync.playing ? qsTr("Pause (Space)") : qsTr("Play (Space)")
                     onClicked: view.togglePlay()
@@ -390,6 +400,12 @@ FocusScope {
                     icon.source: "icons/folder-open.svg"
                     tip: qsTr("Open video")
                     onClicked: fileDialog.open()
+                }
+                BarButton {
+                    icon.source: "icons/chat-circle-text.svg" // Phosphor "chat-circle-text"
+                    checked: view.roomOpen // shown, not toggled by the click: the window owns roomOpen
+                    tip: view.roomOpen ? qsTr("Hide room and chat") : qsTr("Show room and chat")
+                    onClicked: view.toggleRoom()
                 }
                 BarButton {
                     icon.source: view.fullscreen ? "icons/corners-in.svg" : "icons/corners-out.svg"

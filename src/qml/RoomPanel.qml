@@ -59,7 +59,7 @@ Item {
                 id: roomMenuButton
                 visible: panel.inRoom
                 large: true
-                icon.source: "icons/gear-six.svg" // Phosphor "gear-six" (regular); the header's plain gear is app settings
+                icon.source: "icons/dots-three-vertical.svg" // Phosphor "dots-three-vertical": room actions, not app settings
                 Accessible.name: qsTr("Room settings")
                 ToolTip.visible: hovered && !roomMenu.visible
                 ToolTip.text: qsTr("Room settings")

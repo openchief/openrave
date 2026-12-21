@@ -22,7 +22,9 @@ class SyncController : public QObject
     Q_PROPERTY(MpvPlayer *player READ player WRITE setPlayer NOTIFY playerChanged)
     Q_PROPERTY(bool playing READ playing NOTIFY changed) // the room wants to play (the button shows pause)
     Q_PROPERTY(double rate READ rate NOTIFY changed) // the room's playback speed
-    Q_PROPERTY(bool canControl READ canControl NOTIFY changed) // we may press play/pause/seek/speed
+    Q_PROPERTY(bool canControl READ canControl NOTIFY changed) // we may play/pause/seek/change speed for the room
+    // A member without control paused just their own player; play catches up with the room again.
+    Q_PROPERTY(bool localPause READ localPause NOTIFY changed)
     Q_PROPERTY(QStringList waitingFor READ waitingFor NOTIFY changed) // labels of members the room is waiting for
     Q_PROPERTY(QString hostFile READ hostFile NOTIFY changed) // what the host plays, as a member; empty otherwise
     Q_PROPERTY(qint64 hostFileSize READ hostFileSize NOTIFY changed)
@@ -38,6 +40,7 @@ public:
     bool playing() const;
     double rate() const { return leading() ? m_rate : m_remote.value("rate").toDouble(1); }
     bool canControl() const;
+    bool localPause() const { return m_localPause; }
     QStringList waitingFor() const;
     QString hostFile() const { return leading() ? QString() : m_remote.value("file").toObject().value("name").toString(); }
     qint64 hostFileSize() const { return leading() ? 0 : m_remote.value("file").toObject().value("size").toInteger(); }
@@ -69,6 +72,8 @@ private:
     bool m_wantPlay = false; // leader: play was pressed (actual playing also needs nobody to be buffering)
     bool m_wasLeading = true;
     double m_rate = 1; // leader: the speed we play and send
+    bool m_localPause = false;
+    bool m_nudging = false; // member: playing faster or slower to close a small gap (Drift::decide)
     QJsonObject m_remote; // member: the host's last state
     QHash<QString, QString> m_ready; // member id -> "none" / "ready" / "buffering"
     QString m_sentReady;

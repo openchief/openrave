@@ -27,8 +27,10 @@ int main()
     expect(!catchUp.seek && near(catchUp.speed, 1.05), "0.5 s behind: speed up");
     const auto slowDown = Drift::decide(-0.5, true);
     expect(!slowDown.seek && near(slowDown.speed, 0.95), "0.5 s ahead: slow down");
-    const auto inSync = Drift::decide(0.1, true);
-    expect(!inSync.seek && near(inSync.speed, 1), "0.1 s: leave it");
+    const auto inSync = Drift::decide(0.08, true);
+    expect(!inSync.seek && near(inSync.speed, 1), "80 ms: leave it");
+    expect(near(Drift::decide(0.08, true, true).speed, 1.05), "80 ms while already catching up: keep going");
+    expect(near(Drift::decide(0.02, true, true).speed, 1), "20 ms: caught up, stop");
     expect(Drift::decide(0.5, false).seek, "paused and 0.5 s off: seek, speed can't fix it");
     expect(Drift::decide(0.07, false).seek, "paused and 70 ms off: seek to the host's frame");
     expect(!Drift::decide(0.02, false).seek, "paused and 20 ms off (under a frame): leave it");

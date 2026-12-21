@@ -27,7 +27,8 @@ qt_add_qml_module(openrave
     SOURCES src/P2PBridge.h src/P2PBridge.cpp src/AppHome.h src/NodeKey.h
         src/MpvPlayer.h src/MpvPlayer.cpp src/SyncController.h src/SyncController.cpp src/Drift.h src/DevHooks.h
     RESOURCES src/qml/icons/door.svg src/qml/icons/gear.svg src/qml/icons/copy.svg src/qml/icons/check.svg
-        src/qml/icons/user-switch.svg src/qml/icons/user-circle-minus.svg src/qml/icons/gear-six.svg src/qml/logo.svg
+        src/qml/icons/user-switch.svg src/qml/icons/user-circle-minus.svg src/qml/icons/dots-three-vertical.svg src/qml/logo.svg
+        src/qml/icons/chat-circle-text.svg
         src/qml/icons/play.svg src/qml/icons/pause.svg src/qml/icons/folder-open.svg
         src/qml/icons/arrow-counter-clockwise.svg src/qml/icons/arrow-clockwise.svg src/qml/icons/subtitles.svg
         src/qml/icons/translate.svg src/qml/icons/speaker-high.svg src/qml/icons/speaker-x.svg

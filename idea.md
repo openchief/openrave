@@ -444,8 +444,9 @@ target = playing ? position + (hostNow - at) : position
 drift  = target - currentTime
 
 |drift| > 1.0 s   → seek(target, exact)
-|drift| > 0.15 s  → speed 1.05 / 0.95
+|drift| > 0.1 s   → speed 1.05 / 0.95, until within 0.03 s
 else              → speed 1.0
+paused: |drift| > 0.04 s → seek (no speed can fix a still frame)
 ```
 - Host broadcasts `state` on every change **and** every ~2 s.
 - Mark remotely applied seeks to avoid echo loops.
