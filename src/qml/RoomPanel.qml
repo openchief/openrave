@@ -69,7 +69,7 @@ Item {
                     id: roomMenu
                     x: roomMenuButton.width - width
                     y: roomMenuButton.height + 8
-                    width: 300
+                    width: 340
                     padding: 16
                     focus: true // Esc closes it
                     background: Rectangle {
@@ -81,6 +81,67 @@ Item {
 
                     contentItem: ColumnLayout {
                         spacing: 12
+
+                        // The code to share on an olive tile, with a copy button
+                        RowLayout {
+                            visible: panel.bridge.code !== ""
+                            Layout.fillWidth: true
+                            spacing: 12
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                implicitHeight: codeText.implicitHeight + 32
+                                radius: Theme.radiusTile
+                                color: Theme.olive500
+                                border.width: codeText.activeFocus ? 2 : 0 // focus ring for keyboard users
+                                border.color: Theme.gray100
+                                TextEdit {
+                                    id: codeText
+                                    anchors { fill: parent; margins: 16 }
+                                    text: panel.bridge.code
+                                    readOnly: true
+                                    selectByMouse: true
+                                    activeFocusOnTab: true
+                                    Accessible.name: qsTr("Invite code: %1").arg(text)
+                                    wrapMode: TextEdit.Wrap
+                                    color: Theme.gray900
+                                    selectionColor: Theme.gray300
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: 20
+                                    font.weight: Font.DemiBold
+                                    verticalAlignment: TextEdit.AlignVCenter
+                                }
+                            }
+                            IconButton {
+                                id: copyButton
+                                property bool copied: false
+                                large: true
+                                icon.source: copied ? "icons/check.svg" : "icons/copy.svg" // Phosphor "copy" / "check" (regular)
+                                Accessible.name: copied ? qsTr("Invite code copied") : qsTr("Copy invite code")
+                                ToolTip.visible: hovered
+                                ToolTip.text: copied ? qsTr("Copied") : qsTr("Copy")
+                                onClicked: {
+                                    codeText.selectAll()
+                                    codeText.copy()
+                                    codeText.deselect()
+                                    copied = true
+                                    copiedTimer.restart()
+                                }
+                                Timer { id: copiedTimer; interval: 1500; onTriggered: copyButton.copied = false }
+                            }
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            text: qsTr("Share this invite code · %n peer(s) connected", "", panel.bridge.peerCount)
+                                  + " · " + (panel.bridge.isHost ? qsTr("you're the host") : qsTr("host: %1").arg(panel.hostLabel))
+                                  + (panel.bridge.inviteAll ? "" : " · " + qsTr("only the host lets people in"))
+                            color: Theme.textTertiary
+                            font.pixelSize: Theme.fontSmall
+                            wrapMode: Text.Wrap
+                            textFormat: Text.PlainText
+                        }
+
+                        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.divider }
 
                         Label {
                             text: qsTr("People here")
@@ -154,25 +215,6 @@ Item {
                     }
                 }
             }
-            IconButton {
-                visible: panel.inRoom && panel.bridge.isHost
-                large: true
-                icon.source: "icons/x-circle.svg" // Phosphor "x-circle" (regular)
-                Accessible.name: qsTr("End room")
-                Accessible.description: qsTr("Disconnects everyone")
-                ToolTip.visible: hovered
-                ToolTip.text: qsTr("End room for everyone")
-                onClicked: panel.bridge.endRoom()
-            }
-            IconButton {
-                visible: panel.inRoom
-                large: true
-                icon.source: "icons/sign-out.svg" // Phosphor "sign-out" (regular)
-                Accessible.name: qsTr("Disconnect")
-                ToolTip.visible: hovered
-                ToolTip.text: qsTr("Disconnect")
-                onClicked: panel.bridge.leave()
-            }
             FlatButton {
                 visible: panel.busy // a wrong code would otherwise leave the form locked for a minute
                 text: qsTr("Cancel")
@@ -231,99 +273,6 @@ Item {
                 onClicked: {
                     panel.error = ""
                     panel.bridge.create(inviteAllBox.checked, mediaAllBox.checked)
-                }
-            }
-        }
-
-        // In a room: the code to share on an olive tile, a Copy button, and who's here
-        RowLayout {
-            visible: panel.inRoom && panel.bridge.code !== ""
-            Layout.fillWidth: true
-            spacing: 12
-
-            Rectangle {
-                Layout.fillWidth: true
-                implicitHeight: codeText.implicitHeight + 32
-                radius: Theme.radiusTile
-                color: Theme.olive500
-                border.width: codeText.activeFocus ? 2 : 0 // focus ring for keyboard users
-                border.color: Theme.gray100
-                TextEdit {
-                    id: codeText
-                    anchors { fill: parent; margins: 16 }
-                    text: panel.bridge.code
-                    readOnly: true
-                    selectByMouse: true
-                    activeFocusOnTab: true
-                    Accessible.name: qsTr("Invite code: %1").arg(text)
-                    wrapMode: TextEdit.Wrap
-                    color: Theme.gray900
-                    selectionColor: Theme.gray300
-                    font.family: Theme.fontFamily
-                    font.pixelSize: 20
-                    font.weight: Font.DemiBold
-                    verticalAlignment: TextEdit.AlignVCenter
-                }
-            }
-            IconButton {
-                id: copyButton
-                property bool copied: false
-                large: true
-                icon.source: copied ? "icons/check.svg" : "icons/copy.svg" // Phosphor "copy" / "check" (regular)
-                Accessible.name: copied ? qsTr("Invite code copied") : qsTr("Copy invite code")
-                ToolTip.visible: hovered
-                ToolTip.text: copied ? qsTr("Copied") : qsTr("Copy")
-                onClicked: {
-                    codeText.selectAll()
-                    codeText.copy()
-                    codeText.deselect()
-                    copied = true
-                    copiedTimer.restart()
-                }
-                Timer { id: copiedTimer; interval: 1500; onTriggered: copyButton.copied = false }
-            }
-        }
-        Label {
-            visible: panel.inRoom
-            Layout.fillWidth: true
-            text: qsTr("Share this invite code · %n peer(s) connected", "", panel.bridge.peerCount)
-                  + " · " + (panel.bridge.isHost ? qsTr("you're the host") : qsTr("host: %1").arg(panel.hostLabel))
-                  + (panel.bridge.inviteAll ? "" : " · " + qsTr("only the host lets people in"))
-            color: Theme.textTertiary
-            font.pixelSize: Theme.fontSmall
-            wrapMode: Text.Wrap
-            textFormat: Text.PlainText
-        }
-
-        // Who's here; the host can pass the role on or remove someone.
-        Repeater {
-            model: panel.inRoom && panel.bridge.isHost ? panel.bridge.peers : []
-            delegate: RowLayout {
-                id: person
-                required property var modelData
-                Layout.fillWidth: true
-                spacing: 8
-                Label {
-                    Layout.fillWidth: true
-                    text: person.modelData.label
-                    color: Theme.textSecondary
-                    elide: Text.ElideRight
-                    textFormat: Text.PlainText
-                }
-                IconButton {
-                    icon.source: "icons/user-switch.svg" // Phosphor "user-switch" (regular)
-                    Accessible.name: qsTr("Make %1 the host").arg(person.modelData.label)
-                    ToolTip.visible: hovered
-                    ToolTip.text: qsTr("Make host")
-                    onClicked: panel.bridge.makeHost(person.modelData.id)
-                }
-                IconButton {
-                    icon.source: "icons/user-circle-minus.svg" // Phosphor "user-circle-minus" (regular)
-                    icon.color: Theme.danger
-                    Accessible.name: qsTr("Remove %1 from the room").arg(person.modelData.label)
-                    ToolTip.visible: hovered
-                    ToolTip.text: qsTr("Remove from the room")
-                    onClicked: panel.bridge.kick(person.modelData.id)
                 }
             }
         }
