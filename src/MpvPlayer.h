@@ -25,6 +25,8 @@ class MpvPlayer : public QQuickFramebufferObject
     Q_PROPERTY(double volume READ volume WRITE setVolume NOTIFY volumeChanged) // 0-100
     Q_PROPERTY(bool muted READ muted WRITE setMuted NOTIFY volumeChanged)
     Q_PROPERTY(QVariantList tracks READ tracks NOTIFY tracksChanged) // [{ id, type: "audio" | "sub", label, selected }]
+    // Shape to show the picture in, like VLC's Aspect ratio menu: "" for the file's own, or e.g. "16:9", "2.35:1".
+    Q_PROPERTY(QString aspect READ aspect WRITE setAspect NOTIFY aspectChanged)
 
 public:
     explicit MpvPlayer(QQuickItem *parent = nullptr);
@@ -43,6 +45,8 @@ public:
     double volume() const { return m_volume; }
     bool muted() const { return m_muted; }
     QVariantList tracks() const { return m_tracks; }
+    QString aspect() const { return m_aspect; }
+    void setAspect(const QString &aspect);
     void setVolume(double volume);
     void setMuted(bool muted);
     Q_INVOKABLE void setTrack(const QString &type, int id); // type "audio" or "sub"; id 0 turns it off
@@ -63,6 +67,7 @@ signals:
     void errorChanged();
     void volumeChanged();
     void tracksChanged();
+    void aspectChanged();
 
 private:
     void onEvents();
@@ -83,4 +88,5 @@ private:
     double m_volume = 100;
     bool m_muted = false;
     QVariantList m_tracks;
+    QString m_aspect;
 };

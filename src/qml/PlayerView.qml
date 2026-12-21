@@ -357,6 +357,20 @@ FocusScope {
                     }
                 }
                 BarButton {
+                    icon.source: "icons/frame-corners.svg" // Phosphor "frame-corners"
+                    tip: qsTr("Aspect ratio")
+                    onClicked: aspectList.open()
+                    PickList {
+                        id: aspectList
+                        // VLC's list. Each viewer's own: it only changes how this screen shows the picture.
+                        choices: ["", "16:9", "4:3", "1:1", "16:10", "2.21:1", "2.35:1", "2.39:1", "5:4"].map((a) => ({
+                            text: a === "" ? qsTr("Default") : a,
+                            checked: player.aspect === a,
+                            run: () => player.aspect = a
+                        }))
+                    }
+                }
+                BarButton {
                     icon.source: "icons/subtitles.svg"
                     tip: qsTr("Subtitles")
                     onClicked: subList.open()

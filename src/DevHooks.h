@@ -7,7 +7,7 @@
 // OPENRAVE_CREATE=<codefile>    create a room (OPENRAVE_MEDIA=host|all|free, default host), write its code to
 //                               the file, and allow every join request
 // OPENRAVE_JOIN=<codefile>      wait for the file, then join the room in it
-// OPENRAVE_SCRIPT=<steps>       e.g. "2:play,15:pause,20:seek=100,30:rate=1.5,45:quit": seconds after the first peer
+// OPENRAVE_SCRIPT=<steps>       e.g. "2:play,15:pause,20:seek=100,30:rate=1.5,32:aspect=4:3,45:quit": seconds after the first peer
 //                               connects (or after start, outside a room); steps go through SyncController like clicks
 // OPENRAVE_TRACE=1              mute, and print "trace <epoch ms> <position> <paused>" every 250 ms to stderr
 
@@ -82,17 +82,19 @@ inline void run(QQmlApplicationEngine &engine)
         auto start = [script, sync] {
             for (const QString &step : script.split(',')) {
                 const double when = step.section(':', 0, 0).toDouble();
-                const QString what = step.section(':', 1);
+                const QString what = step.section(':', 1, -1); // the rest, which may hold a ':' itself (aspect=4:3)
                 QTimer::singleShot(int(when * 1000), sync, [sync, what] {
                     std::fprintf(stderr, "step %lld %s\n", QDateTime::currentMSecsSinceEpoch(), qPrintable(what));
                     const QString name = what.section('=', 0, 0);
-                    const double arg = what.section('=', 1).toDouble();
+                    const QString text = what.section('=', 1);
+                    const double arg = text.toDouble();
                     if (name == QLatin1String("quit")) QCoreApplication::quit();
                     else if (name == QLatin1String("play")) sync->play();
                     else if (name == QLatin1String("pause")) sync->pause();
                     else if (name == QLatin1String("seek")) sync->seek(arg);
                     else if (name == QLatin1String("rate")) sync->setRate(arg);
                     else if (name == QLatin1String("sync")) sync->syncToHost();
+                    else if (name == QLatin1String("aspect")) sync->player()->setAspect(text);
                 });
             }
         };

@@ -195,6 +195,16 @@ void MpvPlayer::setVolume(double volume)
     mpv_set_property_async(m_mpv.get(), 0, "volume", MPV_FORMAT_DOUBLE, &volume);
 }
 
+void MpvPlayer::setAspect(const QString &aspect)
+{
+    if (aspect == m_aspect)
+        return;
+    m_aspect = aspect;
+    const QByteArray value = aspect.isEmpty() ? QByteArrayLiteral("-1") : aspect.toUtf8(); // -1: the file's own
+    mpv_set_property_string(m_mpv.get(), "video-aspect-override", value.constData());
+    emit aspectChanged();
+}
+
 void MpvPlayer::setMuted(bool muted)
 {
     int flag = muted;
