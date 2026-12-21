@@ -130,6 +130,39 @@ async function hostControl () {
   for (const m of await took) assert(m.host === hostId, 'the next in line did not take over')
   console.log('hand-over and succession work')
 
+  // A rogue member: let in properly, then it sends a tampered room state. The host removes it and says why.
+  const rogue = new Hyperswarm()
+  const rogueOut = new Promise((resolve) => {
+    rogue.on('connection', (conn) => {
+      conn.on('error', () => {})
+      let buf = ''
+      conn.on('data', (chunk) => {
+        buf += b4a.toString(chunk)
+        let i
+        while ((i = buf.indexOf('\n')) !== -1) {
+          const msg = JSON.parse(buf.slice(0, i))
+          buf = buf.slice(i + 1)
+          if (msg.auth && !msg.chain) conn.write(JSON.stringify({ invite: 1, name: 'Rogue' }) + '\n')
+          if (msg.secret) { // we're in: now lie about the room
+            const forged = msg.chain.map((e) => ({ ...e }))
+            forged[forged.length - 1].key = b4a.toString(crypto.randomBytes(32), 'hex')
+            conn.write(JSON.stringify({ chain: forged }) + '\n')
+          }
+        }
+      })
+      conn.on('close', resolve)
+    })
+  })
+  rogue.join(invite.topic(made.code), { server: false, client: true })
+  const rogueReq = await h.next('join-request')
+  const reported = h.next('error')
+  h.send({ type: 'approve', id: rogueReq.id, allow: true })
+  const why = await reported
+  assert(why.message.includes('forged room state') && why.message.includes(rogueReq.id.slice(0, 12)), 'rogue not reported: ' + why.message)
+  await rogueOut
+  await rogue.destroy()
+  console.log('a member sending a forged room state was removed')
+
   const ended = c.next('closed')
   h.send({ type: 'end' })
   assert((await ended).reason === 'ended', 'ending the room not seen')

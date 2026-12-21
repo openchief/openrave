@@ -256,6 +256,21 @@ prev  = BLAKE2b(previous entry ‖ its sig)
 - A guest whose key is in the signed `members` (and not `banned`) gets the secret from any member automatically: no
   dialog. They still type the invite code, since the room secret lives only in memory.
 
+#### Verifying who sent what
+
+- **Every link** is a Noise session: the handshake proves the peer holds the private key of its public key, and the
+  peer's id *is* that key. Everything on a link is therefore authenticated; no peer can speak on another's link.
+- **Room-state entries** are Ed25519-signed by their author's room key and checked against the host the previous entry
+  allows, so they stay verifiable when relayed by other members.
+- **Host commands sent directly** (`{rekey}` today; playback commands in Phase 1) are accepted only on the host's own
+  link. Phase 1 commands that must travel through other members get signed envelopes like room-state entries.
+- **Misbehaviour:** a member that sends a room state whose signatures fail (or for another room), or a host command
+  while it isn't host, can't be honest. The host removes and bans it; other members (who can't sign a removal) drop
+  the link. Either way the app is told which member it was. A wrong proof of the secret is *not* treated this way: an
+  honest peer can hold the old secret right after a kick.
+- **The host's own takeover defence:** claims from members linked to the host are ignored, others get at most one
+  `here` per 30 s, and repeat claimers are reported to the host.
+
 #### Limits
 
 - A modified app can ignore the rules on its own machine; it can't make honest members accept its actions.

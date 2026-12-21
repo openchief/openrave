@@ -191,9 +191,13 @@ function onConnection (conn, info) {
     if (state === 'member') {
       // The name comes from this link's first line, not the message, so a member can't post as someone else.
       if ('data' in msg) emit({ type: 'message', from: id, name, data: msg.data })
-      if ('chain' in msg) adopt(msg.chain, conn)
-      // Only the host moves the room, and only after the kick that it sent first.
-      if (typeof msg.rekey === 'string' && HEX64.test(msg.rekey) && view && id === view.host) moveRoom(msg.rekey)
+      // Signatures are checked in adopt (roomstate.replay); a chain that fails can't come from an honest member.
+      if ('chain' in msg && !adopt(msg.chain, conn)) return misbehaved(conn, 'sent a forged room state')
+      // Only the host moves the room, and only on its own (Noise-authenticated) link.
+      if ('rekey' in msg) {
+        if (!view || id !== view.host) return misbehaved(conn, 'sent a host command without being host')
+        if (typeof msg.rekey === 'string' && HEX64.test(msg.rekey)) moveRoom(msg.rekey)
+      }
       return
     }
     // Capped so a peer can't push huge strings through; members send theirs on the {auth} line.
@@ -274,7 +278,10 @@ function onConnection (conn, info) {
 
 // A link that proved the room secret: take its room state if it's newer, then check it's allowed in.
 function welcome (conn, theirChain) {
-  if (theirChain !== null && !adopt(theirChain, conn)) return false
+  if (theirChain !== null && !adopt(theirChain, conn)) {
+    misbehaved(conn, 'sent a forged room state') // it proved the secret, so this is a member, not a stranger
+    return false
+  }
   if (view.banned.includes(conn.peerId)) return false
   return view.opts.invite === 'all' || view.members.includes(conn.peerId)
 }
@@ -373,6 +380,18 @@ function scheduleSuccession () {
 }
 
 // Host: remove a member for good. The new secret and topic keep them from finding or proving their way back.
+// A member sent something it can't honestly have sent: a room state whose signatures fail or that belongs to another
+// room, or a host command while it isn't host. Links are Noise-authenticated, so we know exactly who sent it.
+// The host removes them for good; anyone else can't sign a removal, so drops the link and tells the app.
+function misbehaved (conn, why) {
+  const id = conn.peerId
+  emit({ type: 'error', message: 'disconnected ' + id.slice(0, 12) + ': ' + why })
+  if (view && view.host === me && view.members.includes(id)) {
+    try { return kick(id) } catch {} // e.g. the room state is full: still drop the link below
+  }
+  conn.destroy()
+}
+
 function kick (id) {
   act('kick', String(id))
   const fresh = hex(crypto.randomBytes(32))
