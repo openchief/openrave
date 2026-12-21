@@ -116,7 +116,15 @@ ApplicationWindow {
                 Layout.bottomMargin: 16
                 spacing: 16
 
-                Label { text: "OpenRave"; color: Theme.textPrimary; font.weight: Font.DemiBold; font.pixelSize: 16 }
+                RowLayout {
+                    spacing: 10
+                    Image {
+                        source: "logo.svg" // our mark: a circle running on into an alpha
+                        sourceSize: Qt.size(28, 28)
+                        Accessible.ignored: true // the name next to it says it
+                    }
+                    Label { text: "OpenRave"; color: Theme.textPrimary; font.weight: Font.DemiBold; font.pixelSize: 16 }
+                }
 
                 Item { Layout.fillWidth: true }
 
