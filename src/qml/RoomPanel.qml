@@ -50,15 +50,24 @@ Item {
                 font.weight: Font.DemiBold
                 elide: Label.ElideRight
             }
-            FlatButton {
+            // Round icon buttons like the header's; the title above fills the space before them.
+            IconButton {
                 visible: panel.inRoom && panel.bridge.isHost
-                text: qsTr("End room")
+                large: true
+                icon.source: "icons/x-circle.svg" // Phosphor "x-circle" (regular)
+                Accessible.name: qsTr("End room")
                 Accessible.description: qsTr("Disconnects everyone")
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("End room for everyone")
                 onClicked: panel.bridge.endRoom()
             }
-            FlatButton {
+            IconButton {
                 visible: panel.inRoom
-                text: qsTr("Disconnect")
+                large: true
+                icon.source: "icons/sign-out.svg" // Phosphor "sign-out" (regular)
+                Accessible.name: qsTr("Disconnect")
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("Disconnect")
                 onClicked: panel.bridge.leave()
             }
             FlatButton {
@@ -198,14 +207,19 @@ Item {
                     elide: Text.ElideRight
                     textFormat: Text.PlainText
                 }
-                FlatButton {
-                    text: qsTr("Make host")
+                IconButton {
+                    icon.source: "icons/user-switch.svg" // Phosphor "user-switch" (regular)
                     Accessible.name: qsTr("Make %1 the host").arg(person.modelData.label)
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Make host")
                     onClicked: panel.bridge.makeHost(person.modelData.id)
                 }
-                FlatButton {
-                    text: qsTr("Remove")
+                IconButton {
+                    icon.source: "icons/user-circle-minus.svg" // Phosphor "user-circle-minus" (regular)
+                    icon.color: Theme.danger
                     Accessible.name: qsTr("Remove %1 from the room").arg(person.modelData.label)
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Remove from the room")
                     onClicked: panel.bridge.kick(person.modelData.id)
                 }
             }

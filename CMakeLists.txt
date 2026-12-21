@@ -21,6 +21,7 @@ qt_add_qml_module(openrave
         src/qml/RoomPanel.qml
     SOURCES src/P2PBridge.h src/P2PBridge.cpp src/AppHome.h src/NodeKey.h
     RESOURCES src/qml/icons/door.svg src/qml/icons/gear.svg src/qml/icons/copy.svg src/qml/icons/check.svg
+        src/qml/icons/x-circle.svg src/qml/icons/sign-out.svg src/qml/icons/user-switch.svg src/qml/icons/user-circle-minus.svg
 )
 
 # Be Vietnam Pro (SIL OFL 1.1), the UI font; registered at startup in main.cpp.
