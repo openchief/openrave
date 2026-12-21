@@ -3,6 +3,7 @@
 #include <QDirIterator>
 #include <QFontDatabase>
 #include <QGuiApplication>
+#include <QIcon>
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
 #include <QTimer>
@@ -11,6 +12,7 @@ int main(int argc, char *argv[])
 {
     QGuiApplication app(argc, argv);
     app.setApplicationName("OpenRave");
+    app.setWindowIcon(QIcon(QStringLiteral(":/src/icons/app-icon.svg"))); // title bars and taskbars; macOS uses the bundle's .icns
 
     // The bundled UI font (Theme.fontFamily); without it Qt falls back to the system font.
     for (QDirIterator it(QStringLiteral(":/src/fonts"), {QStringLiteral("*.ttf")}); it.hasNext();) {

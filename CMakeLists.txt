@@ -30,8 +30,19 @@ qt_add_resources(openrave fonts
     FILES src/fonts/BeVietnamPro-Regular.ttf src/fonts/BeVietnamPro-SemiBold.ttf
 )
 
+# App icon: the window icon on every platform (main.cpp), and openrave.icns in the macOS bundle.
+# The .icns is made from app-icon.svg on macOS: qlmanage -t -s 1024 app-icon.svg, sips to 16-1024 px, iconutil -c icns.
+qt_add_resources(openrave appicon
+    PREFIX /
+    FILES src/icons/app-icon.svg
+)
+set(OPENRAVE_ICNS ${CMAKE_CURRENT_SOURCE_DIR}/src/icons/openrave.icns)
+set_source_files_properties(${OPENRAVE_ICNS} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+target_sources(openrave PRIVATE ${OPENRAVE_ICNS})
+
 set_target_properties(openrave PROPERTIES
     MACOSX_BUNDLE TRUE
+    MACOSX_BUNDLE_ICON_FILE openrave.icns
     WIN32_EXECUTABLE TRUE
 )
 
