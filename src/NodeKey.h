@@ -1,0 +1,46 @@
+#pragma once
+
+#include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QRandomGenerator>
+#include <QRegularExpression>
+#include <QString>
+
+// node_priv_key.json: this install's identity (idea.md §6.6), like priv_validator_key.json in Cosmos. It holds one
+// 32-byte master seed; the P2P core derives a different key from it for every room.
+namespace NodeKey {
+
+// Returns the seed as 64 hex characters, creating the file (readable only by us) on first use. On failure returns an
+// empty string and says why in *error. An existing file is never replaced: that would silently be a new identity.
+inline QString loadOrCreate(const QString &file, QString *error)
+{
+    const auto ownerOnly = QFileDevice::ReadOwner | QFileDevice::WriteOwner;
+    QFile f(file);
+    if (f.open(QIODevice::WriteOnly | QIODevice::NewOnly, ownerOnly)) {
+        quint32 words[8];
+        QRandomGenerator::system()->fillRange(words); // the OS CSPRNG
+        const QString seed = QString::fromLatin1(QByteArray(reinterpret_cast<const char *>(words), sizeof words).toHex());
+        const QByteArray json = QJsonDocument(QJsonObject{{"version", 1}, {"seed", seed}}).toJson();
+        if (f.write(json) == json.size() && f.flush())
+            return seed;
+        f.remove(); // a half-written key would block every later start
+        *error = QStringLiteral("could not write %1").arg(file);
+        return {};
+    }
+    if (!f.open(QIODevice::ReadOnly)) {
+        *error = QStringLiteral("could not read %1: %2").arg(file, f.errorString());
+        return {};
+    }
+    f.setPermissions(ownerOnly); // a key copied in from elsewhere may be readable by others
+    const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
+    const QString seed = o.value("seed").toString();
+    static const QRegularExpression hex64(QStringLiteral("^[0-9a-f]{64}$"));
+    if (o.value("version").toInt() != 1 || !hex64.match(seed).hasMatch()) {
+        *error = QStringLiteral("%1 is not a valid OpenRave key; move it away to start with a new identity").arg(file);
+        return {};
+    }
+    return seed;
+}
+
+} // namespace NodeKey

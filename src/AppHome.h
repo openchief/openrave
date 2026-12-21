@@ -23,6 +23,7 @@ inline bool ensure()
 }
 
 inline QString configFile() { return path() + QStringLiteral("/config.ini"); }
+inline QString nodeKeyFile() { return path() + QStringLiteral("/node_priv_key.json"); } // identity (NodeKey.h)
 inline QString libraryFile() { return path() + QStringLiteral("/library.db"); } // SQLite media library (idea.md §7b)
 
 } // namespace AppHome

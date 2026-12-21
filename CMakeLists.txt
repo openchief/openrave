@@ -19,7 +19,7 @@ qt_add_qml_module(openrave
         src/qml/ThemedDialog.qml
         src/qml/SettingsPage.qml
         src/qml/RoomPanel.qml
-    SOURCES src/P2PBridge.h src/P2PBridge.cpp src/AppHome.h
+    SOURCES src/P2PBridge.h src/P2PBridge.cpp src/AppHome.h src/NodeKey.h
     RESOURCES src/qml/icons/door.svg src/qml/icons/gear.svg
 )
 
@@ -88,4 +88,10 @@ if(NOT ANDROID AND NOT IOS)
     target_include_directories(peername_test PRIVATE src)
     target_link_libraries(peername_test PRIVATE Qt6::Core)
     add_test(NAME peername COMMAND peername_test)
+
+    qt_add_executable(nodekey_test tests/nodekey_test.cpp)
+    set_target_properties(nodekey_test PROPERTIES MACOSX_BUNDLE FALSE WIN32_EXECUTABLE FALSE)
+    target_include_directories(nodekey_test PRIVATE src)
+    target_link_libraries(nodekey_test PRIVATE Qt6::Core)
+    add_test(NAME nodekey COMMAND nodekey_test)
 endif()

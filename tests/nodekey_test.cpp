@@ -1,0 +1,44 @@
+// Checks NodeKey::loadOrCreate: first run creates a private key file, later runs read the same seed, and a broken
+// file is reported, never replaced. Run with ctest.
+#include "NodeKey.h"
+
+#include <QTemporaryDir>
+
+#include <cstdio>
+
+static int failures = 0;
+
+static void expect(bool ok, const char *what)
+{
+    if (ok)
+        return;
+    ++failures;
+    std::printf("FAIL %s\n", what);
+}
+
+int main()
+{
+    QTemporaryDir dir;
+    const QString file = dir.filePath("node_priv_key.json");
+    QString error;
+
+    const QString seed = NodeKey::loadOrCreate(file, &error);
+    expect(seed.size() == 64 && error.isEmpty(), "first run makes a 64-hex seed");
+    const auto others = QFileDevice::ReadGroup | QFileDevice::WriteGroup | QFileDevice::ReadOther | QFileDevice::WriteOther;
+    expect(!(QFile::permissions(file) & others), "file is readable by us only");
+    expect(NodeKey::loadOrCreate(file, &error) == seed, "later runs read the same seed");
+    expect(NodeKey::loadOrCreate(dir.filePath("other.json"), &error) != seed, "a new file gets a new seed");
+
+    QFile broken(file);
+    expect(broken.open(QIODevice::WriteOnly | QIODevice::Truncate), "test file opens");
+    broken.write("{\"version\": 1, \"seed\": \"not hex\"}");
+    broken.close();
+    error.clear();
+    expect(NodeKey::loadOrCreate(file, &error).isEmpty() && !error.isEmpty(), "a broken file is an error");
+    expect(broken.open(QIODevice::ReadOnly), "test file reopens");
+    expect(broken.readAll().contains("not hex"), "a broken file is left as it was");
+
+    if (failures == 0)
+        std::printf("PASS\n");
+    return failures == 0 ? 0 : 1;
+}

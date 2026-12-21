@@ -141,7 +141,7 @@ denied:   guest closes every link; every member's dialog closes
 
 **Known limits (fixed by the Phase 3 upgrade below):**
 - No one can tell a brute-forcer from the friend who was invited; the dialog shows the requester's self-chosen name and the first 6 hex characters of their key. Approve only when you expect someone.
-- Shared approval means the most trusting member decides; a room can't yet require the creator's approval (planned: invite `"host"`, §6.6).
+- With invite `"all"` (the default), the most trusting member decides; a room can require the host's approval instead (invite `"host"`, §6.6).
 - Each app shows one request at a time; a second simultaneous request replaces the first, which another member can still answer or which then expires (§6.2).
 
 ### 6.1b PAKE upgrade (planned, Phase 3)
@@ -158,7 +158,7 @@ Make the code itself prove the guest is the invited friend, so approval becomes 
 
 | Setting | Value | Status |
 |---|---|---|
-| `approve` | always on, shared | **Built.** Every member gets "Someone wants to join. Allow?"; the first answer counts and the others' dialogs close. Planned: host-only option and auto-admit of known members (§6.6). |
+| `approve` | always on, shared | **Built.** Every member gets "Someone wants to join. Allow?"; the first answer counts and the others' dialogs close. Host-only option and auto-admit of known members: built (§6.6). |
 | Approval timeout | 120 s | **Built.** An unanswered request is dropped. |
 | Find-room timeout | 60 s | **Built.** Guest gives up with "no room found for that code" and can retry. |
 | `done` flag | — | **Built.** Guest accepts the first member that sends a secret and upgrades its other links to member links. |
@@ -175,7 +175,7 @@ After the first party, store each other's public key. Each app listens on its ow
 ### 6.5 Alternatives considered
 - **croc / magic-wormhole:** same PAKE idea, but they depend on a rendezvous/relay server and add 5–20 MB (croc is Go). Rejected in favour of PAKE over Hyperswarm: zero extra size, no server, same code everywhere.
 
-### 6.6 Identity and host control (planned, Phase 0b)
+### 6.6 Identity and host control (built, Phase 0b; media option enforced from Phase 1)
 
 Goal: nobody can act as another member, and the room creator decides who may approve joins and control playback.
 Like a blockchain validator (Cosmos `priv_validator_key.json`), each install has a private key on disk; unlike a
@@ -185,7 +185,8 @@ blockchain, the room needs **no voting**: the host signs the room's rules and ev
 
 - **Master key file:** `<OpenRave home>/node_priv_key.json` (see `src/AppHome.h`), created on first launch, mode `0600`,
   plain JSON: `{"version": 1, "seed": "<64 hex>"}` (32 bytes from the CSPRNG). Never overwritten: a file that exists
-  but can't be read or parsed is an error the app shows, not a reason to make a new key.
+  but can't be read or parsed is an error the app shows, not a reason to make a new key. The Qt app owns the file
+  (`src/NodeKey.h`, so the sidecar needs no file access) and hands the seed to the sidecar as its first stdin line.
 - **Per-room key:** `roomSeed = BLAKE2b(key = seed, "openrave/room-key/v1" ‖ inviteCode)`, then
   `crypto_sign_seed_keypair(roomSeed)`. Hyperswarm gets this key pair, so the Noise handshake proves it on every link.
   - Derived from the **invite code** because a guest only knows the code before joining. The code stays fixed for the
@@ -193,33 +194,44 @@ blockchain, the room needs **no voting**: the host signs the room's rules and ev
   - Same room → same key, so a member who crashes and comes back is recognised. Different rooms → unrelated keys, so
     DHT observers and other rooms can't link them.
   - The sidecar creates one swarm per room (it already restarts on every leave), built once the code is known.
+  - Not a guarantee of identity across rooms: a peer's key means "the same install as before in this room", nothing more.
 - **Lost or deleted file:** a new identity. Rooms you were in no longer recognise you; you ask to join like anyone else.
 
-#### Room state (signed by the host)
+#### Room state: a signed ledger (`p2p/roomstate.js`)
+
+The room state is a short hash chain of ops, like a tiny blockchain with one block producer (the host). Replaying the
+chain from its first op gives the state.
 
 ```
-{ v: 1, room, epoch, prev, host, opts: { invite, media }, members: [...], banned: [...], closed }
-sig = Ed25519(host's room key, "openrave/room-state/v1" ‖ canonical JSON)
+entry = { room, i, prev, by, op, key, opts, sig }
+sig   = Ed25519(by's room key, "openrave/room-state/v1" ‖ JSON in fixed field order)
+prev  = BLAKE2b(previous entry ‖ its sig)
 ```
 
-| Field | Meaning |
+| Op | Signed by | Effect |
+|---|---|---|
+| `create` | creator | First entry. `room` = 32 random bytes (stays when the secret rotates), `opts` = `{invite, media}`, host = creator |
+| `add` key | host | Appends a member (join order) |
+| `kick` key | host | Removes the member and bans the key |
+| `handover` key | host | Makes that member the host |
+| `succeed` | a member | Takes over from a host that is gone; the old host moves to the end of the list |
+| `here` | host | No change: the host answers a takeover while it's still around, and wins the fork |
+| `close` | host | Ends the room; nothing can follow it |
+
+| State | Meaning |
 |---|---|
-| `room` | 32 random bytes made at creation; stays the same when the secret rotates |
-| `epoch`, `prev` | Version number and hash of the previous state: the states form a chain |
-| `host` | Public key of the current host |
-| `opts.invite` | `"all"` (any member approves joins, today's behaviour) or `"host"` (only the host) |
+| `opts.invite` | `"all"` (any member approves joins) or `"host"` (only the host) |
 | `opts.media` | `"host"` (only the host controls playback) or `"all"` |
 | `members` | Member keys in join order, host first. Doubles as the auto-admit list and the succession order |
-| `banned` | Kicked keys: refused even with a valid proof or an approval |
-| `closed` | `true` once the host ends the room |
+| `banned` | Kicked keys: refused even with a valid proof or an approval, and firewalled by Hyperswarm |
 
-- **Options are fixed at creation.** Create form defaults: invite `"all"`, media `"host"`. A state whose `opts` differ
-  from the first state's is rejected, including from a new host.
-- **Only the host signs.** A member that approves a guest (invite `"all"`) sends the secret; the host appends the guest
-  to `members` once the guest proves the secret on its link.
-- **Spread:** members send their latest state on every member link and on every change; each keeps the newest valid one.
-- **Checks on every state:** signature by the `host` its predecessor allows, `epoch = prev.epoch + 1`, `prev` hash
-  matches, `opts` unchanged, no key both in `members` and `banned`.
+- **Options are fixed at creation** (only `create` carries `opts`). Create form defaults: invite `"all"`, media `"host"`.
+- **Only the host signs**, except `succeed`. A member that approves a guest (invite `"all"`) sends the secret; the host
+  appends the guest when the guest proves the secret on its link.
+- **Spread:** the whole chain rides on every member's first line (`{auth, name, chain}`), with `{secret}`, and in a
+  `{chain}` line after every change; members pass a newer chain on. At most 256 entries, so it fits one 256 KiB line.
+- **Choosing between two chains:** a valid chain that extends ours wins. If they fork, the entry at the fork that the
+  host of that moment signed wins; between two takeovers, the member earlier in the list; otherwise the lower signature.
 
 #### Host powers
 
@@ -233,11 +245,10 @@ sig = Ed25519(host's room key, "openrave/room-state/v1" ‖ canonical JSON)
 
 #### Host leaves (automatic succession)
 
-- When the host's link drops, the member at position *i* in `members` (host = 0) waits `i × 5 s`; if no valid
-  successor state has arrived by then, it signs `epoch + 1` with itself as host. Others accept it if the old host is
-  not connected to them.
-- **Forks** (two members claim the same epoch, e.g. the room split in two): the claim by the member earlier in
-  `members` wins; the other side drops its states after the fork and adopts the winner's.
+- When the host's link drops, the *n*-th member in line (members in order, skipping the host) waits `n × 5 s`; if no
+  takeover has arrived and the host isn't back, it appends `succeed`. Others accept it unless they can still see the old
+  host. An old host that is still around answers with `here`, which wins the fork.
+- **Forks** (e.g. the room split in two): resolved by the rule above; the losing side adopts the winner's chain.
 - **A returning ex-host** is a normal member; succession never moves backwards.
 
 #### Rejoin
@@ -353,7 +364,7 @@ Every connection starts with one JSON line before any room traffic. Today the wh
 
 | First line | Sent by | Meaning |
 |---|---|---|
-| `{auth, name}` | room member | `BLAKE2b(key = roomSecret, "openrave/room-auth/v1" ‖ handshakeHash ‖ role)`. The receiver checks it in constant time against the other role, so echoing a proof back fails. Wrong or missing within 10 s → dropped. |
+| `{auth, name, chain}` | room member | `BLAKE2b(key = roomSecret, "openrave/room-auth/v1" ‖ handshakeHash ‖ role)`. The receiver checks it in constant time against the other role, so echoing a proof back fails. Wrong or missing within 10 s → dropped. |
 | `{invite: 1, name}` | guest with a code | Asks to join; becomes a join request on every member it reaches (§6.1). |
 | `{secret}` / `{denied: 1}` | member → guest | The first member's answer to an invite. |
 
@@ -404,7 +415,7 @@ else              → speed 1.0
 ## 9. Security & Privacy
 
 - **Encryption:** all P2P traffic is Noise-encrypted end to end (Hyperswarm).
-- **Authorization:** room members must prove the room secret on every connection (keyed BLAKE2b over the handshake hash, bound to the connection role; built, §8). Short codes: shared approval by any member (built), PAKE planned (§6.1b). Planned (§6.6): a per-room key derived from `node_priv_key.json`, and a host-signed room state with the member list, bans and host-control options.
+- **Authorization:** room members must prove the room secret on every connection (keyed BLAKE2b over the handshake hash, bound to the connection role; built, §8). Short codes: shared approval by any member (built), PAKE planned (§6.1b). Built (§6.6): a per-room key derived from `node_priv_key.json`, and a host-signed room state with the member list, bans and host-control options.
 - **IP exposure:** peers in a swarm see each other's IP; torrent swarms see your IP. Disclose this in the app.
 - **qBittorrent Web UI:** keep it bound to `127.0.0.1`; store credentials securely (OS keychain).
 - **Local IPC:** authenticate local sockets with a random token passed at launch (especially TCP on Windows).
@@ -440,8 +451,7 @@ openrave/
 │  ├─ index.js                  # bridge protocol (JSON lines), room join + auth, invite flow
 │  ├─ room.js                   # (later) room logic split out of index.js, Protomux channels
 │  ├─ invite.js                 # short codes: generate, normalize, invite topic (PAKE later)
-│  ├─ identity.js               # node_priv_key.json, per-room key pairs (§6.6)
-│  ├─ roomstate.js              # signed room state: make, verify, choose between forks (§6.6)
+│  ├─ roomstate.js              # signed room ledger: make, verify, choose between forks (§6.6)
 │  ├─ relay.js                  # Hyperdrive relay + range server
 │  ├─ wordlist.js               # BIP39 English, 2048 words
 │  ├─ test.js                   # sidecars over the real DHT: invite, approve, deny, intruder, chat
@@ -457,7 +467,7 @@ openrave/
 | Phase | Deliverable |
 |---|---|
 | **0. Spike** ✅ | Bare sidecar + Qt `P2PBridge`, room dock (Ctrl/⌘+B), invite codes with shared approval, room-secret auth, usernames, chat. Tested with several instances on one machine; **still to prove:** two different networks |
-| **0b. Identity & host control** | `node_priv_key.json` + per-room keys, host-signed room state, invite/media options in the Create form, auto-admit on rejoin, kick, end room, hand-over and automatic succession (§6.6). Media option enforced in Phase 1 |
+| **0b. Identity & host control** ✅ | `node_priv_key.json` + per-room keys, host-signed room state, invite/media options in the Create form, auto-admit on rejoin, kick, end room, hand-over and automatic succession (§6.6). Media option enforced in Phase 1 |
 | **1. Sync MVP** | Desktop: room via full link, mpv control, synced playback of local files, chat |
 | **1b. Media library** | TMDB search and title pages, map files to titles in SQLite, Available list, `title` message with local-copy match |
 | **2. Torrents** | qBittorrent integration, torrent sharing, ready check, download-edge guard |

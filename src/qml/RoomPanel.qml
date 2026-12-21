@@ -13,6 +13,11 @@ Item {
 
     readonly property bool inRoom: bridge.state === "inRoom"
     readonly property bool busy: bridge.state === "joining" || bridge.state === "creating"
+    // The host's name, or "away" while the room waits for someone to take over
+    readonly property string hostLabel: {
+        const host = bridge.peers.find((p) => p.host)
+        return host ? host.label : qsTr("away")
+    }
 
     // Where keyboard focus goes when the panel opens.
     function focusInput() {
@@ -44,6 +49,12 @@ Item {
                 font.pixelSize: Theme.fontTitle
                 font.weight: Font.DemiBold
                 elide: Label.ElideRight
+            }
+            FlatButton {
+                visible: panel.inRoom && panel.bridge.isHost
+                text: qsTr("End room")
+                Accessible.description: qsTr("Disconnects everyone")
+                onClicked: panel.bridge.endRoom()
             }
             FlatButton {
                 visible: panel.inRoom
@@ -90,12 +101,24 @@ Item {
                 Label { text: qsTr("or"); color: Theme.textTertiary }
                 Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.divider }
             }
+            // Host control: fixed once the room exists (idea.md §6.6)
+            CheckBox {
+                id: inviteAllBox
+                Layout.fillWidth: true
+                checked: true
+                text: qsTr("Anyone in the room can let people in")
+            }
+            CheckBox {
+                id: mediaAllBox
+                Layout.fillWidth: true
+                text: qsTr("Anyone in the room can control playback")
+            }
             FlatButton {
                 Layout.fillWidth: true
                 text: panel.bridge.state === "creating" ? qsTr("Creating…") : qsTr("Create a room")
                 onClicked: {
                     panel.error = ""
-                    panel.bridge.create()
+                    panel.bridge.create(inviteAllBox.checked, mediaAllBox.checked)
                 }
             }
         }
@@ -147,9 +170,42 @@ Item {
         }
         Label {
             visible: panel.inRoom
+            Layout.fillWidth: true
             text: qsTr("Share this invite code · %n peer(s) connected", "", panel.bridge.peerCount)
+                  + " · " + (panel.bridge.isHost ? qsTr("you're the host") : qsTr("host: %1").arg(panel.hostLabel))
+                  + (panel.bridge.inviteAll ? "" : " · " + qsTr("only the host lets people in"))
             color: Theme.textTertiary
             font.pixelSize: Theme.fontSmall
+            wrapMode: Text.Wrap
+            textFormat: Text.PlainText
+        }
+
+        // Who's here; the host can pass the role on or remove someone.
+        Repeater {
+            model: panel.inRoom && panel.bridge.isHost ? panel.bridge.peers : []
+            delegate: RowLayout {
+                id: person
+                required property var modelData
+                Layout.fillWidth: true
+                spacing: 8
+                Label {
+                    Layout.fillWidth: true
+                    text: person.modelData.label
+                    color: Theme.textSecondary
+                    elide: Text.ElideRight
+                    textFormat: Text.PlainText
+                }
+                FlatButton {
+                    text: qsTr("Make host")
+                    Accessible.name: qsTr("Make %1 the host").arg(person.modelData.label)
+                    onClicked: panel.bridge.makeHost(person.modelData.id)
+                }
+                FlatButton {
+                    text: qsTr("Remove")
+                    Accessible.name: qsTr("Remove %1 from the room").arg(person.modelData.label)
+                    onClicked: panel.bridge.kick(person.modelData.id)
+                }
+            }
         }
 
         Label {

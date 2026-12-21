@@ -1,12 +1,17 @@
-// Spawns sidecars and runs the invite flow over the real DHT: create, join by code, shared approval, deny, chat, leave.
+// Checks the room ledger offline, then spawns sidecars and runs over the real DHT: create, join by code, shared
+// approval, deny, chat, leave; then host control: host-only invites, kick, rejoin, hand-over, succession, end.
 const { spawn } = require('bare-subprocess')
 const b4a = require('b4a')
+const crypto = require('hypercore-crypto')
 const Hyperswarm = require('hyperswarm')
 const process = require('process')
 const invite = require('./invite.js')
+const roomstate = require('./roomstate.js')
 
-function sidecar (name) {
+// seed: the identity the app would read from node_priv_key.json; the same seed rejoins as the same member.
+function sidecar (name, seed = b4a.toString(crypto.randomBytes(32), 'hex')) {
   const child = spawn(process.execPath, [require.resolve('./index.js')], { stdio: ['pipe', 'pipe', 'inherit'] })
+  child.stdin.write(JSON.stringify({ type: 'identity', seed }) + '\n')
   const waiters = []
   const events = []
   let buf = ''
@@ -26,14 +31,113 @@ function sidecar (name) {
     raw: (buf) => child.stdin.write(buf),
     next: (type) => new Promise((resolve) => waiters.push({ type, resolve })),
     kill: () => child.kill(),
-    events
+    events,
+    seed
   }
 }
 
-const timer = setTimeout(() => { console.error('FAIL: timed out'); process.exit(1) }, 120000)
+const timer = setTimeout(() => { console.error('FAIL: timed out'); process.exit(1) }, 300000)
 const assert = (ok, what) => { if (!ok) throw new Error(what) }
+const throws = (fn) => { try { fn(); return false } catch { return true } }
+const count = (side, type) => side.events.filter((m) => m.type === type).length
+
+// Room ledger: only the host signs, options are fixed, and forks resolve the same way on every side.
+function ledger () {
+  const [kH, kA, kB] = [crypto.keyPair(), crypto.keyPair(), crypto.keyPair()]
+  const hx = (k) => b4a.toString(k.publicKey, 'hex')
+  let c = roomstate.create(kH, { invite: 'host', media: 'host' })
+  c = roomstate.append(c, kH, 'add', hx(kA)).chain
+  c = roomstate.append(c, kH, 'add', hx(kB)).chain
+  assert(throws(() => roomstate.append(c, kA, 'add', hx(crypto.keyPair()))), 'a member signed an add')
+  assert(throws(() => roomstate.append(c, kH, 'kick', hx(kH))), 'the host kicked itself')
+  assert(throws(() => roomstate.append(c, kA, 'kick', hx(kB))), 'a member kicked someone')
+  const forged = c.map((e) => ({ ...e }))
+  forged[1].key = hx(crypto.keyPair())
+  assert(roomstate.replay(forged) === null, 'a changed entry still verified')
+  const reopened = c.map((e) => ({ ...e, opts: e.opts && { ...e.opts, invite: 'all' } }))
+  assert(roomstate.replay(reopened) === null, 'options changed after signing')
+  // Two members take over at once: the one earlier in the list wins, whichever side compares.
+  const byA = roomstate.append(c, kA, 'succeed').chain
+  const byB = roomstate.append(c, kB, 'succeed').chain
+  assert(roomstate.choose(byB, byA).wins && !roomstate.choose(byA, byB).wins, 'succession fork')
+  // The host, still around, beats a takeover; a returning old host is at the end of the list.
+  const here = roomstate.append(c, kH, 'here').chain
+  assert(roomstate.choose(byA, here).wins && !roomstate.choose(here, byA).wins, 'host loses to a takeover')
+  const afterA = roomstate.replay(byA).at(-1)
+  assert(afterA.host === hx(kA) && afterA.members.at(-1) === hx(kH), 'old host not moved to the end')
+  const closed = roomstate.append(c, kH, 'close').chain
+  assert(throws(() => roomstate.append(closed, kH, 'add', hx(crypto.keyPair()))), 'an op after close')
+  assert(roomstate.choose(c, roomstate.create(kH, { invite: 'all', media: 'host' })) === null, 'another room mixed in')
+  console.log('ledger checks pass')
+}
+
+// Host control over the DHT (idea.md §6.6).
+async function hostControl () {
+  const h = sidecar('h')
+  const a = sidecar('a')
+  const b = sidecar('b')
+  const c = sidecar('c')
+  h.send({ type: 'create', name: 'Host', invite: 'host', media: 'host' })
+  const [made, room] = await Promise.all([h.next('created'), h.next('room')])
+  assert(room.host === room.me && room.invite === 'host' && room.media === 'host', 'host room state')
+  const hostId = room.me
+
+  const admit = async (guest, name) => {
+    guest.send({ type: 'join', code: made.code, name })
+    const req = await h.next('join-request')
+    const done = guest.next('joined')
+    h.send({ type: 'approve', id: req.id, allow: true })
+    await done
+    return req.id
+  }
+  const aId = await admit(a, 'A')
+  const bId = await admit(b, 'B')
+  await admit(c, 'C')
+  assert(count(a, 'join-request') === 0 && count(b, 'join-request') === 0, 'a member was asked in a host-only room')
+  console.log('only the host was asked')
+
+  // Kick A: A is told, the others drop it, and the room moves to a new secret but keeps working.
+  const kicked = Promise.all([a.next('closed'), b.next('peer-left'), c.next('peer-left')])
+  h.send({ type: 'kick', id: aId })
+  const [aClosed, bSaw, cSaw] = await kicked
+  assert(aClosed.reason === 'kicked' && bSaw.id === aId && cSaw.id === aId, 'kick not applied everywhere')
+  a.kill()
+  const heard = b.next('message')
+  h.send({ type: 'send', data: { type: 'chat', text: 'still here' } })
+  assert((await heard).data.text === 'still here', 'room broke after a kick')
+  console.log('kick works')
+
+  // B leaves and comes back with the same identity: same key, in without anyone clicking Allow.
+  const bGone = h.next('peer-left')
+  b.send({ type: 'leave' })
+  await bGone
+  const asked = count(h, 'join-request')
+  const b2 = sidecar('b2', b.seed)
+  b2.send({ type: 'join', code: made.code, name: 'B' })
+  const [, b2room] = await Promise.all([b2.next('joined'), b2.next('room')])
+  assert(b2room.me === bId, 'the same seed and code gave a different key')
+  assert(count(h, 'join-request') === asked, 'a returning member had to ask again')
+  console.log('a known member got back in by themselves')
+
+  // Hand-over to B, then B leaves: the next in line (the old host) takes over, and C accepts it.
+  const handed = Promise.all([h.next('room'), b2.next('room'), c.next('room')])
+  h.send({ type: 'handover', id: bId })
+  for (const m of await handed) assert(m.host === bId, 'hand-over not seen everywhere')
+  const took = Promise.all([h.next('room'), c.next('room')])
+  b2.send({ type: 'leave' })
+  for (const m of await took) assert(m.host === hostId, 'the next in line did not take over')
+  console.log('hand-over and succession work')
+
+  const ended = c.next('closed')
+  h.send({ type: 'end' })
+  assert((await ended).reason === 'ended', 'ending the room not seen')
+  console.log('end room works')
+  h.kill()
+  c.kill()
+}
 
 async function main () {
+  ledger()
   // Codes: 3 known words, normalized; anything else rejected.
   const code = invite.generate()
   assert(/^[a-z]+-[a-z]+-[a-z]+$/.test(code), 'bad generated code ' + code)
@@ -130,10 +234,12 @@ async function main () {
   una.send({ type: 'join', code: 'not-a-code' })
   const alive = await Promise.race([una.next('error'), new Promise((resolve) => setTimeout(() => resolve(null), 5000))])
   assert(alive !== null, "Una's sidecar died after a deny and an approve raced")
+  for (const m of [alice, sam, tom, una]) m.kill()
+
+  await hostControl()
 
   console.log('PASS')
   clearTimeout(timer)
-  for (const m of [alice, sam, tom, una]) m.kill()
 }
 
 main().catch((err) => { console.error('FAIL:', err.message); process.exit(1) })

@@ -1,7 +1,10 @@
 #include "P2PBridge.h"
+#include "AppHome.h"
+#include "NodeKey.h"
 #include "PeerName.h"
 
 #include <algorithm>
+#include <utility>
 
 #include <QCoreApplication>
 #include <QDir>
@@ -86,14 +89,19 @@ P2PBridge::P2PBridge(QObject *parent)
         m_leaveKill.stop();
         m_code.clear();
         m_peers.clear();
+        m_myId.clear();
+        m_hostId.clear();
         emit peersChanged();
+        emit roomChanged();
         if (m_leaving) {
-            // Leaving a room = a fresh sidecar: no room state, a new identity, ready to create or join again.
+            // Leaving a room = a fresh sidecar with no room state, ready to create or join again.
             // A Create/Join clicked during the leave waits in the outbox and keeps its state.
             m_leaving = false;
             if (m_outbox.isEmpty())
                 setState(QStringLiteral("idle"));
             startSidecar();
+            if (!m_leaveNotice.isEmpty()) // after going idle, which clears old errors
+                emit errorOccurred(std::exchange(m_leaveNotice, {}));
         } else {
             // Crashed or exited on its own. The next action starts a new one (see send()).
             m_outbox.clear();
@@ -109,6 +117,9 @@ P2PBridge::P2PBridge(QObject *parent)
             m_proc.kill(); // still not gone: stop it so the UI never hangs
     });
 
+    m_seed = NodeKey::loadOrCreate(AppHome::nodeKeyFile(), &m_identityError);
+    if (m_seed.isEmpty())
+        qWarning().noquote() << "identity:" << m_identityError; // shown again on Create/Join
     startSidecar();
 }
 
@@ -125,8 +136,19 @@ void P2PBridge::startSidecar()
         });
         return;
     }
+    // The identity goes first, over stdin: it never shows up in the process list or environment.
+    if (!m_seed.isEmpty())
+        m_outbox.prepend(QJsonDocument(QJsonObject{{"type", "identity"}, {"seed", m_seed}}).toJson(QJsonDocument::Compact) + '\n');
     m_proc.setWorkingDirectory(dir);
     m_proc.start(bare, {dir + QStringLiteral("/index.js")});
+}
+
+bool P2PBridge::hasIdentity()
+{
+    if (!m_seed.isEmpty())
+        return true;
+    emit errorOccurred(tr("No identity: %1").arg(m_identityError));
+    return false;
 }
 
 P2PBridge::~P2PBridge()
@@ -143,14 +165,19 @@ P2PBridge::~P2PBridge()
     }
 }
 
-void P2PBridge::create()
+void P2PBridge::create(bool inviteAll, bool mediaAll)
 {
+    if (!hasIdentity())
+        return;
     setState(QStringLiteral("creating"));
-    send({{"type", "create"}, {"name", m_username}});
+    send({{"type", "create"}, {"name", m_username},
+          {"invite", inviteAll ? "all" : "host"}, {"media", mediaAll ? "all" : "host"}});
 }
 
 void P2PBridge::join(const QString &code)
 {
+    if (!hasIdentity())
+        return;
     setState(QStringLiteral("joining"));
     send({{"type", "join"}, {"code", code}, {"name", m_username}});
 }
@@ -174,6 +201,32 @@ void P2PBridge::approve(const QString &id, bool allow)
 void P2PBridge::sendChat(const QString &text)
 {
     send({{"type", "send"}, {"data", QJsonObject{{"type", "chat"}, {"text", text}}}}); // peers name us from our link
+}
+
+void P2PBridge::kick(const QString &id)
+{
+    send({{"type", "kick"}, {"id", id}});
+}
+
+void P2PBridge::makeHost(const QString &id)
+{
+    send({{"type", "handover"}, {"id", id}});
+}
+
+void P2PBridge::endRoom()
+{
+    send({{"type", "end"}});
+}
+
+QVariantList P2PBridge::peers() const
+{
+    QVariantList out;
+    for (auto it = m_peers.cbegin(); it != m_peers.cend(); ++it)
+        out.append(QVariantMap{{"id", it.key()}, {"label", it.value()}, {"host", it.key() == m_hostId}});
+    std::sort(out.begin(), out.end(), [](const QVariant &a, const QVariant &b) {
+        return a.toMap().value("label").toString().localeAwareCompare(b.toMap().value("label").toString()) < 0;
+    });
+    return out;
 }
 
 void P2PBridge::send(const QJsonObject &msg)
@@ -206,6 +259,17 @@ void P2PBridge::handle(const QJsonObject &msg)
             emit stateChanged(); // only the code changed
         else
             setState(QStringLiteral("inRoom"));
+    } else if (type == "room") {
+        m_myId = msg.value("me").toString();
+        m_hostId = msg.value("host").toString();
+        m_inviteAll = msg.value("invite").toString() == "all";
+        m_mediaAll = msg.value("media").toString() == "all";
+        emit roomChanged();
+        emit peersChanged(); // the host mark may have moved
+    } else if (type == "closed") {
+        m_leaveNotice = msg.value("reason").toString() == "kicked" ? tr("You were removed from the room")
+                                                                    : tr("The host ended the room");
+        leave();
     } else if (type == "join-closed") {
         emit joinRequestClosed(msg.value("id").toString());
     } else if (type == "join-request") {

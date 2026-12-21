@@ -5,6 +5,7 @@
 #include <QProcess>
 #include <QTimer>
 #include <QHash>
+#include <QVariant>
 #include <QtQml/qqmlregistration.h>
 
 // Runs the Bare P2P sidecar (p2p/index.js) and speaks its JSON-lines protocol on stdin/stdout.
@@ -17,8 +18,14 @@ class P2PBridge : public QObject
     // Invite code while we're in a room (host or guest), empty otherwise
     Q_PROPERTY(QString code READ code NOTIFY stateChanged)
     Q_PROPERTY(int peerCount READ peerCount NOTIFY peersChanged)
+    // Connected members: [{ id, label, host }], sorted by label
+    Q_PROPERTY(QVariantList peers READ peers NOTIFY peersChanged)
     // Our display name, sent with join requests and chat (peers clean it; see PeerName.h)
     Q_PROPERTY(QString username MEMBER m_username NOTIFY usernameChanged)
+    // From the host-signed room state (idea.md §6.6)
+    Q_PROPERTY(bool isHost READ isHost NOTIFY roomChanged)
+    Q_PROPERTY(bool inviteAll MEMBER m_inviteAll NOTIFY roomChanged) // anyone in the room may approve joins
+    Q_PROPERTY(bool mediaAll MEMBER m_mediaAll NOTIFY roomChanged) // anyone may control playback (enforced in Phase 1)
 
 public:
     explicit P2PBridge(QObject *parent = nullptr);
@@ -27,17 +34,25 @@ public:
     QString state() const { return m_state; }
     QString code() const { return m_code; }
     int peerCount() const { return int(m_peers.size()); }
+    QVariantList peers() const;
+    bool isHost() const { return !m_myId.isEmpty() && m_myId == m_hostId; }
 
-    Q_INVOKABLE void create();
+    // The options are fixed for the room's life once it is created.
+    Q_INVOKABLE void create(bool inviteAll, bool mediaAll);
     Q_INVOKABLE void join(const QString &code);
     Q_INVOKABLE void approve(const QString &id, bool allow);
     Q_INVOKABLE void leave();
     Q_INVOKABLE void sendChat(const QString &text);
+    // Host only
+    Q_INVOKABLE void kick(const QString &id);
+    Q_INVOKABLE void makeHost(const QString &id);
+    Q_INVOKABLE void endRoom();
 
 signals:
     void stateChanged();
     void usernameChanged();
     void peersChanged();
+    void roomChanged();
     // label is "name (a1b2c3)" or "a1b2c3", already cleaned for display
     void joinRequest(const QString &id, const QString &label);
     // Someone else answered, or the guest gave up: close any dialog for this request
@@ -52,7 +67,15 @@ private:
     void handle(const QJsonObject &msg);
     void setState(const QString &state);
     void startSidecar();
+    bool hasIdentity();
 
+    QString m_seed; // from node_priv_key.json; empty if it couldn't be read (m_identityError says why)
+    QString m_identityError;
+    QString m_myId; // our key and the host's key in the current room
+    QString m_hostId;
+    bool m_inviteAll = true;
+    bool m_mediaAll = false;
+    QString m_leaveNotice; // shown once the sidecar has left, e.g. "the host ended the room"
     QProcess m_proc;
     QString m_state = QStringLiteral("idle");
     QString m_code;

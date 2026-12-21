@@ -14,6 +14,10 @@ Built with [Pears](https://pears.com) (Bare + Hyperswarm) and Qt 6.
 - **Rooms with invite codes.** Create a room and share a 3-word code. Anyone in the room can approve a join request;
   the first answer counts.
 - **Encrypted and authenticated.** Every link is Noise-encrypted, and every member proves they know the room secret.
+- **Host control.** Each install has its own key, and each room gets a key derived from it, so nobody can pass as
+  another member. The host signs the room's rules: who may let people in, who may control playback (from the
+  playback release on), who's a member. The host can remove someone, end the room, or hand over; if the host leaves,
+  the next member in line takes over. Members who reconnect get straight back in.
 - **Chat** with usernames, shown as `name (a1b2c3)` so lookalikes stay apart.
 - **Room dock:** on the right on desktop (resizable), full screen on mobile. Toggle with the door button or
   <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>B</kbd>.
@@ -60,23 +64,23 @@ unless `FORCE=1`.
 ## Where data is stored
 
 Everything OpenRave saves lives in `~/.openrave` (override with `OPENRAVE_HOME`), readable only by you:
-`config.ini` for settings, and `library.db` for the upcoming media library. Rooms, keys and chat are kept in memory
-only.
+`config.ini` for settings, `node_priv_key.json` for your identity (keep it private; deleting it makes you a new
+person to every room), and `library.db` for the upcoming media library. Rooms and chat are kept in memory only.
 
 ## Project layout
 
 | Path | What |
 |---|---|
-| `src/` | Qt app: `main.cpp`, `P2PBridge` (runs the P2P core), `PeerName` (cleans names from peers), `AppHome` (data folder) |
+| `src/` | Qt app: `main.cpp`, `P2PBridge` (runs the P2P core), `PeerName` (cleans names from peers), `AppHome` (data folder), `NodeKey` (identity file) |
 | `src/qml/` | UI: `Main.qml`, `RoomPanel.qml`, `SettingsPage.qml`, theme and components |
-| `p2p/` | P2P core (Bare): rooms, invite codes, authentication, join approval |
+| `p2p/` | P2P core (Bare): rooms, invite codes, authentication, join approval, signed room ledger (`roomstate.js`) |
 | `tests/` | C++ unit tests |
 | `idea.md` | Design, protocol and roadmap |
 
 ## Security notes
 
-Invite codes are short so they're easy to share, which means they only help someone *find* a room. Getting in always
-takes a person in the room clicking **Allow**; join requests show a 12-character key so you can check who is asking.
+Invite codes are short so they're easy to share, which means they only help someone *find* a room. Getting in the first
+time takes a person in the room clicking **Allow** (only the host, if the room was created that way); join requests show a 12-character key so you can check who is asking.
 A stronger code exchange (PAKE) is planned. Details and known limits are in `idea.md` §6.
 
 ## License
