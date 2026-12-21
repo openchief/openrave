@@ -13,7 +13,8 @@
 
 // Keeps the room watching together (idea.md §8). The host's player is the room's clock: it sends its state on every
 // change and every 2 s, and members follow it (Drift.h). Members who have a file report ready/buffering; while one
-// buffers, the host holds everyone. Outside a room the player is just a player.
+// buffers, the host holds everyone. In a free-play room everyone drives their own player and can jump to the host
+// once with syncToHost(). Outside a room the player is just a player.
 class SyncController : public QObject
 {
     Q_OBJECT
@@ -25,6 +26,7 @@ class SyncController : public QObject
     Q_PROPERTY(bool canControl READ canControl NOTIFY changed) // we may play/pause/seek/change speed for the room
     // A member without control paused just their own player; play catches up with the room again.
     Q_PROPERTY(bool localPause READ localPause NOTIFY changed)
+    Q_PROPERTY(bool canSyncToHost READ canSyncToHost NOTIFY changed) // free play, and the host has sent its state
     Q_PROPERTY(QStringList waitingFor READ waitingFor NOTIFY changed) // labels of members the room is waiting for
     Q_PROPERTY(QString hostFile READ hostFile NOTIFY changed) // what the host plays, as a member; empty otherwise
     Q_PROPERTY(qint64 hostFileSize READ hostFileSize NOTIFY changed)
@@ -42,13 +44,16 @@ public:
     bool canControl() const;
     bool localPause() const { return m_localPause; }
     QStringList waitingFor() const;
-    QString hostFile() const { return leading() ? QString() : m_remote.value("file").toObject().value("name").toString(); }
-    qint64 hostFileSize() const { return leading() ? 0 : m_remote.value("file").toObject().value("size").toInteger(); }
+    // m_remote is only ever filled for a member, so these are empty for the host and outside a room.
+    QString hostFile() const { return m_remote.value("file").toObject().value("name").toString(); }
+    qint64 hostFileSize() const { return m_remote.value("file").toObject().value("size").toInteger(); }
+    bool canSyncToHost() const;
 
     Q_INVOKABLE void play();
     Q_INVOKABLE void pause();
     Q_INVOKABLE void seek(double seconds);
     Q_INVOKABLE void setRate(double rate);
+    Q_INVOKABLE void syncToHost(); // free play: jump once to the host's position, play/pause and speed
 
 signals:
     void bridgeChanged();
@@ -57,11 +62,12 @@ signals:
 
 private:
     bool inRoom() const;
-    bool leading() const; // we decide: the host, or nobody else is around
+    bool leading() const; // we decide for our player: the host, free play, or nobody else is around
+    bool freePlay() const;
     QStringList waitingIds() const;
     void apply(); // leader: set our player from what the room wants, and tell the room
     void broadcast();
-    void follow(); // member: move our player to where the host is
+    void follow(bool force = false); // member: move our player to where the host is (force: even in free play)
     void reportReady();
     void onRoomChanged();
     void onMedia(const QJsonObject &state);
@@ -73,7 +79,8 @@ private:
     bool m_wasLeading = true;
     double m_rate = 1; // leader: the speed we play and send
     bool m_localPause = false;
-    bool m_nudging = false; // member: playing faster or slower to close a small gap (Drift::decide)
+    bool m_nudging = false;
+    qint64 m_catchUpUntil = 0; // free play: after syncToHost, keep closing the gap until then // member: playing faster or slower to close a small gap (Drift::decide)
     QJsonObject m_remote; // member: the host's last state
     QHash<QString, QString> m_ready; // member id -> "none" / "ready" / "buffering"
     QString m_sentReady;

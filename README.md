@@ -18,6 +18,9 @@ Watch together with friends, peer to peer. No accounts, no servers: rooms are fo
   the next member in line takes over. Members who reconnect get straight back in.
 - **Synced playback.** Everyone opens their own copy of a video; the host's player is the room's clock and the
   others follow it to within a fraction of a second. If someone's player is buffering, the room waits for them.
+  Without control you can still pause just for yourself; play catches you up with the room.
+- **Free play rooms.** Everyone watches the same thing at their own pace, with full control of their own player;
+  **Sync to host** jumps you once to exactly where the host is.
   Plays nearly any format, through [libmpv](https://mpv.io) inside the window, with the controls over the picture:
   ±10 s, speed (shared by the room), audio and subtitle tracks (your own, or load a subtitle file), volume and full
   screen. Keys: <kbd>Space</kbd> play/pause, <kbd>←</kbd>/<kbd>→</kbd> 10 s, <kbd>↑</kbd>/<kbd>↓</kbd> volume,
@@ -54,6 +57,7 @@ press play in the host's window.
 ctest --test-dir build      # C++ unit tests
 cd p2p && npm test          # P2P core, over the real public DHT (about a minute)
 tests/watch_party.sh        # two app instances watch together; checks they stay in step (dev build, ffmpeg, ~2 min)
+tests/watch_party.sh free   # the same for a free-play room: independent, then synced on request (~1 min)
 ```
 
 `watch_party.sh` needs a dev build, whose test hooks (`src/DevHooks.h`) are off in normal builds:

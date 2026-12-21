@@ -251,15 +251,21 @@ FocusScope {
                 }
                 BarButton {
                     enabled: sync.canControl
-                    icon.source: "icons/arrow-counter-clockwise.svg"
+                    icon.source: "icons/rewind.svg" // Phosphor "rewind"
                     tip: qsTr("Back 10 seconds (←)")
                     onClicked: view.skip(-10)
                 }
                 BarButton {
                     enabled: sync.canControl
-                    icon.source: "icons/arrow-clockwise.svg"
+                    icon.source: "icons/fast-forward.svg" // Phosphor "fast-forward"
                     tip: qsTr("Forward 10 seconds (→)")
                     onClicked: view.skip(10)
+                }
+                BarButton {
+                    visible: sync.canSyncToHost
+                    icon.source: "icons/arrow-counter-clockwise.svg" // Phosphor "arrow-counter-clockwise"
+                    tip: qsTr("Sync to host: jump to where the host is")
+                    onClicked: sync.syncToHost()
                 }
 
                 Label {

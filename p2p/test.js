@@ -279,6 +279,17 @@ async function playback () {
   console.log('members can ask the host to seek in a media-all room')
   all.h.kill()
   all.m.kill()
+
+  // Free play: members play on their own, but still get the host's state (for "sync to host"); requests are refused.
+  const free = await room('free')
+  const freeState = free.m.next('media')
+  free.h.send({ type: 'media', playing: true, position: 7, rate: 1 })
+  assert((await freeState).position === 7, 'no host state in a free-play room')
+  free.m.send({ type: 'control', action: 'play' })
+  assert((await free.m.next('error')).message.includes('only the host controls'), 'control request in a free-play room')
+  console.log('free play: the host state still arrives, requests do not')
+  free.h.kill()
+  free.m.kill()
 }
 
 async function main () {

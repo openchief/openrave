@@ -4,7 +4,7 @@
 //
 // OPENRAVE_GRAB=<file.png>      save the window after 3 s, then quit
 // OPENRAVE_OPEN=<video>         open it once the first frame is drawn (and play it, outside a room with no script)
-// OPENRAVE_CREATE=<codefile>    create a room (anyone controls playback if OPENRAVE_MEDIA_ALL=1), write its code to
+// OPENRAVE_CREATE=<codefile>    create a room (OPENRAVE_MEDIA=host|all|free, default host), write its code to
 //                               the file, and allow every join request
 // OPENRAVE_JOIN=<codefile>      wait for the file, then join the room in it
 // OPENRAVE_SCRIPT=<steps>       e.g. "2:play,15:pause,20:seek=100,30:rate=1.5,45:quit": seconds after the first peer
@@ -56,8 +56,8 @@ inline void run(QQmlApplicationEngine &engine)
     }
 
     if (!createFile.isEmpty()) {
-        const bool mediaAll = env("OPENRAVE_MEDIA_ALL") == QLatin1String("1");
-        QTimer::singleShot(500, p2p, [p2p, mediaAll] { p2p->create(true, mediaAll); });
+        const QString media = env("OPENRAVE_MEDIA");
+        QTimer::singleShot(500, p2p, [p2p, media] { p2p->create(true, media.isEmpty() ? QStringLiteral("host") : media); });
         QObject::connect(p2p, &P2PBridge::joinRequest, p2p, [p2p](const QString &id) { p2p->approve(id, true); });
         QObject::connect(p2p, &P2PBridge::stateChanged, p2p, [p2p, createFile] {
             QFile f(createFile);
@@ -92,6 +92,7 @@ inline void run(QQmlApplicationEngine &engine)
                     else if (name == QLatin1String("pause")) sync->pause();
                     else if (name == QLatin1String("seek")) sync->seek(arg);
                     else if (name == QLatin1String("rate")) sync->setRate(arg);
+                    else if (name == QLatin1String("sync")) sync->syncToHost();
                 });
             }
         };

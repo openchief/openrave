@@ -25,7 +25,8 @@ class P2PBridge : public QObject
     // From the host-signed room state (idea.md §6.6)
     Q_PROPERTY(bool isHost READ isHost NOTIFY roomChanged)
     Q_PROPERTY(bool inviteAll MEMBER m_inviteAll NOTIFY roomChanged) // anyone in the room may approve joins
-    Q_PROPERTY(bool mediaAll MEMBER m_mediaAll NOTIFY roomChanged) // anyone may control playback (enforced in Phase 1)
+    Q_PROPERTY(bool mediaAll MEMBER m_mediaAll NOTIFY roomChanged) // anyone may control the room's playback
+    Q_PROPERTY(bool freePlay MEMBER m_freePlay NOTIFY roomChanged) // everyone plays at their own pace; may sync to the host
 
 public:
     explicit P2PBridge(QObject *parent = nullptr);
@@ -37,10 +38,11 @@ public:
     QVariantList peers() const;
     bool isHost() const { return !m_myId.isEmpty() && m_myId == m_hostId; }
     bool mediaAll() const { return m_mediaAll; }
+    bool freePlay() const { return m_freePlay; }
     QString myId() const { return m_myId; }
 
     // The options are fixed for the room's life once it is created.
-    Q_INVOKABLE void create(bool inviteAll, bool mediaAll);
+    Q_INVOKABLE void create(bool inviteAll, const QString &media); // media: "host", "all" or "free"
     Q_INVOKABLE void join(const QString &code);
     Q_INVOKABLE void approve(const QString &id, bool allow);
     Q_INVOKABLE void leave();
@@ -86,6 +88,7 @@ private:
     QString m_hostId;
     bool m_inviteAll = true;
     bool m_mediaAll = false;
+    bool m_freePlay = false;
     QString m_leaveNotice; // shown once the sidecar has left, e.g. "the host ended the room"
     QProcess m_proc;
     QString m_state = QStringLiteral("idle");

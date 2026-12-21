@@ -1,32 +1,42 @@
 #!/bin/sh
-# Two real app instances watch together over the public DHT, driven by the dev hooks (src/DevHooks.h): the host
-# plays, pauses, seeks and changes speed, and the guest (no control in this room) pauses on its own for a while, then
-# catches up; afterwards the guest's position is compared with the host's.
-# Needs a dev build (cmake -B build-dev -DOPENRAVE_DEV_OVERRIDES=ON) and ffmpeg. About 2 minutes. Windows will open.
-#   tests/watch_party.sh [build-dev]
+# Two real app instances watch together over the public DHT, driven by the dev hooks (src/DevHooks.h); afterwards the
+# guest's position is compared with the host's, phase by phase. Needs a dev build
+# (cmake -B build-dev -DOPENRAVE_DEV_OVERRIDES=ON) and ffmpeg. Windows will open. KEEP=1 keeps the logs.
+#   tests/watch_party.sh [host|free] [build-dev]
+#   host (default, ~2 min): the host plays, pauses, seeks and changes speed; the guest (no control) pauses on its own
+#                          for a while, then catches up
+#   free (~1 min):          free play: the guest plays and seeks on its own, syncs to the host once, then plays on
+#                          while the host pauses
 set -eu
-BUILD=${1:-build-dev}
+MODE=${1:-host}
+BUILD=${2:-build-dev}
 APP=$BUILD/openrave.app/Contents/MacOS/openrave
 [ -x "$APP" ] || APP=$BUILD/openrave
 DIR=$(mktemp -d)
 GP=
 trap 'kill $GP 2>/dev/null || true; [ -n "${KEEP:-}" ] && echo "logs in $DIR" || rm -rf "$DIR"' EXIT
 
+# Steps are seconds after each side's first peer; the guest's clock starts ~3 s before the host's "play".
+case $MODE in
+host) MEDIA=host; HOST="3:play,20:pause,25:seek=120,30:play,45:rate=1.5,65:rate=1,80:quit"; GUEST="53:pause,57:play" ;;
+free) MEDIA=free; HOST="3:play,35:pause,55:quit"; GUEST="8:play,12:seek=100,20:sync" ;;
+*) echo "usage: $0 [host|free] [build-dir]"; exit 2 ;;
+esac
+
 ffmpeg -loglevel error -f lavfi -i testsrc2=size=640x360:rate=30 -f lavfi -i sine=frequency=440 -t 240 \
     -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac "$DIR/film.mp4"
 
-OPENRAVE_HOME=$DIR/h OPENRAVE_CREATE=$DIR/code OPENRAVE_OPEN=$DIR/film.mp4 OPENRAVE_TRACE=1 \
-    OPENRAVE_SCRIPT="3:play,20:pause,25:seek=120,30:play,45:rate=1.5,65:rate=1,80:quit" "$APP" 2> "$DIR/host.log" &
+OPENRAVE_HOME=$DIR/h OPENRAVE_CREATE=$DIR/code OPENRAVE_MEDIA=$MEDIA OPENRAVE_OPEN=$DIR/film.mp4 OPENRAVE_TRACE=1 \
+    OPENRAVE_SCRIPT="$HOST" "$APP" 2> "$DIR/host.log" &
 HP=$!
-# The guest's clock starts at its first peer too, about 3 s before the host's "play": these land at about 50 s and 54 s.
 OPENRAVE_HOME=$DIR/g OPENRAVE_JOIN=$DIR/code OPENRAVE_OPEN=$DIR/film.mp4 OPENRAVE_TRACE=1 \
-    OPENRAVE_SCRIPT="53:pause,57:play" "$APP" 2> "$DIR/guest.log" &
+    OPENRAVE_SCRIPT="$GUEST" "$APP" 2> "$DIR/guest.log" &
 GP=$!
 wait $HP
 
-python3 - "$DIR" <<'EOF'
+python3 - "$DIR" "$MODE" "$HOST" "$GUEST" <<'EOF'
 import bisect, statistics, sys
-d = sys.argv[1]
+d, mode, host_script, guest_script = sys.argv[1:]
 def load(f):
     trace, steps = [], []
     for line in open(f):
@@ -34,31 +44,40 @@ def load(f):
         if p and p[0] == 'trace': trace.append((int(p[1]), float(p[2])))
         elif p and p[0] == 'step': steps.append(int(p[1]))
     return trace, steps
-host, steps = load(d + '/host.log')
+host, hsteps = load(d + '/host.log')
 guest, gsteps = load(d + '/guest.log')
-assert len(gsteps) == 2, "the guest's own pause and play did not run"
-assert len(steps) == 7, 'the host script did not run: did the guest ever join?'
+assert len(hsteps) == len(host_script.split(',')), 'the host script did not run: did the guest ever join?'
+assert len(gsteps) == len(guest_script.split(',')), 'the guest script did not run'
+t0 = hsteps[0] # the host's first "play"; everything below is seconds from it
+H = [(t - t0) / 1000 for t in hsteps]
+G = [(t - t0) / 1000 for t in gsteps]
 times = [t for t, _ in host]
 def host_at(t):
     i = bisect.bisect_left(times, t)
     if i == 0 or i >= len(host): return None
     (a, pa), (b, pb) = host[i - 1], host[i]
     return pa + (pb - pa) * (t - a) / (b - a)
-t0 = steps[0]
-gp, gr = ((t - t0) / 1000 for t in gsteps) # when the guest paused and resumed, on the host's timeline
 gaps = [((t - t0) / 1000, abs(h - p) * 1000) for t, p in guest if (h := host_at(t)) is not None]
+
+# (name, from, to, limit ms). Each phase starts a few seconds after its step, to settle; idea.md §8 aims for 150 ms.
+# After a jump while playing, the guest lands ~350 ms late (decoding from a keyframe) and plays that away at 5% faster,
+# so those phases start 6 s on. A negative limit means the gap must be at least that big (the two really differ).
+phases = {
+    'host': lambda: [('playing', 3, H[1], 150), ('paused', H[1] + 3, H[2], 50), ('paused after seek', H[2] + 3, H[3], 50),
+             ('playing after seek', H[3] + 3, H[4], 150), ('1.5x', H[4] + 3, G[0], 150),
+             ('guest paused alone', G[0] + 1, G[1], -500), ('guest caught up', G[1] + 6, H[5], 150),
+             ('back to 1x', H[5] + 3, H[6], 150)],
+    'free': lambda: [('guest on its own', G[1] + 2, G[2], -5000), ('synced to host', G[2] + 6, H[1], 150),
+             ('host paused, guest plays on', H[1] + 3, H[2] - 1, -2000)],
+}[mode]()
 ok = True
-# Each phase, from 3 s after its step (time to settle) to the next step. Limits: idea.md §8 aims for 150 ms.
-for name, a, b, limit in [('playing', 3, 16.5, 150), ('paused', 19.5, 21.5, 50), ('paused after seek', 24.5, 26.5, 50),
-                          ('playing after seek', 29.5, 41.5, 150), ('1.5x', 44.5, 49.5, 150),
-                          ('guest paused alone', gp + 1, gr, -500), ('guest caught up', gr + 6, 61.5, 150),
-                          ('back to 1x', 64.5, 76.5, 150)]:
+for name, a, b, limit in phases:
     v = [g for s, g in gaps if a <= s < b]
-    worst = max(v) if v else float('inf')
-    # After its own pause the guest jumps back to the room ~350 ms late (decoding from a keyframe) and plays that away at
-# 5% faster, so it gets 6 s. A negative limit means the gap must be at least that big: the guest really stopped while the room played on.
-    ok &= worst <= limit if limit > 0 else bool(v) and min(v) >= -limit
-    print('%-20s median %4.0f ms  worst %4.0f ms  (limit %d)' % (name, statistics.median(v) if v else -1, worst, limit))
+    passed = bool(v) and (max(v) <= limit if limit > 0 else min(v) >= -limit)
+    ok &= passed
+    print('%-28s median %6.0f ms  min %6.0f  max %6.0f  (%s %d)  %s' % (
+        name, statistics.median(v) if v else -1, min(v, default=-1), max(v, default=-1),
+        'max' if limit > 0 else 'min', abs(limit), 'ok' if passed else 'FAIL'))
 print('PASS' if ok else 'FAIL')
 sys.exit(0 if ok else 1)
 EOF

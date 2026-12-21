@@ -1,7 +1,7 @@
 // OpenRave P2P sidecar. Talks to the Qt app with JSON lines on stdin/stdout.
 //
 // app -> core: {type:'identity', seed}               master seed (64 hex) from node_priv_key.json; must come first
-//              {type:'create', name, invite, media}  host a new room; invite 'all'|'host', media 'host'|'all'
+//              {type:'create', name, invite, media}  host a new room; invite 'all'|'host', media 'host'|'all'|'free'
 //              {type:'join', code, name}             ask the members behind an invite code to let us in
 //              {type:'approve', id, allow}           our answer to a 'join-request' (first answer wins)
 //              {type:'kick', id} | {type:'handover', id} | {type:'end'}   host only (idea.md §6.6)
@@ -597,7 +597,7 @@ async function create (name, opts) {
   setName(name)
   const code = invite.generate()
   startSwarm(code)
-  chain = roomstate.create(keyPair, { invite: opts.invite === 'host' ? 'host' : 'all', media: opts.media === 'all' ? 'all' : 'host' })
+  chain = roomstate.create(keyPair, { invite: opts.invite === 'host' ? 'host' : 'all', media: ['all', 'free'].includes(opts.media) ? opts.media : 'host' })
   view = roomstate.replay(chain)[0]
   changed(null)
   const topic = await enterRoom(hex(crypto.randomBytes(32)), code)

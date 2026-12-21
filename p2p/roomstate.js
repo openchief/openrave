@@ -15,7 +15,7 @@ const MAX_OPS = 256 // a whole chain stays well under one 256 KiB line
 // room) can never use up the entries that removal, hand-over, takeover and closing need.
 const MAX_MEMBERS = 64
 const INVITE = ['all', 'host']
-const MEDIA = ['host', 'all']
+const MEDIA = ['host', 'all', 'free'] // free: everyone plays at their own pace (idea.md §8)
 
 const hex = (buf) => b4a.toString(buf, 'hex')
 

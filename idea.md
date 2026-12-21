@@ -409,6 +409,10 @@ who may send what; `SyncController` does the rest.
 | `{ready: "none" \| "ready" \| "buffering"}` | everyone → everyone | Whether our player has a file and is playing smoothly. Sent to all, so a new host already knows |
 | `{ping: t0}` / `{pong: t0, t}` | every link, every 2 s | Clock offset: the lowest-RTT of the last 8 samples |
 
+- **Media option** (signed at creation, §6.6): `host` (only the host controls the room's playback; members may still
+  pause their own player, and play catches them up), `all` (members' requests go to the host), or `free` (free play:
+  everyone controls their own player and nobody waits; the host still sends its state, and **Sync to host** jumps a
+  member once to the host's position, play/pause and speed, then plays off the remaining gap for 6 s).
 - **Ready rule:** the room plays only while nobody with a file is buffering (`waiting` lists who it waits for).
   Members who haven't opened a file don't hold the room up, so someone only chatting doesn't block everyone.
 - **Late joiners** follow the next state, at most 2 s later.

@@ -137,6 +137,7 @@ Item {
                             text: qsTr("Share this invite code · %n peer(s) connected", "", panel.bridge.peerCount)
                                   + " · " + (panel.bridge.isHost ? qsTr("you're the host") : qsTr("host: %1").arg(panel.hostLabel))
                                   + (panel.bridge.inviteAll ? "" : " · " + qsTr("only the host lets people in"))
+                                  + (panel.bridge.freePlay ? " · " + qsTr("free play") : "")
                             color: Theme.textTertiary
                             font.pixelSize: Theme.fontSmall
                             wrapMode: Text.Wrap
@@ -278,14 +279,20 @@ Item {
             CheckBox {
                 id: mediaAllBox
                 Layout.fillWidth: true
+                enabled: !freePlayBox.checked
                 text: qsTr("Anyone in the room can control playback")
+            }
+            CheckBox {
+                id: freePlayBox
+                Layout.fillWidth: true
+                text: qsTr("Free play: everyone watches at their own pace")
             }
             FlatButton {
                 Layout.fillWidth: true
                 text: panel.bridge.state === "creating" ? qsTr("Creating…") : qsTr("Create a room")
                 onClicked: {
                     panel.error = ""
-                    panel.bridge.create(inviteAllBox.checked, mediaAllBox.checked)
+                    panel.bridge.create(inviteAllBox.checked, freePlayBox.checked ? "free" : mediaAllBox.checked ? "all" : "host")
                 }
             }
         }

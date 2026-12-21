@@ -23,6 +23,13 @@ SyncController::SyncController(QObject *parent) : QObject(parent)
         } else {
             follow();
         }
+        if (m_catchUpUntil && now() > m_catchUpUntil) { // free play: caught up after a sync; back on our own
+            m_catchUpUntil = 0;
+            apply();
+        } else if (m_catchUpUntil) {
+            m_wantPlay = m_remote.value("playing").toBool(); // the host paused meanwhile: so do we, after too
+            follow(true);
+        }
     });
     m_heartbeat.start();
 }
@@ -85,7 +92,30 @@ bool SyncController::inRoom() const
 
 bool SyncController::leading() const
 {
-    return !inRoom() || m_bridge->isHost();
+    return !inRoom() || m_bridge->isHost() || m_bridge->freePlay();
+}
+
+bool SyncController::freePlay() const
+{
+    return inRoom() && m_bridge->freePlay();
+}
+
+bool SyncController::canSyncToHost() const
+{
+    return freePlay() && !m_bridge->isHost() && !m_remote.isEmpty();
+}
+
+void SyncController::syncToHost()
+{
+    if (!canSyncToHost() || !m_player || !m_player->loaded())
+        return;
+    m_wantPlay = m_remote.value("playing").toBool(); // from here on, we carry on as the host was
+    m_rate = m_remote.value("rate").toDouble(1);
+    m_settleUntil = 0;
+    m_nudging = false;
+    m_catchUpUntil = now() + 6000; // a jump lands a little late while the decoder catches up; play that away too
+    follow(true);
+    emit changed();
 }
 
 bool SyncController::playing() const
@@ -100,8 +130,8 @@ bool SyncController::canControl() const
 
 QStringList SyncController::waitingIds() const
 {
-    if (!inRoom())
-        return {};
+    if (!inRoom() || freePlay())
+        return {}; // free play: nobody waits for anyone
     if (!leading()) {
         QStringList ids;
         for (const auto &v : m_remote.value("waiting").toArray())
@@ -134,6 +164,7 @@ QStringList SyncController::waitingFor() const
 
 void SyncController::play()
 {
+    m_catchUpUntil = 0; // our own click ends a sync's catching up
     if (leading()) {
         m_wantPlay = true;
         apply();
@@ -149,6 +180,7 @@ void SyncController::play()
 
 void SyncController::pause()
 {
+    m_catchUpUntil = 0;
     if (leading()) {
         m_wantPlay = false;
         apply();
@@ -164,6 +196,7 @@ void SyncController::pause()
 
 void SyncController::seek(double seconds)
 {
+    m_catchUpUntil = 0;
     if (leading()) {
         if (m_player)
             m_player->seek(seconds);
@@ -176,6 +209,7 @@ void SyncController::seek(double seconds)
 void SyncController::setRate(double rate)
 {
     rate = qBound(0.25, rate, 4.0); // what the sidecar accepts
+    m_catchUpUntil = 0;
     if (leading()) {
         m_rate = rate;
         apply();
@@ -211,9 +245,9 @@ void SyncController::broadcast()
     });
 }
 
-void SyncController::follow()
+void SyncController::follow(bool force)
 {
-    if (!m_player || !m_player->loaded() || m_remote.isEmpty() || leading() || m_localPause)
+    if (!m_player || !m_player->loaded() || m_remote.isEmpty() || (leading() && !force) || m_localPause)
         return;
     const bool playing = m_remote.value("playing").toBool();
     const double rate = m_remote.value("rate").toDouble(1);
@@ -259,20 +293,23 @@ void SyncController::onRoomChanged()
     reportReady();
     const bool lead = leading();
     if (lead && !m_wasLeading) {
-        m_wantPlay = m_remote.value("playing").toBool(); // took over: carry on as the room was
+        m_wantPlay = m_remote.value("playing").toBool(); // took over, or free play: carry on as the room was
         m_rate = m_remote.value("rate").toDouble(1);
-        m_remote = {};
+        if (!freePlay() || m_bridge->isHost())
+            m_remote = {}; // a free-play member keeps the host's state for syncToHost
         apply();
     }
+    if (!inRoom() || m_bridge->isHost())
+        m_catchUpUntil = 0;
     m_wasLeading = lead;
     emit changed();
 }
 
 void SyncController::onMedia(const QJsonObject &state)
 {
-    if (leading())
+    if (inRoom() && m_bridge->isHost())
         return;
-    m_remote = state;
+    m_remote = state; // in free play, kept for syncToHost and the host's file name; not followed
     follow();
     emit changed();
 }

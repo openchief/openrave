@@ -167,13 +167,13 @@ P2PBridge::~P2PBridge()
     }
 }
 
-void P2PBridge::create(bool inviteAll, bool mediaAll)
+void P2PBridge::create(bool inviteAll, const QString &media)
 {
     if (!hasIdentity())
         return;
     setState(QStringLiteral("creating"));
     send({{"type", "create"}, {"name", m_username},
-          {"invite", inviteAll ? "all" : "host"}, {"media", mediaAll ? "all" : "host"}});
+          {"invite", inviteAll ? "all" : "host"}, {"media", media}}); // the sidecar takes anything else as "host"
 }
 
 void P2PBridge::join(const QString &code)
@@ -283,6 +283,7 @@ void P2PBridge::handle(const QJsonObject &msg)
         m_hostId = msg.value("host").toString();
         m_inviteAll = msg.value("invite").toString() == "all";
         m_mediaAll = msg.value("media").toString() == "all";
+        m_freePlay = msg.value("media").toString() == "free";
         emit roomChanged();
         emit peersChanged(); // the host mark may have moved
     } else if (type == "closed") {
