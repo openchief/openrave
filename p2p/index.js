@@ -35,6 +35,8 @@ const FLUSH_TIMEOUT = 1000 // part of the above: for our last lines (e.g. the ro
 const MAX_PENDING = 8 // open join requests at once; the oldest makes room for a new one
 const ENTER_TIMEOUT = 30000 // for the DHT to confirm our room and invite announcements
 const SUCCESSION_STEP = 5000 // the n-th member in line waits n steps before taking over from a host that left
+const HERE_INTERVAL = 30000 // the host answers a wrong takeover at most this often (answerTakeover)
+const CLAIMS_REPORTED = 3 // wrong takeovers by one member before the host is told
 const AUTH_NS = b4a.from('openrave/room-auth/v1')
 const ROOM_KEY_NS = b4a.from('openrave/room-key/v1')
 const HEX64 = /^[0-9a-f]{64}$/
@@ -106,8 +108,10 @@ function validProof (conn, auth, key = roomSecret) {
   return sodium.sodium_memcmp(b4a.from(auth, 'hex'), proof(conn.handshakeHash, !conn.isInitiator, key))
 }
 
-// A member's first line: the proof, our name, and our copy of the room state.
-const hello = (conn) => ({ auth: hex(proof(conn.handshakeHash, conn.isInitiator)), name: myName, chain })
+// A member's first line: the proof and our name. The room state goes out only once the other side has proved the
+// secret too (admit), so whoever finds the room can't read the member list. The exception is a guest just let in:
+// its chain shows the other members that the host added it (needed in host-only rooms).
+const hello = (conn, withChain = false) => ({ auth: hex(proof(conn.handshakeHash, conn.isInitiator)), name: myName, ...(withChain ? { chain } : {}) })
 
 // Guest side: whether to believe a {secret}. The sender must have proved that same secret on its {auth} line,
 // and if other members we asked already sent their proofs, at least one must agree. This stops a fake room
@@ -129,8 +133,10 @@ function startSwarm (code) {
   keyPair = crypto.keyPair(roomSeed)
   me = hex(keyPair.publicKey)
   if (swarm) swarm.destroy().catch(() => {}) // an earlier attempt that failed
-  swarm = new Hyperswarm({ keyPair, firewall: (key) => view !== null && view.banned.includes(hex(key)) })
-  swarm.on('connection', onConnection)
+  const s = new Hyperswarm({ keyPair, firewall: (key) => view !== null && view.banned.includes(hex(key)) })
+  // The old swarm closes in the background: its late connections must not touch this room's state.
+  s.on('connection', (conn, info) => s === swarm ? onConnection(conn, info) : conn.destroy())
+  swarm = s
   chain = []
   view = null
 }
@@ -152,6 +158,7 @@ function onConnection (conn, info) {
     peers.set(id, conn)
     if (old) old.destroy() // one link per peer, or its messages would arrive twice
     else emit({ type: 'peer', id, name })
+    if (chain.length) send(conn, { chain }) // now that they're in: our copy of the room state
     reconcile()
   }
 
@@ -159,7 +166,7 @@ function onConnection (conn, info) {
   // Hyperswarm keeps one link per peer, so this link has to become the member link.
   conn.upgrade = () => {
     asking.delete(conn)
-    send(conn, hello(conn))
+    send(conn, hello(conn, true))
     if (conn.theirAuth === null) { // their proof hasn't arrived yet: wait for it like any new link
       state = 'new'
       clearTimeout(timer)
@@ -298,11 +305,14 @@ function adopt (theirs, from) {
   for (let i = Math.max(r.d, 1); i < r.chain.length; i++) {
     if (r.chain[i].op !== 'succeed') continue
     const old = r.states[i - 1].host
-    if (old === me) { // someone took over from us while we're still here: our next op wins the fork
-      try { commit(roomstate.append(chain, keyPair, 'here')) } catch {}
+    if (old === me) {
+      answerTakeover(r.chain[i].by)
       return true
     }
-    if (peers.has(old)) return true // we can still see that host: not our call to replace it
+    if (peers.has(old)) { // we can still see that host: not our call to replace it, but let it know
+      send(peers.get(old), { chain: r.chain })
+      return true
+    }
   }
   const before = view
   chain = r.chain
@@ -310,6 +320,21 @@ function adopt (theirs, from) {
   for (const conn of peers.values()) if (conn !== from) send(conn, { chain }) // pass it on: not everyone links to everyone
   changed(before)
   return true
+}
+
+// Someone claimed our host role while we're still here. Our 'here' entry wins the fork, but every answer is a
+// permanent entry, so a rogue member claiming over and over could fill the room state (roomstate MAX_OPS).
+// A member linked to us has no honest reason to claim (it can see us): ignore it. Others get at most one answer
+// per HERE_INTERVAL; the rest are settled by our next entry anyway. Repeat claimers are reported to the host.
+let lastHere = 0
+const claims = new Map() // member key -> claims we answered
+function answerTakeover (claimant) {
+  if (peers.has(claimant) || Date.now() - lastHere < HERE_INTERVAL) return
+  lastHere = Date.now()
+  try { commit(roomstate.append(chain, keyPair, 'here')) } catch { return }
+  const n = (claims.get(claimant) || 0) + 1
+  claims.set(claimant, n)
+  if (n === CLAIMS_REPORTED) emit({ type: 'error', message: 'member ' + claimant.slice(0, 12) + ' keeps claiming to be host; consider removing them' })
 }
 
 function changed (before) {
@@ -464,7 +489,10 @@ async function handle (msg) {
     case 'join': return join(msg.code, msg.name)
     case 'approve': return approve(msg.id, msg.allow === true)
     case 'kick': return kick(msg.id)
-    case 'handover': return act('handover', String(msg.id))
+    case 'handover':
+      // A host nobody can reach would leave the room without one: no link drops, so nobody takes over.
+      if (!peers.has(String(msg.id))) throw new Error('they are not connected right now')
+      return act('handover', String(msg.id))
     case 'end': return act('close')
     case 'send': {
       if (!('data' in msg)) throw new Error('send needs data')

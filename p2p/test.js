@@ -111,6 +111,8 @@ async function hostControl () {
   const bGone = h.next('peer-left')
   b.send({ type: 'leave' })
   await bGone
+  h.send({ type: 'handover', id: bId }) // B is a member but gone: a host nobody can reach is refused
+  assert((await h.next('error')).message.includes('not connected'), 'handed over to someone offline')
   const asked = count(h, 'join-request')
   const b2 = sidecar('b2', b.seed)
   b2.send({ type: 'join', code: made.code, name: 'B' })
@@ -190,11 +192,15 @@ async function main () {
 
   // Intruder knows the room topic (DHT nodes see it) but not the secret. It replays the proof it receives.
   const intruder = new Hyperswarm()
+  const firstLines = [] // what members tell someone who hasn't proved anything
   const dropped = new Promise((resolve) => {
     let closes = 0
     intruder.on('connection', (conn) => {
       conn.on('error', () => {})
-      conn.once('data', (chunk) => conn.write(chunk))
+      conn.once('data', (chunk) => {
+        firstLines.push(JSON.parse(b4a.toString(chunk).split('\n')[0]))
+        conn.write(chunk)
+      })
       conn.on('close', () => { if (++closes === 3) resolve() })
     })
   })
@@ -205,6 +211,7 @@ async function main () {
   const admitted = members.flatMap((m) => m.events).filter((m) => m.type === 'peer').map((m) => m.id)
   const outsiders = new Set([b4a.toString(intruder.keyPair.publicKey, 'hex'), reqTh.id])
   assert(admitted.length === 6 && !admitted.some((id) => outsiders.has(id)), 'wrong members: ' + admitted)
+  assert(firstLines.length === 3 && firstLines.every((m) => m.auth && !('chain' in m)), 'room state shown before auth')
   console.log('intruder and Tom kept out')
 
   // Split the command mid-character to check multi-byte text survives chunking.

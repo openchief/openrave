@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRandomGenerator>
@@ -28,12 +29,13 @@ inline QString loadOrCreate(const QString &file, QString *error)
         *error = QStringLiteral("could not write %1").arg(file);
         return {};
     }
-    if (!f.open(QIODevice::ReadOnly)) {
-        *error = QStringLiteral("could not read %1: %2").arg(file, f.errorString());
+    // A link could make us read, or chmod, some other file; a real key is about 100 bytes.
+    if (QFileInfo(file).isSymLink() || !f.open(QIODevice::ReadOnly) || f.size() > 4096) {
+        *error = QStringLiteral("could not read %1: it must be a small regular file").arg(file);
         return {};
     }
     f.setPermissions(ownerOnly); // a key copied in from elsewhere may be readable by others
-    const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
+    const QJsonObject o = QJsonDocument::fromJson(f.read(4096)).object();
     const QString seed = o.value("seed").toString();
     static const QRegularExpression hex64(QStringLiteral("^[0-9a-f]{64}$"));
     if (o.value("version").toInt() != 1 || !hex64.match(seed).hasMatch()) {

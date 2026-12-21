@@ -38,6 +38,23 @@ int main()
     expect(broken.open(QIODevice::ReadOnly), "test file reopens");
     expect(broken.readAll().contains("not hex"), "a broken file is left as it was");
 
+    // A link is refused, even to a valid key: it could point us at, and chmod, some other file.
+    const QString real = dir.filePath("real.json");
+    const QString seed2 = NodeKey::loadOrCreate(real, &error);
+    const QString link = dir.filePath("link.json");
+    expect(QFile::link(real, link), "test link made");
+    error.clear();
+    expect(NodeKey::loadOrCreate(link, &error).isEmpty() && !error.isEmpty() && !seed2.isEmpty(), "a symlinked key is refused");
+
+    // An oversized file is refused, not read whole.
+    const QString big = dir.filePath("big.json");
+    QFile bigFile(big);
+    expect(bigFile.open(QIODevice::WriteOnly), "big file opens");
+    bigFile.write(QByteArray(8192, ' '));
+    bigFile.close();
+    error.clear();
+    expect(NodeKey::loadOrCreate(big, &error).isEmpty() && !error.isEmpty(), "an oversized key file is refused");
+
     if (failures == 0)
         std::printf("PASS\n");
     return failures == 0 ? 0 : 1;

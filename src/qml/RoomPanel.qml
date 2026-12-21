@@ -32,8 +32,10 @@ Item {
                 panel.error = "" // a new room, or back to the start: old errors no longer apply
             if (panel.bridge.state === "idle")
                 chatField.clear() // don't carry a draft into the next room
-            if (panel.bridge.state !== "inRoom")
+            if (panel.bridge.state !== "inRoom") {
                 roomMenu.close()
+                confirmDialog.close() // nothing left to remove or end
+            }
             chatView.following = true // each room starts at its newest message
         }
     }
@@ -182,7 +184,14 @@ Item {
                                     Accessible.name: qsTr("Remove %1 from the room").arg(member.modelData.label)
                                     ToolTip.visible: hovered
                                     ToolTip.text: qsTr("Remove from the room")
-                                    onClicked: panel.bridge.kick(member.modelData.id)
+                                    onClicked: {
+                                        const id = member.modelData.id // the menu's rows go away when it closes
+                                        const label = member.modelData.label
+                                        roomMenu.close()
+                                        confirmDialog.ask(qsTr("Remove from the room?"),
+                                                          qsTr("%1 will be disconnected and can't come back with this identity.").arg(label),
+                                                          qsTr("Remove"), () => panel.bridge.kick(id))
+                                    }
                                 }
                             }
                         }
@@ -209,7 +218,9 @@ Item {
                             text: qsTr("End room for everyone")
                             onClicked: {
                                 roomMenu.close()
-                                panel.bridge.endRoom()
+                                confirmDialog.ask(qsTr("End the room?"),
+                                                  qsTr("Everyone is disconnected, and the room can't be opened again."),
+                                                  qsTr("End room"), () => panel.bridge.endRoom())
                             }
                         }
                     }
@@ -391,5 +402,55 @@ Item {
         }
 
         Item { visible: !panel.inRoom; Layout.fillHeight: true } // keeps the join form at the top
+    }
+
+    // Asks before the actions that can't be undone. The title is fixed text: peer names go only in the plain-text body.
+    ThemedDialog {
+        id: confirmDialog
+        property var action: null
+        property string actionText: ""
+        function ask(title, message, confirmText, fn) {
+            confirmDialog.title = title
+            confirmBody.text = message
+            actionText = confirmText
+            action = fn
+            open()
+        }
+        width: 400
+        closePolicy: Popup.CloseOnEscape
+        onOpened: cancelButton.forceActiveFocus() // the safe default for Enter/Space
+
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 24
+            Label {
+                id: confirmBody
+                Layout.fillWidth: true
+                color: Theme.textSecondary
+                wrapMode: Text.Wrap
+                textFormat: Text.PlainText
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 12
+                FlatButton {
+                    id: cancelButton
+                    Layout.fillWidth: true
+                    text: qsTr("Cancel")
+                    onClicked: confirmDialog.close()
+                }
+                FlatButton {
+                    Layout.fillWidth: true
+                    accent: true
+                    text: confirmDialog.actionText
+                    onClicked: {
+                        const fn = confirmDialog.action
+                        confirmDialog.close()
+                        if (fn)
+                            fn()
+                    }
+                }
+            }
+        }
     }
 }
