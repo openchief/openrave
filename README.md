@@ -4,8 +4,6 @@ Watch together with friends, peer to peer. No accounts, no servers: rooms are fo
 [Hyperswarm](https://github.com/holepunchto/hyperswarm), and invites are as simple as reading out
 `question-tool-bubble`.
 
-Built with [Pears](https://pears.com) (Bare + Hyperswarm) and Qt 6.
-
 > **Status: early.** Rooms, invite codes, shared join approval and chat work. Synced video playback, torrents and the
 > media library are next — see the roadmap in [`idea.md`](idea.md).
 
