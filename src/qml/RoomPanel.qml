@@ -153,11 +153,14 @@ Item {
                     verticalAlignment: TextEdit.AlignVCenter
                 }
             }
-            FlatButton {
+            IconButton {
                 id: copyButton
                 property bool copied: false
-                text: copied ? qsTr("Copied") : qsTr("Copy")
-                Accessible.name: qsTr("Copy invite code")
+                large: true
+                icon.source: copied ? "icons/check.svg" : "icons/copy.svg" // Phosphor "copy" / "check" (regular)
+                Accessible.name: copied ? qsTr("Invite code copied") : qsTr("Copy invite code")
+                ToolTip.visible: hovered
+                ToolTip.text: copied ? qsTr("Copied") : qsTr("Copy")
                 onClicked: {
                     codeText.selectAll()
                     codeText.copy()
