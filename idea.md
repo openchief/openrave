@@ -315,21 +315,51 @@ prev  = BLAKE2b(previous entry ‖ its sig)
 
 ## 7b. Media Library (Seerr-style)
 
-A Seerr-like browser for **your own files**: search a movie or show, see its details, point it at the file on disk, and it shows up under **Available**. Metadata only: the library never searches for or downloads content.
+A Seerr-like browser over TMDB: discover and search movies and series, open a title's page, link it to your own
+files, and keep a watchlist and room requests. It shows what exists and what you have; downloading comes with torrents
+(Phase 2), and only when you approve a request.
 
-### Flow
-1. **Search:** type a name → TMDB results with poster, year and overview.
-2. **Title page:** details, cast, and for TV the seasons and episodes.
-3. **Map file:** pick the file with a file dialog (movie), or one file per episode (TV). The mapping is saved in SQLite.
-4. **Available:** every title with at least one mapped file that still exists on disk. Files that went missing (drive unplugged, file moved) are shown as **Missing** with a "re-map" action.
-5. **Watch:** in a room, the host picks an Available title → playback starts from the mapped file (§8 `title` message).
+### Layout
+- **Left sidebar:** Discover, Movies, Series, Available, Requests. A search field in the top bar searches everything.
+- **Discover:** rows of posters (trending, popular movies, popular series, upcoming, top rated), like Seerr's home.
+- **Movies / Series:** a poster grid with sort (popular, top rated, newest) and genre filter, loading more on scroll.
+- **Title page:** backdrop, poster, year, runtime, genres, rating, overview, cast (people photos), and for series the
+  seasons and episodes. Actions: **Play** (if you have it), **Link file**, **Add to watchlist**, **Request** (in a room).
+- **Available:** every title you've linked to a file that's still on disk (missing files show as Missing).
+- **Requests:** your **watchlist** (on this machine only) and the room's **requests** (see below).
+- **Player:** playing a title opens the full player. Browsing while it plays shrinks it to a small floating window inside
+  the app; one click goes back. Closing that window keeps playback going, and a **theatre** button at the top right
+  returns to the player.
 
 ### Metadata source
-- **TMDB API v3** (`api.themoviedb.org/3`), the same main source Seerr uses. Movies and TV both come from TMDB in v1.
-- **API key:** the user enters their own free TMDB key in settings for v1. Don't reuse Seerr's built-in key; it belongs to their app. Whether OpenRave registers and ships its own key is an open question (§13).
-- **Attribution:** TMDB's terms require their logo and the notice "This product uses the TMDB API but is not endorsed or certified by TMDB" (About screen).
-- **Cache:** TMDB responses are stored in SQLite with a `fetched_at` time; posters are cached on disk under the app cache dir. Refresh after ~7 days. The library works offline.
-- **Later:** TheTVDB as an optional TV/anime source (Seerr's pattern), not in v1.
+- **TMDB API v3** only, as Seerr does: movies, series and anime alike. TVDB or AniList could be added later.
+- **Key:** OpenRave ships a TMDB key so the library works with no setup; Settings takes the user's own key instead (if
+  ours is rate-limited or revoked). The key is given to the build (`OPENRAVE_TMDB_KEY`), not committed to the repo,
+  though anyone can still read it out of a binary.
+- **Attribution:** TMDB's terms require their logo and "This product uses the TMDB API but is not endorsed or certified
+  by TMDB" (Settings → About).
+
+### Cache: nothing fetched twice
+Everything lives under `~/.openrave/metadata/`, readable only by the user:
+
+| Folder | What | Kept |
+|---|---|---|
+| `api/` | TMDB responses, one file per request (hash of the URL) | refreshed after 24 h for lists, 7 days for title pages; used offline |
+| `titles/<movie\|tv>-<id>/` | that title's poster and backdrop | until the title is removed |
+| `people/` | actor and crew photos, one per person, shared by every title they're in | always |
+| `stills/` | episode stills, by TMDB image path | always |
+
+- Images are named by TMDB's own image path (unique per picture), so a photo used by 50 films is downloaded once.
+- QML asks for images through one image provider (`image://art/...`), which serves from disk or downloads and saves.
+
+### Requests
+- **Watchlist:** titles you want to watch, in `library.db`, only on your machine.
+- **Room requests:** a member requests a title; everyone in the room sees the list (who asked, poster, title). The host
+  (or anyone, in an invite-`all` room) can:
+  - **Link a source:** if they have the file, link it and play it for the room (members open their own copies by match).
+  - **Approve:** marks it to be downloaded; the download itself arrives with torrents (Phase 2).
+  - **Dismiss.**
+- Room requests live with the room (in memory, like chat), signed by nobody: a request is just a suggestion.
 
 ### Storage
 SQLite through Qt SQL (`QSQLITE` ships with Qt, so no new dependency), at `~/.openrave/library.db`.
@@ -374,7 +404,8 @@ CREATE TABLE files (
 - Guests without a TMDB key still see `name` and `year` from the message.
 
 ### Later
-- Folder scan with filename parsing (`Movie.Name.2019.1080p.mkv` → TMDB search) and a confirm step.
+- Folder scan with filename parsing (`Movie.Name.2019.1080p.mkv` → TMDB search) and a confirm step, so Available fills
+  itself.
 - Watch history and "continue watching".
 - TVDB as an optional source.
 
@@ -523,7 +554,7 @@ openrave/
 | **0. Spike** ✅ | Bare sidecar + Qt `P2PBridge`, room dock (Ctrl/⌘+B), invite codes with shared approval, room-secret auth, usernames, chat. Tested with several instances on one machine; **still to prove:** two different networks |
 | **0b. Identity & host control** ✅ | `node_priv_key.json` + per-room keys, host-signed room state, invite/media options in the Create form, auto-admit on rejoin, kick, end room, hand-over and automatic succession (§6.6). Media option enforced in Phase 1 |
 | **1. Sync MVP** (in progress) | ✅ libmpv player in the window, synced play/pause/seek of local files, clock offset, drift correction, media option enforced, buffering holds the room. Player controls over the video: ±10 s, speed (room-wide, a `rate` request in media-`all` rooms), audio/subtitle tracks and volume (per viewer), full screen. **Still to do:** test across two networks |
-| **1b. Media library** | TMDB search and title pages, map files to titles in SQLite, Available list, `title` message with local-copy match |
+| **1b. Media library** | Seerr-style sidebar (Discover, Movies, Series, Available, Requests), TMDB search and title pages, artwork cache, link files to titles, watchlist and room requests, floating player; `title` message with local-copy match |
 | **2. Torrents** | qBittorrent integration, torrent sharing, ready check, download-edge guard |
 | **3. Short codes** | CPace PAKE over Hyperswarm (§6.1b), code-length decision, `maxGuests` / `maxFailures` / `ttl` |
 | **4. Relay** | Hyperdrive relay for guests without torrents |
