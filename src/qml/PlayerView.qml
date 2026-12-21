@@ -371,6 +371,20 @@ FocusScope {
                     }
                 }
                 BarButton {
+                    icon.source: "icons/crop.svg" // Phosphor "crop"
+                    tip: qsTr("Crop")
+                    onClicked: cropList.open()
+                    PickList {
+                        id: cropList
+                        // VLC's list; each viewer's own, like the aspect ratio.
+                        choices: ["", "16:10", "16:9", "4:3", "1.85:1", "2.21:1", "2.35:1", "2.39:1", "5:3", "5:4", "1:1"].map((c) => ({
+                            text: c === "" ? qsTr("Default") : c,
+                            checked: player.crop === c,
+                            run: () => player.crop = c
+                        }))
+                    }
+                }
+                BarButton {
                     icon.source: "icons/subtitles.svg"
                     tip: qsTr("Subtitles")
                     onClicked: subList.open()

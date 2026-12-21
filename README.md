@@ -22,7 +22,7 @@ Watch together with friends, peer to peer. No accounts, no servers: rooms are fo
 - **Free play rooms.** Everyone watches the same thing at their own pace, with full control of their own player;
   **Sync to host** jumps you once to exactly where the host is.
   Plays nearly any format, through [libmpv](https://mpv.io) inside the window, with the controls over the picture:
-  ±10 s, speed (shared by the room), audio and subtitle tracks (your own, or load a subtitle file), aspect ratio (as in VLC), volume and full
+  ±10 s, speed (shared by the room), audio and subtitle tracks (your own, or load a subtitle file), aspect ratio and crop (as in VLC), volume and full
   screen. Keys: <kbd>Space</kbd> play/pause, <kbd>←</kbd>/<kbd>→</kbd> 10 s, <kbd>↑</kbd>/<kbd>↓</kbd> volume,
   <kbd>M</kbd> mute, <kbd>F</kbd> or double-click full screen.
 - **Chat** with usernames, shown as `name (a1b2c3)` so lookalikes stay apart.

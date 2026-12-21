@@ -27,6 +27,8 @@ class MpvPlayer : public QQuickFramebufferObject
     Q_PROPERTY(QVariantList tracks READ tracks NOTIFY tracksChanged) // [{ id, type: "audio" | "sub", label, selected }]
     // Shape to show the picture in, like VLC's Aspect ratio menu: "" for the file's own, or e.g. "16:9", "2.35:1".
     Q_PROPERTY(QString aspect READ aspect WRITE setAspect NOTIFY aspectChanged)
+    // Cut the picture to a shape, keeping its middle, like VLC's Crop menu: "" for none, or e.g. "16:9", "2.35:1".
+    Q_PROPERTY(QString crop READ crop WRITE setCrop NOTIFY cropChanged)
 
 public:
     explicit MpvPlayer(QQuickItem *parent = nullptr);
@@ -47,6 +49,8 @@ public:
     QVariantList tracks() const { return m_tracks; }
     QString aspect() const { return m_aspect; }
     void setAspect(const QString &aspect);
+    QString crop() const { return m_crop; }
+    void setCrop(const QString &crop);
     void setVolume(double volume);
     void setMuted(bool muted);
     Q_INVOKABLE void setTrack(const QString &type, int id); // type "audio" or "sub"; id 0 turns it off
@@ -68,9 +72,11 @@ signals:
     void volumeChanged();
     void tracksChanged();
     void aspectChanged();
+    void cropChanged();
 
 private:
     void onEvents();
+    void applyCrop();
     void command(std::initializer_list<const char *> args);
 
     std::shared_ptr<mpv_handle> m_mpv; // shared with the renderer, which can outlive this item on the render thread
@@ -89,4 +95,5 @@ private:
     bool m_muted = false;
     QVariantList m_tracks;
     QString m_aspect;
+    QString m_crop;
 };

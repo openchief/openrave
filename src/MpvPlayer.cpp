@@ -200,9 +200,37 @@ void MpvPlayer::setAspect(const QString &aspect)
     if (aspect == m_aspect)
         return;
     m_aspect = aspect;
-    const QByteArray value = aspect.isEmpty() ? QByteArrayLiteral("-1") : aspect.toUtf8(); // -1: the file's own
+    const QByteArray value = aspect.isEmpty() ? QByteArrayLiteral("no") : aspect.toUtf8(); // no: mpv's usual choice
     mpv_set_property_string(m_mpv.get(), "video-aspect-override", value.constData());
     emit aspectChanged();
+}
+
+void MpvPlayer::setCrop(const QString &crop)
+{
+    if (crop == m_crop)
+        return;
+    m_crop = crop;
+    applyCrop();
+    emit cropChanged();
+}
+
+// The largest middle part of the picture in m_crop's shape, as a pixel rectangle ("" goes back to no crop, or the
+// file's own). Recomputed for each video, since it depends on the size (VIDEO_RECONFIG).
+// shortcut: treats pixels as square, so on an anamorphic file the result is off by its pixel aspect
+void MpvPlayer::applyCrop()
+{
+    QByteArray rect;
+    const QStringList parts = m_crop.split(':');
+    const double shape = parts.size() == 2 && parts[1].toDouble() > 0 ? parts[0].toDouble() / parts[1].toDouble() : 0;
+    int64_t w = 0, h = 0;
+    if (shape > 0 && mpv_get_property(m_mpv.get(), "width", MPV_FORMAT_INT64, &w) >= 0
+        && mpv_get_property(m_mpv.get(), "height", MPV_FORMAT_INT64, &h) >= 0 && w > 0 && h > 0) {
+        const int64_t cw = shape > double(w) / h ? w : qRound64(h * shape); // wider shape: trim top and bottom
+        const int64_t ch = shape > double(w) / h ? qRound64(w / shape) : h; // narrower: trim the sides
+        rect = QByteArray::number(cw) + 'x' + QByteArray::number(ch) + '+' + QByteArray::number((w - cw) / 2) + '+'
+               + QByteArray::number((h - ch) / 2);
+    }
+    mpv_set_property_string(m_mpv.get(), "video-crop", rect.constData());
 }
 
 void MpvPlayer::setMuted(bool muted)
@@ -296,6 +324,10 @@ void MpvPlayer::onEvents()
             }
             break;
         }
+        case MPV_EVENT_VIDEO_RECONFIG: // a new video, or its size changed: the crop rectangle depends on it
+            if (!m_crop.isEmpty())
+                applyCrop();
+            break;
         case MPV_EVENT_LOG_MESSAGE: {
             auto *m = static_cast<mpv_event_log_message *>(e->data);
             qWarning("mpv %s: %s", m->prefix, QByteArray(m->text).trimmed().constData());
