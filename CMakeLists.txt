@@ -67,6 +67,29 @@ target_include_directories(openrave PRIVATE src)
 # Where the Bare P2P sidecar lives (dev builds run it from the source tree).
 target_compile_definitions(openrave PRIVATE OPENRAVE_P2P_DIR="${CMAKE_SOURCE_DIR}/p2p")
 
+# `make build`: tune our own code for this machine's CPU and optimise across files (LTO). The result may not start on
+# an older CPU of the same kind, so it's off for plain builds. (Qt, libmpv and ffmpeg come prebuilt as they are.)
+option(OPENRAVE_NATIVE "Optimise for the CPU this is built on (not portable to other machines)" OFF)
+if(OPENRAVE_NATIVE)
+    include(CheckCXXCompilerFlag)
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "arm|aarch64")
+        set(native_flag -mcpu=native) # ARM's spelling (Apple Silicon); -march there means something narrower
+    else()
+        set(native_flag -march=native)
+    endif()
+    check_cxx_compiler_flag(${native_flag} have_native_flag) # MSVC has no such flag: it gets /O2 and LTO only
+    if(have_native_flag)
+        target_compile_options(openrave PRIVATE ${native_flag})
+    endif()
+    include(CheckIPOSupported)
+    check_ipo_supported(RESULT have_ipo OUTPUT ipo_error)
+    if(have_ipo)
+        set_property(TARGET openrave PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
+    else()
+        message(STATUS "Link-time optimisation not available: ${ipo_error}")
+    endif()
+endif()
+
 # Dev only: lets OPENRAVE_BARE / OPENRAVE_P2P_DIR pick the sidecar and OPENRAVE_GRAB save a screenshot. Off by default,
 # so no build (debug or not) runs code the environment points it at unless asked for.
 option(OPENRAVE_DEV_OVERRIDES "Honour the OPENRAVE_BARE, OPENRAVE_P2P_DIR and OPENRAVE_GRAB dev overrides" OFF)

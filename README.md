@@ -66,20 +66,22 @@ tests/watch_party.sh free   # the same for a free-play room: independent, then s
 ## Release builds
 
 ```sh
-make help      # list targets
-make darwin    # macOS .dmg (run on macOS)
-make linux     # Linux .tar.gz (run on Linux)
-make windows   # Windows .zip (run on Windows, Git Bash/MSYS2 in an MSVC shell)
+make build     # a fully packaged app for this machine, in dist/
+make mobile    # coming soon
+make clean
 ```
 
-The P2P core is bundled inside the app. Android needs an embedded P2P core first (planned), so `make android` refuses
-unless `FORCE=1`.
+`make build` packages for the system it runs on: a `.dmg` on macOS, a `.tar.gz` on Linux, a `.zip` on Windows (from
+Git Bash/MSYS2 in an MSVC developer shell). Everything the app needs is inside it: Qt, libmpv, ffmpeg and the P2P
+core. It is optimised for the machine it's built on (`-O3`, link-time optimisation, and `-mcpu`/`-march=native`), so
+it may not start on an older CPU of the same kind: build on the oldest kind of machine you'll run it on. The macOS
+build is checked; Linux and Windows packaging isn't yet.
 
 macOS builds are ad-hoc signed by default, so Gatekeeper warns other people who open them. To ship one, sign it with a
 Developer ID and notarise it:
 
 ```sh
-make darwin CODESIGN_ID='Developer ID Application: Your Name (TEAMID)' NOTARY_PROFILE=openrave
+make build CODESIGN_ID='Developer ID Application: Your Name (TEAMID)' NOTARY_PROFILE=openrave
 # NOTARY_PROFILE is set up once with: xcrun notarytool store-credentials openrave
 ```
 
