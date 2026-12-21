@@ -30,8 +30,8 @@ int main(int argc, char *argv[])
                      &app, [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
     engine.loadFromModule("OpenRave", "Main");
 
-#ifndef NDEBUG
-    // Dev aid (debug builds only): OPENRAVE_GRAB=<file.png> saves the window after it settles, then quits.
+#ifdef OPENRAVE_DEV_OVERRIDES
+    // Dev aid (opt-in builds only): OPENRAVE_GRAB=<file.png> saves the window after it settles, then quits.
     // Lets UI changes be checked without screen-recording permission.
     if (const QString grab = qEnvironmentVariable("OPENRAVE_GRAB"); !grab.isEmpty()) {
         QTimer::singleShot(3000, &app, [&engine, grab] {

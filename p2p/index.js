@@ -32,17 +32,22 @@ const APPROVAL_TIMEOUT = 120000 // for someone in the room to click Allow
 const FIND_HOST_TIMEOUT = 60000 // for a guest to reach anyone in the room
 const SHUTDOWN_TIMEOUT = 3000 // leave the swarm cleanly if we can, but never hang the app
 const FLUSH_TIMEOUT = 1000 // part of the above: for our last lines (e.g. the room's end) to reach peers
-const MAX_PENDING = 8 // open join requests at once; the oldest makes room for a new one
+const MAX_PENDING = 8 // open join requests at once; more are refused, so spam can't push a real request out
+const REQUEST_INTERVAL = 3000 // at most one new join request this often (spam would bury real ones in dialogs)
 const ENTER_TIMEOUT = 30000 // for the DHT to confirm our room and invite announcements
 const SUCCESSION_STEP = 5000 // the n-th member in line waits n steps before taking over from a host that left
 const HERE_INTERVAL = 30000 // the host answers a wrong takeover at most this often (answerTakeover)
 const CLAIMS_REPORTED = 3 // wrong takeovers by one member before the host is told
 const ALONE_WINDOW = 10 * 60000 // a host that lost every link this recently accepts a takeover rather than fight it
 const SECRET_SETTLE = 1500 // guest: after the first secret, wait this long for every member's proof (decideJoin)
+const CHAT_BURST = 20 // chat messages one member may send per CHAT_WINDOW
+const CHAT_WINDOW = 5000
 const DENY_GRACE = 15000 // guest: after a decline, how long the other members still have to let us in
 const AUTH_NS = b4a.from('openrave/room-auth/v1')
 const ROOM_KEY_NS = b4a.from('openrave/room-key/v1')
 const HEX64 = /^[0-9a-f]{64}$/
+const HEX128 = /^[0-9a-f]{128}$/
+const REKEY_NS = b4a.from('openrave/rekey/v1')
 
 let swarm = null // one per room, made once we know the invite code (our room key comes from it)
 let keyPair = null
@@ -58,6 +63,7 @@ let myName = '' // our display name, sent in every first line
 let chain = [] // the signed room state (roomstate.js); view is its replayed result
 let view = null
 let successionTimer = null
+let lastRequestAt = 0 // when we last showed a join request (REQUEST_INTERVAL)
 let aloneAt = 0 // when our last member link dropped (adopt: a host that was cut off steps down for a fair takeover)
 
 const emit = (msg) => process.stdout.write(JSON.stringify(msg) + '\n')
@@ -213,16 +219,14 @@ function onConnection (conn, info) {
   onLines(conn, (msg) => {
     if (state === 'member') {
       // The name comes from this link's first line, not the message, so a member can't post as someone else.
-      if ('data' in msg) emit({ type: 'message', from: id, name, data: msg.data })
+      if ('data' in msg && chatAllowed(conn)) emit({ type: 'message', from: id, name, data: msg.data })
       // Signatures are checked in adopt (roomstate.replay); a chain that fails can't come from an honest member.
       if ('chain' in msg) {
         const ok = adopt(msg.chain, conn)
         conn.synced = true // from now on, anything this member signs was signed while linked to us
         if (!ok) return misbehaved(conn, 'sent a forged room state')
       }
-      // Only the host moves the room, and only on its own (Noise-authenticated) link. Not misbehaviour otherwise:
-      // right after a takeover two sides can briefly disagree on who is host.
-      if ('rekey' in msg && view && id === view.host && typeof msg.rekey === 'string' && HEX64.test(msg.rekey)) moveRoom(msg.rekey)
+      if ('rekey' in msg) onRekey(msg, conn)
       return
     }
     // Capped so a peer can't push huge strings through; members send theirs on the {auth} line.
@@ -264,7 +268,10 @@ function onConnection (conn, info) {
     if (state === 'new' && inviteOpen && msg.invite) {
       if (view.banned.includes(id)) return conn.destroy()
       if (view.members.includes(id)) return letIn(conn) // a member coming back: nobody needs to click Allow
-      if (pending.size >= MAX_PENDING) pending.values().next().value.destroy() // its close sends join-closed
+      // Refuse rather than evict: anyone with the code can send requests, and evicting the oldest would let them
+      // push a real guest's request out. Hyperswarm retries, so an honest guest refused now gets through later.
+      if (pending.size >= MAX_PENDING || Date.now() - lastRequestAt < REQUEST_INTERVAL) return conn.destroy()
+      lastRequestAt = Date.now()
       state = 'requesting'
       clearTimeout(timer)
       timer = setTimeout(() => conn.destroy(), APPROVAL_TIMEOUT)
@@ -300,6 +307,16 @@ function onConnection (conn, info) {
     if (peers.size === 0) aloneAt = Date.now() // nobody could reach us: a takeover from now on is fair (adopt)
     if (view && id === view.host) scheduleSuccession()
   })
+}
+
+// At most CHAT_BURST messages per CHAT_WINDOW from one member; the rest are dropped, so a flood can't swamp the app.
+function chatAllowed (conn) {
+  const t = Date.now()
+  if (t - (conn.chatSince || 0) > CHAT_WINDOW) {
+    conn.chatSince = t
+    conn.chatCount = 0
+  }
+  return ++conn.chatCount <= CHAT_BURST
 }
 
 // A link that proved the room secret: take its room state if it's newer, then check it's allowed in.
@@ -442,8 +459,31 @@ function misbehaved (conn, why) {
 function kick (id) {
   act('kick', String(id))
   const fresh = hex(crypto.randomBytes(32))
-  for (const [pid, conn] of peers) if (!view.banned.includes(pid)) send(conn, { rekey: fresh })
+  const at = chain.length - 1 // the kick entry this new secret follows
+  const sig = b4a.alloc(64)
+  sodium.crypto_sign_detached(sig, rekeyBytes(at, fresh), keyPair.secretKey)
   moveRoom(fresh)
+  passRekey({ rekey: fresh, at, sig: hex(sig) }, null)
+}
+
+// The new secret after a kick is signed by the kick's author and tied to that kick entry, so members can pass it on
+// to members who aren't linked to the host (finding 7), and nobody else can make one up.
+const rekeyBytes = (at, secretHex) => b4a.concat([REKEY_NS, b4a.from(JSON.stringify({ room: chain[0].room, at, secret: secretHex }))])
+
+function passRekey (msg, from) {
+  for (const [pid, conn] of peers) if (conn !== from && !view.banned.includes(pid)) send(conn, msg)
+}
+
+function onRekey (msg, from) {
+  const { rekey, at, sig } = msg
+  if (!view || typeof rekey !== 'string' || !HEX64.test(rekey) || typeof sig !== 'string' || !HEX128.test(sig)) return
+  if (!Number.isInteger(at) || at < 1 || at >= chain.length || chain[at].op !== 'kick') return
+  // Only the newest kick's secret counts: an older one would move us back to a topic the kicked peer knows.
+  if (chain.slice(at + 1).some((e) => e.op === 'kick')) return
+  if (rekey === hex(roomSecret)) return // already moved (it reaches us on several links)
+  if (!sodium.crypto_sign_verify_detached(b4a.from(sig, 'hex'), rekeyBytes(at, rekey), b4a.from(chain[at].by, 'hex'))) return
+  moveRoom(rekey)
+  passRekey(msg, from)
 }
 
 function moveRoom (secretHex) {

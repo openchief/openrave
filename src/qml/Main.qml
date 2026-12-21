@@ -92,7 +92,11 @@ ApplicationWindow {
         onJoinRequestClosed: (id) => approveDialog.drop(id)
     }
 
-    ListModel { id: chatModel }
+    ListModel {
+        id: chatModel
+        readonly property int limit: 500 // oldest lines go, so a long or flooded room can't grow without end
+        onCountChanged: if (count > limit) Qt.callLater(() => { if (count > limit) remove(0, count - limit) })
+    }
 
     // .app surface fills the whole window
     Rectangle {

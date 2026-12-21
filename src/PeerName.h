@@ -32,7 +32,8 @@ inline char32_t next(const QString &s, qsizetype &i)
 // Drops control and invisible formatting characters (newlines, RTL overrides, zero-width spaces, tag
 // characters) that could break layout or fake another name, keeps the zero-width (non-)joiner that
 // emoji sequences and Persian/Indic text need, collapses whitespace, and caps the length.
-inline QString clean(const QString &raw)
+// Used for names and, with a longer cap, for chat text.
+inline QString clean(const QString &raw, int maxLength = MaxLength)
 {
     QString out;
     out.reserve(raw.size());
@@ -55,7 +56,7 @@ inline QString clean(const QString &raw)
             continue;
         out.append(QChar::fromUcs4(u));
     }
-    out = out.simplified().left(MaxLength);
+    out = out.simplified().left(maxLength);
     if (!out.isEmpty() && out.back().isHighSurrogate()) // don't leave half of an emoji at the cut
         out.chop(1);
     out = out.trimmed(); // the cut can land right after a space

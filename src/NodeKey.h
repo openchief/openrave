@@ -8,6 +8,12 @@
 #include <QRegularExpression>
 #include <QString>
 
+#ifdef Q_OS_UNIX
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
 // node_priv_key.json: this install's identity (idea.md §6.6), like priv_validator_key.json in Cosmos. It holds one
 // 32-byte master seed; the P2P core derives a different key from it for every room.
 namespace NodeKey {
@@ -30,11 +36,29 @@ inline QString loadOrCreate(const QString &file, QString *error)
         return {};
     }
     // A link could make us read, or chmod, some other file; a real key is about 100 bytes.
+    const QString badFile = QStringLiteral("could not read %1: it must be a small regular file").arg(file);
+#ifdef Q_OS_UNIX
+    // O_NOFOLLOW refuses a link in the same step as the open, so nothing can be swapped in between a check and the
+    // open; the chmod then goes through this descriptor, never the path.
+    const int fd = ::open(QFile::encodeName(file).constData(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) {
+        *error = badFile;
+        return {};
+    }
+    if (!f.open(fd, QIODevice::ReadOnly, QFileDevice::AutoCloseHandle) || f.size() > 4096) {
+        if (!f.isOpen())
+            ::close(fd);
+        *error = badFile;
+        return {};
+    }
+    ::fchmod(fd, S_IRUSR | S_IWUSR); // a key copied in from elsewhere may be readable by others
+#else
     if (QFileInfo(file).isSymLink() || !f.open(QIODevice::ReadOnly) || f.size() > 4096) {
-        *error = QStringLiteral("could not read %1: it must be a small regular file").arg(file);
+        *error = badFile;
         return {};
     }
     f.setPermissions(ownerOnly); // a key copied in from elsewhere may be readable by others
+#endif
     const QJsonObject o = QJsonDocument::fromJson(f.read(4096)).object();
     const QString seed = o.value("seed").toString();
     static const QRegularExpression hex64(QStringLiteral("^[0-9a-f]{64}$"));

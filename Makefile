@@ -6,7 +6,7 @@
 #   make android   Android .apk          (any host; needs QT_ANDROID, ANDROID_SDK_ROOT, ANDROID_NDK_ROOT)
 #   make clean
 #
-# Desktop targets need Qt 6.8+, CMake 3.21+ and Ninja on PATH, and `npm install` in p2p/ (the sidecar is
+# Desktop targets need Qt 6.8+, CMake 3.21+ and Ninja on PATH, and `npm ci` in p2p/ (the sidecar is
 # bundled into the app). Output goes to dist/.
 
 APP     := openrave
@@ -15,6 +15,12 @@ ARCH    := $(shell uname -m)
 HOST    := $(shell uname -s)
 DIST    := dist
 CMAKE   ?= cmake
+
+# macOS signing. Default '-' is ad-hoc: fine for your own machine, but Gatekeeper warns everyone else.
+# For a release: CODESIGN_ID='Developer ID Application: Name (TEAMID)' signs with the hardened runtime, and
+# NOTARY_PROFILE=<name> (made once with `xcrun notarytool store-credentials`) notarises and staples the .dmg.
+CODESIGN_ID    ?= -
+NOTARY_PROFILE ?=
 
 # Android: path to a Qt for Android kit, e.g. ~/Qt/6.12.1/android_arm64_v8a
 QT_ANDROID       ?=
@@ -41,12 +47,15 @@ endef
 darwin:
 	$(call require_host,Darwin,darwin)
 	$(call desktop,darwin)
-	@# Bundle Qt into the app (follows Homebrew's symlinks; see CMakeLists.txt) and ad-hoc sign all of it.
-	macdeployqt $(DIST)/darwin/$(APP).app -qmldir=src/qml -codesign=-
+	@# Bundle Qt into the app (follows Homebrew's symlinks; see CMakeLists.txt) and sign all of it (CODESIGN_ID).
+	macdeployqt $(DIST)/darwin/$(APP).app -qmldir=src/qml -codesign="$(CODESIGN_ID)" \
+		$(if $(filter-out -,$(CODESIGN_ID)),-hardened-runtime -timestamp)
 	@# The disk image holds the app and an Applications shortcut to drag it onto.
 	rm -rf $(DIST)/dmg && mkdir -p $(DIST)/dmg && cp -R $(DIST)/darwin/$(APP).app $(DIST)/dmg/ && ln -s /Applications $(DIST)/dmg/Applications
 	hdiutil create -volname OpenRave -srcfolder $(DIST)/dmg -ov -format UDZO \
 		$(DIST)/$(APP)-$(VERSION)-darwin-$(ARCH).dmg
+	$(if $(NOTARY_PROFILE),xcrun notarytool submit $(DIST)/$(APP)-$(VERSION)-darwin-$(ARCH).dmg \
+		--keychain-profile "$(NOTARY_PROFILE)" --wait && xcrun stapler staple $(DIST)/$(APP)-$(VERSION)-darwin-$(ARCH).dmg)
 
 linux:
 	$(call require_host,Linux,linux)

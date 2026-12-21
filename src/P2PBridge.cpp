@@ -19,8 +19,9 @@ constexpr qint64 MaxUnterminatedOutput = 4 * 1024 * 1024; // the sidecar caps it
 // Where p2p/index.js lives: shipped inside the app by `cmake --install`, else the source tree (dev builds).
 QString p2pDir()
 {
-#ifndef NDEBUG
-    // Dev override only; release builds never take the code they run from the environment.
+#ifdef OPENRAVE_DEV_OVERRIDES
+    // Opt-in dev override (cmake -DOPENRAVE_DEV_OVERRIDES=ON): normal builds never take the code they run from the
+    // environment, debug or not.
     if (const QString env = qEnvironmentVariable("OPENRAVE_P2P_DIR"); !env.isEmpty())
         return env;
 #endif
@@ -39,7 +40,7 @@ QString p2pDir()
 // The native Bare binary npm installed for this platform (node_modules/.bin/bare is a Node wrapper).
 QString bareBinary(const QString &dir)
 {
-#ifndef NDEBUG
+#ifdef OPENRAVE_DEV_OVERRIDES
     if (const QString env = qEnvironmentVariable("OPENRAVE_BARE"); !env.isEmpty())
         return env;
 #endif
@@ -89,6 +90,7 @@ P2PBridge::P2PBridge(QObject *parent)
         m_leaveKill.stop();
         m_code.clear();
         m_peers.clear();
+        m_labelOwners.clear();
         m_myId.clear();
         m_hostId.clear();
         emit peersChanged();
@@ -280,9 +282,13 @@ void P2PBridge::handle(const QJsonObject &msg)
         if (id.isEmpty() || m_peers.contains(id))
             return;
         QString label = PeerName::label(msg.value("name").toString(), id);
-        // Someone already looks exactly like this (same name, same 6-char id): show more of the key.
-        if (std::find(m_peers.cbegin(), m_peers.cend(), label) != m_peers.cend())
+        // Someone already looked exactly like this in this room (same name, same 6-char id), even if they've left:
+        // a matching 6-char prefix takes seconds to grind, so show more of the key.
+        const QString owner = m_labelOwners.value(label);
+        if (!owner.isEmpty() && owner != id)
             label = PeerName::label(msg.value("name").toString(), id, 12);
+        else
+            m_labelOwners.insert(label, id);
         m_peers.insert(id, label);
         emit peersChanged();
         emit peerJoined(label);
@@ -295,9 +301,12 @@ void P2PBridge::handle(const QJsonObject &msg)
     } else if (type == "message") {
         const QJsonObject data = msg.value("data").toObject();
         const QString from = msg.value("from").toString();
-        if (data.value("type").toString() == "chat")
-            emit chatReceived(m_peers.value(from, PeerName::label(msg.value("name").toString(), from)),
-                              data.value("text").toString().left(MaxChatLength));
+        if (data.value("type").toString() != "chat")
+            return;
+        // Same cleaning as names (no RTL overrides, control or invisible characters, capped marks); nothing left: skip.
+        const QString text = PeerName::clean(data.value("text").toString(), MaxChatLength);
+        if (!text.isEmpty())
+            emit chatReceived(m_peers.value(from, PeerName::label(msg.value("name").toString(), from)), text);
     } else if (type == "error") {
         if (m_state != "inRoom")
             setState(QStringLiteral("idle")); // a failed create/join leaves us able to try again

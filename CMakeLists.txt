@@ -55,6 +55,13 @@ target_include_directories(openrave PRIVATE src)
 # Where the Bare P2P sidecar lives (dev builds run it from the source tree).
 target_compile_definitions(openrave PRIVATE OPENRAVE_P2P_DIR="${CMAKE_SOURCE_DIR}/p2p")
 
+# Dev only: lets OPENRAVE_BARE / OPENRAVE_P2P_DIR pick the sidecar and OPENRAVE_GRAB save a screenshot. Off by default,
+# so no build (debug or not) runs code the environment points it at unless asked for.
+option(OPENRAVE_DEV_OVERRIDES "Honour the OPENRAVE_BARE, OPENRAVE_P2P_DIR and OPENRAVE_GRAB dev overrides" OFF)
+if(OPENRAVE_DEV_OVERRIDES)
+    target_compile_definitions(openrave PRIVATE OPENRAVE_DEV_OVERRIDES)
+endif()
+
 # `cmake --install` produces a self-contained app with Qt bundled on Windows/Linux.
 # macOS: the Makefile runs macdeployqt directly, because this script copies Homebrew
 # Qt's symlinked QML files as broken links. Android packages through androiddeployqt.

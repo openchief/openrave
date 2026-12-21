@@ -48,6 +48,11 @@ int main()
     expect(PeerName::clean(QString::fromUcs4(U"a\u0301\u0302\u0303\u0304\u0305")), QString::fromUcs4(U"a\u0301\u0302\u0303"), "stacked marks capped");
     expect(PeerName::label("Alice", id, 12), "Alice (a1b2c3d4e5f6)", "longer id on request");
 
+    // Chat text gets the same cleaning with the chat cap (P2PBridge::MaxChatLength).
+    expect(PeerName::clean(QString("hi ") + QChar(0x202E) + "there", 4000), "hi there", "RTL override removed from chat");
+    expect(PeerName::clean(QString(5000, 'x'), 4000), QString(4000, 'x'), "chat capped at 4000, not 24");
+    expect(PeerName::clean(QString(2, QChar(0x200B)), 4000), "", "invisible-only chat is empty");
+
     if (failures == 0)
         std::printf("PASS\n");
     return failures == 0 ? 0 : 1;

@@ -167,6 +167,7 @@ Make the code itself prove the guest is the invited friend, so approval becomes 
 | `done` flag | — | **Built.** Guest takes a secret that every member's proof agrees with (see above) and upgrades its other links to member links. |
 | `maxGuests` | 8 | Planned. Multi-use code for group parties (today the code stays open while anyone is in the room). |
 | `maxFailures` | 3 | Planned with PAKE. Too many wrong attempts → code closed, room warned. |
+| Request limits | 8 open, 1 new / 3 s | **Built.** Per member: when full, *new* requests are refused (never the oldest evicted), and at most one new request is shown every 3 s, so spam can't push a real request out. |
 | `ttl` | 15 min | Planned. Code expires; members stop announcing. |
 
 ### 6.3 Full link (fallback, no server, no PAKE)
@@ -247,7 +248,7 @@ prev  = BLAKE2b(previous entry ‖ its sig)
 |---|---|
 | Approve joins | With invite `"host"`, other members don't show the dialog and ignore `{invite}` requests; only the host answers |
 | Control playback | With media `"host"`, members accept `play`/`pause`/`seek` only from the host; with `"all"`, the host applies any member's `request` and broadcasts `state` (§8). Enforced from Phase 1 |
-| Kick | New state removes and bans the key; the host makes a new room secret and sends `{rekey}` to every other member; everyone moves to the new room topic. The kicked peer's links are closed |
+| Kick | New state removes and bans the key; the host makes a new room secret and sends `{rekey, at, sig}`: signed by the kick's author over room, kick index and secret, so members pass it on to members not linked to the host, and only the newest kick's secret is taken. Everyone moves to the new room topic. The kicked peer's links are closed |
 | End room | State with `closed: true`; members disconnect and show "the host ended the room" |
 | Hand over | State signed by the current host with `host` set to the chosen member |
 
@@ -394,7 +395,7 @@ Every connection starts with one JSON line before any room traffic. Today the wh
 | `{invite: 1, name}` | guest with a code | Asks to join; becomes a join request on every member it reaches (§6.1). |
 | `{secret}` / `{denied: 1}` | member → guest | The first member's answer to an invite. |
 
-`name` is a self-chosen display name (≤ 24 characters). It is untrusted: the app strips control and invisible formatting characters before showing it as `name (a1b2c3)` (`src/PeerName.h`, unit-tested).
+`name` is a self-chosen display name (≤ 24 characters). It is untrusted: the app strips control and invisible formatting characters before showing it as `name (a1b2c3)` (`src/PeerName.h`, unit-tested). A label that matches one already seen in this room for a different key (a 6-character prefix takes seconds to grind) is shown with 12 characters instead. Chat text gets the same cleaning (capped at 4,000 characters); each member may send 20 messages per 5 s and the app keeps the last 500 lines.
 
 ### Messages (over a Protomux channel `openrave/room/v1`)
 

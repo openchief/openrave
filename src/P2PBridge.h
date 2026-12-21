@@ -80,6 +80,7 @@ private:
     QString m_state = QStringLiteral("idle");
     QString m_code;
     QHash<QString, QString> m_peers; // id -> display label
+    QHash<QString, QString> m_labelOwners; // short label -> the first id shown with it in this room
     QString m_username;
     bool m_leaving = false;
     QTimer m_leaveKill;

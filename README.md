@@ -25,7 +25,7 @@ Watch together with friends, peer to peer. No accounts, no servers: rooms are fo
 Requirements: Qt 6.8+, CMake 3.21+, Ninja, and Node.js/npm (only to install the P2P core's dependencies).
 
 ```sh
-npm install --prefix p2p
+npm ci --prefix p2p      # exactly the versions in package-lock.json
 cmake -S . -B build -G Ninja
 cmake --build build
 ./build/openrave.app/Contents/MacOS/openrave   # macOS; on Linux/Windows run build/openrave
@@ -58,6 +58,14 @@ make windows   # Windows .zip (run on Windows, Git Bash/MSYS2 in an MSVC shell)
 
 The P2P core is bundled inside the app. Android needs an embedded P2P core first (planned), so `make android` refuses
 unless `FORCE=1`.
+
+macOS builds are ad-hoc signed by default, so Gatekeeper warns other people who open them. To ship one, sign it with a
+Developer ID and notarise it:
+
+```sh
+make darwin CODESIGN_ID='Developer ID Application: Your Name (TEAMID)' NOTARY_PROFILE=openrave
+# NOTARY_PROFILE is set up once with: xcrun notarytool store-credentials openrave
+```
 
 ## Where data is stored
 
