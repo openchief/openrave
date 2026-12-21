@@ -80,6 +80,7 @@ let successionTimer = null
 let lastRequestAt = 0 // when we last showed a join request (REQUEST_INTERVAL)
 let aloneAt = 0 // when our last member link dropped (adopt: a host that was cut off steps down for a fair takeover)
 let myReady = 'none' // what we last told members about our player
+let lastMedia = null // host: the last playback state we sent, for members who arrive between states
 
 const emit = (msg) => process.stdout.write(JSON.stringify(msg) + '\n')
 const withTimeout = (promise, ms, what) => Promise.race([
@@ -247,7 +248,16 @@ function onConnection (conn, info) {
         const c = cleanControl(msg.control)
         if (c) emit({ type: 'control', from: id, ...c })
       }
-      if (READY.includes(msg.ready) && allowed(conn, 'ready', CONTROL_BURST)) emit({ type: 'ready', id, state: msg.ready })
+      if (READY.includes(msg.ready) && allowed(conn, 'ready', CONTROL_BURST)) {
+        emit({ type: 'ready', id, state: msg.ready })
+        // Its first {ready} means it has taken this link as a member (a guest only does once its join settles, and
+        // drops lines before that), so a late joiner starts following now, not at the next state up to 2 s later.
+        // The state's own `at` still holds: the member works out where the film is now from it.
+        if (!conn.sentMedia && lastMedia && view && view.host === me) {
+          conn.sentMedia = true
+          conn.write(lastMedia)
+        }
+      }
       // Signatures are checked in adopt (roomstate.replay); a chain that fails can't come from an honest member.
       if ('chain' in msg) {
         const ok = adopt(msg.chain, conn)
@@ -679,6 +689,7 @@ async function handle (msg) {
       if (!m) throw new Error('bad playback state')
       // shortcut: reaches only members linked to the host (mesh, no relay); sign and relay it if that proves too few
       const line = JSON.stringify({ media: m, at: Date.now() }) + '\n'
+      lastMedia = line
       for (const conn of peers.values()) conn.write(line)
       return
     }

@@ -415,7 +415,8 @@ who may send what; `SyncController` does the rest.
   member once to the host's position, play/pause and speed, then plays off the remaining gap for 6 s).
 - **Ready rule:** the room plays only while nobody with a file is buffering (`waiting` lists who it waits for).
   Members who haven't opened a file don't hold the room up, so someone only chatting doesn't block everyone.
-- **Late joiners** follow the next state, at most 2 s later.
+- **Late joiners** get the host's last state as soon as they've taken the link as a member (their first `{ready}`),
+  and work out where the film is now from its `at`.
 - **Files:** everyone opens their own copy; the host's file name and size are shown to members, with a warning when
   their file's size differs. Torrents (Phase 2) make this automatic.
 - **Limits:** the host sends at most 20 states per 5 s and each member 10 requests and ready changes; more are dropped.

@@ -237,10 +237,10 @@ async function playback () {
     const done = Promise.all([m.next('joined'), m.next('room')])
     h.send({ type: 'approve', id: req.id, allow: true })
     await done
-    return { h, m, mId: req.id }
+    return { h, m, mId: req.id, code: made.code }
   }
 
-  const { h, m, mId } = await room('host')
+  const { h, m, mId, code } = await room('host')
   m.send({ type: 'control', action: 'play' })
   assert((await m.next('error')).message.includes('only the host controls'), 'member control in a host-only room')
   m.send({ type: 'media', playing: true, position: 1, rate: 1 })
@@ -257,6 +257,17 @@ async function playback () {
   assert(st.waiting.length === 1 && st.waiting[0] === mId, 'waiting list not cleaned')
   // Same machine, same clock: the offset must come out near zero.
   assert(Math.abs(st.at - sentAt) < 500, 'clock offset off by ' + (st.at - sentAt) + ' ms')
+
+  // A late joiner gets the last state as soon as it's in, not at the next one (none is sent after it joins here).
+  const late = sidecar('pl')
+  late.send({ type: 'join', code, name: 'Late' })
+  const lateReq = await h.next('join-request')
+  const lateState = late.next('media')
+  h.send({ type: 'approve', id: lateReq.id, allow: true })
+  const ls = await lateState
+  assert(ls.playing && ls.position === 12.5 && Math.abs(ls.at - sentAt) < 500, 'late joiner got no or a re-timed state')
+  console.log('a late joiner gets the playback state at once')
+  late.kill()
 
   const ready = h.next('ready')
   m.send({ type: 'ready', state: 'buffering' })
