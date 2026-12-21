@@ -46,9 +46,14 @@ build:
 # Per system: put Qt and the other libraries inside, then pack it up. Called by build.
 .PHONY: package-darwin package-linux package-windows
 package-darwin:
-	@# Qt, libmpv and ffmpeg into the app (follows Homebrew's symlinks; see CMakeLists.txt), all of it signed.
-	macdeployqt $(DIST)/darwin/$(APP).app -qmldir=src/qml -codesign="$(CODESIGN_ID)" \
-		$(if $(filter-out -,$(CODESIGN_ID)),-hardened-runtime -timestamp)
+	@# Qt, libmpv and ffmpeg into the app (follows Homebrew's symlinks; see CMakeLists.txt). macdeployqt also copies
+	@# add-ons we never use whose libraries Homebrew keeps elsewhere, and reports each one it can't find; the prune
+	@# script removes those add-ons and lists them, so its report replaces macdeployqt's.
+	macdeployqt $(DIST)/darwin/$(APP).app -qmldir=src/qml 2>&1 | grep -vE 'Cannot resolve rpath|^ERROR:  using QList' || true
+	scripts/prune-macos-bundle.sh $(DIST)/darwin/$(APP).app
+	@# Signed after the clean-up, or the deletions would break the signature.
+	codesign --force --deep --sign "$(CODESIGN_ID)" $(if $(filter-out -,$(CODESIGN_ID)),--options runtime --timestamp) \
+		$(DIST)/darwin/$(APP).app
 	@# The disk image holds the app and an Applications shortcut to drag it onto.
 	rm -rf $(DIST)/dmg && mkdir -p $(DIST)/dmg && cp -R $(DIST)/darwin/$(APP).app $(DIST)/dmg/ && ln -s /Applications $(DIST)/dmg/Applications
 	hdiutil create -volname OpenRave -srcfolder $(DIST)/dmg -ov -format UDZO $(PACKAGE).dmg
