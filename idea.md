@@ -405,7 +405,7 @@ who may send what; `SyncController` does the rest.
 | Wire line | From → to | Meaning |
 |---|---|---|
 | `{media: {playing, position, rate, file: {name, size}, waiting: [ids]}, at}` | host → members | The room's playback, on every change and every 2 s. Accepted only on the host's own link. The sidecar turns `at` into the member's clock before the app sees it |
-| `{control: {action, position}}` | member → host | `play` / `pause` / `seek`; the host's sidecar passes it on only in a media-`all` room, and the host applies it like its own click |
+| `{control: {action, position, rate}}` | member → host | `play` / `pause` / `seek` / `rate` (0.25–4); the host's sidecar passes it on only in a media-`all` room, and the host applies it like its own click |
 | `{ready: "none" \| "ready" \| "buffering"}` | everyone → everyone | Whether our player has a file and is playing smoothly. Sent to all, so a new host already knows |
 | `{ping: t0}` / `{pong: t0, t}` | every link, every 2 s | Clock offset: the lowest-RTT of the last 8 samples |
 
@@ -516,7 +516,7 @@ openrave/
 |---|---|
 | **0. Spike** ✅ | Bare sidecar + Qt `P2PBridge`, room dock (Ctrl/⌘+B), invite codes with shared approval, room-secret auth, usernames, chat. Tested with several instances on one machine; **still to prove:** two different networks |
 | **0b. Identity & host control** ✅ | `node_priv_key.json` + per-room keys, host-signed room state, invite/media options in the Create form, auto-admit on rejoin, kick, end room, hand-over and automatic succession (§6.6). Media option enforced in Phase 1 |
-| **1. Sync MVP** (in progress) | ✅ libmpv player in the window, synced play/pause/seek of local files, clock offset, drift correction, media option enforced, buffering holds the room. **Still to do:** test across two networks, fullscreen, volume, subtitles/audio track choice |
+| **1. Sync MVP** (in progress) | ✅ libmpv player in the window, synced play/pause/seek of local files, clock offset, drift correction, media option enforced, buffering holds the room. Player controls over the video: ±10 s, speed (room-wide, a `rate` request in media-`all` rooms), audio/subtitle tracks and volume (per viewer), full screen. **Still to do:** test across two networks |
 | **1b. Media library** | TMDB search and title pages, map files to titles in SQLite, Available list, `title` message with local-copy match |
 | **2. Torrents** | qBittorrent integration, torrent sharing, ready check, download-edge guard |
 | **3. Short codes** | CPace PAKE over Hyperswarm (§6.1b), code-length decision, `maxGuests` / `maxFailures` / `ttl` |

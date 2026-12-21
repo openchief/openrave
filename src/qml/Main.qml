@@ -14,7 +14,21 @@ ApplicationWindow {
     visibility: Window.Maximized
     title: "OpenRave"
 
-    readonly property real vw: width / 100
+    readonly property real margin: 24
+    readonly property real headerHeight: 72
+    // Full screen is for the video: the room closes, and leaving puts the window back as it was.
+    property bool fullscreen: false
+    property int windowedVisibility: Window.Maximized
+    onFullscreenChanged: {
+        if (fullscreen) {
+            windowedVisibility = visibility
+            roomOpen = false
+            showSettings = false
+            showFullScreen()
+        } else {
+            visibility = windowedVisibility
+        }
+    }
     property bool showSettings: false
     property bool roomOpen: false
     // Phones, and desktop windows too narrow for a side dock: the room takes the full width.
@@ -32,8 +46,9 @@ ApplicationWindow {
         onActivated: window.back()
     }
 
-    // Esc / Android Back: close the full-width room, then Settings; only then may Back leave the app.
+    // Esc / Android Back: leave full screen, close the full-width room, then Settings; only then may Back leave the app.
     function back() {
+        if (window.fullscreen) { window.fullscreen = false; return true }
         if (window.mobile && window.roomOpen) { window.roomOpen = false; return true }
         if (window.showSettings) { window.showSettings = false; return true }
         if (window.roomOpen) { window.roomOpen = false; return true }
@@ -98,126 +113,146 @@ ApplicationWindow {
         onCountChanged: if (count > limit) Qt.callLater(() => { if (count > limit) remove(0, count - limit) })
     }
 
-    // .app surface fills the whole window
+    // The video fills the left edge to edge; the room docks on the right (drag the line to resize). The header sits
+    // above the room while it's open, otherwise over the top of the video, fading out with the player's controls.
     Rectangle {
         id: appSurface
         color: Theme.surface
         anchors.fill: parent
 
-        ColumnLayout {
-            anchors {
-                fill: parent
-                leftMargin: Math.max(16, 4 * window.vw)
-                rightMargin: Math.max(16, 4 * window.vw)
-                topMargin: Math.max(12, 2 * window.vw)
-                bottomMargin: Math.max(16, 4 * window.vw)
-            }
-            spacing: 0
+        SplitView {
+            id: split
+            anchors.fill: parent
+            orientation: Qt.Horizontal
 
-            // .app-header: logo on the left, actions on the right, divider below
-            RowLayout {
-                Layout.fillWidth: true
-                Layout.bottomMargin: 16
-                spacing: 16
-
-                RowLayout {
-                    spacing: 10
-                    Image {
-                        source: "logo.svg" // our mark: a circle running on into an alpha
-                        sourceSize: Qt.size(28, 28)
-                        Accessible.ignored: true // the name next to it says it
-                    }
-                    Label { text: "OpenRave"; color: Theme.textPrimary; font.weight: Font.DemiBold; font.pixelSize: 16 }
-                }
-
-                Item { Layout.fillWidth: true }
-
-                Label {
-                    visible: p2p.state === "inRoom"
-                    text: qsTr("%n peer(s) connected", "", p2p.peerCount)
-                    color: Theme.textTertiary
-                }
-
-                IconButton {
-                    large: true
-                    icon.source: "icons/gear.svg" // Phosphor "gear" (regular)
-                    Accessible.name: qsTr("Settings")
-                    ToolTip.visible: hovered
-                    ToolTip.text: qsTr("Settings")
-                    onClicked: {
-                        if (window.mobile && window.roomOpen) { // settings live under the full-width room
-                            window.roomOpen = false
-                            window.showSettings = true
-                        } else {
-                            window.showSettings = !window.showSettings
-                        }
-                    }
-                }
-
-                IconButton {
-                    id: roomButton
-                    large: true
-                    icon.source: "icons/door.svg" // Phosphor "door" (regular)
-                    Accessible.name: qsTr("Room")
-                    ToolTip.visible: hovered
-                    ToolTip.text: qsTr("Room (%1)").arg(roomShortcut.nativeText)
-                    checkable: true
-                    checked: window.roomOpen
-                    onClicked: window.roomOpen = !window.roomOpen
-                }
+            handle: Rectangle {
+                implicitWidth: 1
+                color: SplitHandle.pressed || SplitHandle.hovered ? Theme.focusRing : Theme.divider
+                containmentMask: Item { x: -6; width: 13; height: split.height } // easier to grab than 1px
             }
 
-            Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.divider }
+            Item {
+                id: stage
+                visible: !(window.mobile && window.roomOpen)
+                SplitView.fillWidth: visible
+                SplitView.minimumWidth: 240
 
-            // Main area on the left; the room docks on the right (drag the line to resize).
-            SplitView {
-                id: split
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                orientation: Qt.Horizontal
-
-                handle: Rectangle {
-                    implicitWidth: 1
-                    color: SplitHandle.pressed || SplitHandle.hovered ? Theme.focusRing : Theme.divider
-                    containmentMask: Item { x: -6; width: 13; height: split.height } // easier to grab than 1px
+                // Kept alive under Settings (hidden, not destroyed), so playback and sync carry on.
+                PlayerView {
+                    id: playerView
+                    anchors.fill: parent
+                    visible: !window.showSettings
+                    bridge: p2p
+                    fullscreen: window.fullscreen
+                    onToggleFullscreen: window.fullscreen = !window.fullscreen
                 }
 
+                SettingsPage {
+                    visible: window.showSettings
+                    active: window.showSettings
+                    anchors { fill: parent; topMargin: overlaySlot.height + 24; leftMargin: window.margin; rightMargin: window.margin }
+                    username: settings.username
+                    onSaved: (name) => {
+                        settings.username = name
+                        window.showSettings = false
+                    }
+                    onClosed: window.showSettings = false
+                }
+
+                // The header's place while the room is closed, with a fade so it reads over the picture.
                 Item {
-                    visible: !(window.mobile && window.roomOpen)
-                    SplitView.fillWidth: visible
-                    SplitView.minimumWidth: 240
-
-                    SettingsPage {
-                        visible: window.showSettings
-                        active: window.showSettings
-                        anchors { fill: parent; topMargin: 40; rightMargin: 24 }
-                        username: settings.username
-                        onSaved: (name) => {
-                            settings.username = name
-                            window.showSettings = false
+                    id: overlaySlot
+                    anchors { left: parent.left; right: parent.right; top: parent.top }
+                    height: window.headerHeight
+                    opacity: window.showSettings || playerView.chromeVisible ? 1 : 0
+                    visible: opacity > 0
+                    Behavior on opacity { NumberAnimation { duration: Theme.duration } }
+                    Rectangle {
+                        anchors.fill: parent
+                        visible: !window.showSettings && !window.roomOpen // only while the header is over the video
+                        gradient: Gradient {
+                            GradientStop { position: 0; color: Qt.rgba(0, 0, 0, 0.7) }
+                            GradientStop { position: 1; color: "transparent" }
                         }
-                        onClosed: window.showSettings = false
-                    }
-
-                    // Kept alive under Settings (hidden, not destroyed), so playback and sync carry on.
-                    PlayerView {
-                        visible: !window.showSettings
-                        bridge: p2p
-                        anchors { fill: parent; topMargin: 16; rightMargin: 24 }
                     }
                 }
+            }
 
+            ColumnLayout {
+                id: dock
+                visible: window.roomOpen
+                spacing: 0
+                SplitView.fillWidth: window.mobile
+                SplitView.preferredWidth: 380
+                SplitView.minimumWidth: window.mobile ? 0 : 280
+                SplitView.maximumWidth: window.mobile ? Number.POSITIVE_INFINITY : split.width * 0.6
+
+                Item { id: dockSlot; Layout.fillWidth: true; Layout.preferredHeight: window.headerHeight }
+                Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; Layout.leftMargin: window.margin; Layout.rightMargin: window.margin; color: Theme.divider }
                 RoomPanel {
                     id: roomPanel
-                    visible: window.roomOpen
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    Layout.rightMargin: window.margin
+                    Layout.bottomMargin: window.margin
                     bridge: p2p
                     messages: chatModel
-                    sidePadding: window.mobile ? 0 : 24
-                    SplitView.fillWidth: window.mobile
-                    SplitView.preferredWidth: 380
-                    SplitView.minimumWidth: window.mobile ? 0 : 280
-                    SplitView.maximumWidth: window.mobile ? Number.POSITIVE_INFINITY : split.width * 0.6
+                    sidePadding: window.margin
                 }
+            }
+        }
+
+        // One header, moved between the two places above.
+        RowLayout {
+            id: header
+            parent: window.roomOpen ? dockSlot : overlaySlot
+            anchors { fill: parent; leftMargin: window.margin; rightMargin: window.margin }
+            spacing: 16
+
+            RowLayout {
+                spacing: 10
+                Image {
+                    source: "logo.svg" // our mark: a circle running on into an alpha
+                    sourceSize: Qt.size(28, 28)
+                    Accessible.ignored: true // the name next to it says it
+                }
+                Label { text: "OpenRave"; color: Theme.textPrimary; font.weight: Font.DemiBold; font.pixelSize: 16 }
+            }
+
+            Item { Layout.fillWidth: true }
+
+            Label {
+                visible: p2p.state === "inRoom"
+                text: qsTr("%n peer(s) connected", "", p2p.peerCount)
+                color: Theme.gray300
+            }
+
+            IconButton {
+                large: true
+                icon.source: "icons/gear.svg" // Phosphor "gear" (regular)
+                Accessible.name: qsTr("Settings")
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("Settings")
+                onClicked: {
+                    if (window.mobile && window.roomOpen) { // settings live under the full-width room
+                        window.roomOpen = false
+                        window.showSettings = true
+                    } else {
+                        window.showSettings = !window.showSettings
+                    }
+                }
+            }
+
+            IconButton {
+                id: roomButton
+                large: true
+                icon.source: "icons/door.svg" // Phosphor "door" (regular)
+                Accessible.name: qsTr("Room")
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("Room (%1)").arg(roomShortcut.nativeText)
+                checkable: true
+                checked: window.roomOpen
+                onClicked: window.roomOpen = !window.roomOpen
             }
         }
     }

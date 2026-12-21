@@ -4,10 +4,17 @@ import QtQuick.Dialogs
 import QtQuick.Layouts
 import OpenRave
 
-// The video, its controls and the file picker. In a room, SyncController keeps it in step with the host.
-Item {
+// A full player: the video edge to edge with its controls over it, hidden while it plays and the mouse rests.
+// In a room, SyncController keeps play/pause/seek/speed in step with the host; volume and tracks are each viewer's own.
+FocusScope {
     id: view
     required property P2PBridge bridge
+    property bool fullscreen: false
+    signal toggleFullscreen()
+    // The window's header shows over the video only while the controls do.
+    readonly property bool chromeVisible: controlsShown || !player.loaded
+    property bool controlsShown: true
+    property int popupsOpen: 0 // a track or speed list is open: keep the controls up
 
     function time(s) {
         s = Math.max(0, Math.floor(s))
@@ -16,8 +23,21 @@ Item {
         return (h > 0 ? h + ":" + two(m) : m) + ":" + two(sec)
     }
     function size(bytes) { return (bytes / 1073741824).toFixed(2) + " GB" }
+    function wake() {
+        controlsShown = true
+        hideTimer.restart()
+    }
+    function togglePlay() { sync.playing ? sync.pause() : sync.play() }
+    function skip(seconds) { sync.seek(Math.min(Math.max(0, player.position + seconds), player.duration)) }
+    function tracksOf(type) { return player.tracks.filter((t) => t.type === type) }
 
-    SyncController { id: sync; bridge: view.bridge; player: player }
+    SyncController { id: sync; bridge: view.bridge; player: player; onPlayingChanged: view.wake() }
+
+    Timer {
+        id: hideTimer
+        interval: 2500
+        onTriggered: if (sync.playing && !barHover.hovered && view.popupsOpen === 0) view.controlsShown = false
+    }
 
     FileDialog {
         id: fileDialog
@@ -25,143 +45,358 @@ Item {
         nameFilters: [qsTr("Videos (*.mkv *.mp4 *.m4v *.mov *.avi *.webm *.ts)"), qsTr("All files (*)")]
         onAccepted: player.load(selectedFile)
     }
+    FileDialog {
+        id: subtitleDialog
+        title: qsTr("Load subtitles")
+        nameFilters: [qsTr("Subtitles (*.srt *.ass *.ssa *.vtt *.sub)"), qsTr("All files (*)")]
+        onAccepted: player.addSubtitle(selectedFile)
+    }
 
-    ColumnLayout {
+    Rectangle { anchors.fill: parent; color: "black" }
+
+    MpvPlayer {
+        id: player
+        objectName: "player" // found by the OPENRAVE_OPEN dev hook in main.cpp
+        anchors.fill: parent // always visible: mpv needs our renderer to exist before a file opens
+    }
+
+    MouseArea {
         anchors.fill: parent
-        spacing: 12
+        hoverEnabled: true
+        cursorShape: view.controlsShown ? Qt.ArrowCursor : Qt.BlankCursor
+        onPositionChanged: view.wake()
+        onClicked: { view.forceActiveFocus(); view.wake() }
+        onDoubleClicked: if (player.loaded) view.toggleFullscreen()
+    }
 
-        Rectangle {
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            color: Theme.page
-            radius: Theme.radiusTile
-            clip: true
-
-            MpvPlayer {
-                id: player
-                objectName: "player" // found by the OPENRAVE_OPEN dev hook in main.cpp
-                anchors.fill: parent // always visible: mpv needs our renderer to exist before a file opens
-            }
-
-            // No file yet: say what to do, and what the host is playing if we're in a room.
-            ColumnLayout {
-                visible: !player.loaded
-                anchors.centerIn: parent
-                width: Math.min(parent.width - 48, 440)
-                spacing: 12
-                Label {
-                    Layout.fillWidth: true
-                    text: qsTr("Watch together")
-                    color: Theme.textPrimary
-                    font.pixelSize: Theme.fontDisplay
-                    font.weight: Font.DemiBold
-                    horizontalAlignment: Text.AlignHCenter
-                }
-                Label {
-                    Layout.fillWidth: true
-                    text: sync.hostFile !== ""
-                          ? qsTr("The host is playing %1 (%2). Open your copy to watch along.").arg(sync.hostFile).arg(view.size(sync.hostFileSize))
-                          : qsTr("Open a video from this computer. In a room, everyone opens their own copy and playback stays in step.")
-                    color: Theme.textTertiary
-                    wrapMode: Text.Wrap
-                    textFormat: Text.PlainText // the file name comes from the host
-                    horizontalAlignment: Text.AlignHCenter
-                }
-                FlatButton {
-                    Layout.alignment: Qt.AlignHCenter
-                    Layout.topMargin: 8
-                    accent: true
-                    text: qsTr("Open video")
-                    onClicked: fileDialog.open()
-                }
-                Label {
-                    Layout.fillWidth: true
-                    visible: player.error !== ""
-                    text: player.error
-                    color: Theme.danger
-                    wrapMode: Text.Wrap
-                    textFormat: Text.PlainText
-                    horizontalAlignment: Text.AlignHCenter
-                }
-            }
+    Keys.onPressed: (event) => {
+        if (!player.loaded) return
+        switch (event.key) {
+        case Qt.Key_Space: case Qt.Key_K: view.togglePlay(); break
+        case Qt.Key_Left: view.skip(-10); break
+        case Qt.Key_Right: view.skip(10); break
+        case Qt.Key_Up: player.volume = player.volume + 5; break
+        case Qt.Key_Down: player.volume = player.volume - 5; break
+        case Qt.Key_M: player.muted = !player.muted; break
+        case Qt.Key_F: view.toggleFullscreen(); break
+        default: return
         }
+        event.accepted = true
+        view.wake()
+    }
 
-        // Why the room isn't playing, or why our copy may not match.
+    // No file yet: say what to do, and what the host is playing if we're in a room.
+    ColumnLayout {
+        visible: !player.loaded
+        anchors.centerIn: parent
+        width: Math.min(parent.width - 48, 440)
+        spacing: 12
         Label {
             Layout.fillWidth: true
-            visible: text !== ""
-            text: sync.waitingFor.length > 0 ? qsTr("Waiting for %1").arg(sync.waitingFor.join(", "))
-                  : player.loaded && sync.hostFile !== "" && sync.hostFileSize !== player.fileSize
-                    ? qsTr("Your file isn't the same size as the host's (%1, %2): it may be a different version.").arg(sync.hostFile).arg(view.size(sync.hostFileSize))
-                  : player.loaded && !sync.canControl ? qsTr("The host controls playback in this room.")
-                  : ""
+            text: qsTr("Watch together")
+            color: Theme.textPrimary
+            font.pixelSize: Theme.fontDisplay
+            font.weight: Font.DemiBold
+            horizontalAlignment: Text.AlignHCenter
+        }
+        Label {
+            Layout.fillWidth: true
+            text: sync.hostFile !== ""
+                  ? qsTr("The host is playing %1 (%2). Open your copy to watch along.").arg(sync.hostFile).arg(view.size(sync.hostFileSize))
+                  : qsTr("Open a video from this computer. In a room, everyone opens their own copy and playback stays in step.")
             color: Theme.textTertiary
-            font.pixelSize: Theme.fontSmall
+            wrapMode: Text.Wrap
+            textFormat: Text.PlainText // the file name comes from the host
+            horizontalAlignment: Text.AlignHCenter
+        }
+        FlatButton {
+            Layout.alignment: Qt.AlignHCenter
+            Layout.topMargin: 8
+            accent: true
+            text: qsTr("Open video")
+            onClicked: fileDialog.open()
+        }
+        Label {
+            Layout.fillWidth: true
+            visible: player.error !== ""
+            text: player.error
+            color: Theme.danger
             wrapMode: Text.Wrap
             textFormat: Text.PlainText
+            horizontalAlignment: Text.AlignHCenter
+        }
+    }
+
+    // A plain white icon over the video (no outline ring, unlike IconButton).
+    component BarButton: ToolButton {
+        id: b
+        property string tip
+        implicitWidth: 40
+        implicitHeight: 40
+        padding: 0
+        display: AbstractButton.IconOnly
+        icon.width: 22
+        icon.height: 22
+        icon.color: enabled ? "white" : Theme.textTertiary
+        hoverEnabled: true
+        Accessible.name: tip
+        ToolTip.visible: hovered && tip !== ""
+        ToolTip.text: tip
+        ToolTip.delay: 500
+        background: Rectangle {
+            radius: width / 2
+            color: b.down ? Qt.rgba(1, 1, 1, 0.25) : b.hovered || b.visualFocus ? Qt.rgba(1, 1, 1, 0.12) : "transparent"
+        }
+    }
+
+    // A short list that opens above its button: speed, audio and subtitle tracks.
+    component PickList: Popup {
+        id: pick
+        property var choices: [] // [{ text, checked, run }]
+        x: parent.width - width
+        y: -height - 8
+        padding: 6
+        onOpened: view.popupsOpen++
+        onClosed: { view.popupsOpen--; view.wake() }
+        background: Rectangle { color: Theme.surface; radius: Theme.radiusTile; border.width: 1; border.color: Theme.divider }
+        contentItem: Column {
+            Repeater {
+                model: pick.choices
+                delegate: ItemDelegate {
+                    id: choice
+                    required property var modelData
+                    width: Math.max(200, implicitWidth)
+                    leftPadding: 12
+                    rightPadding: 16
+                    contentItem: RowLayout {
+                        spacing: 10
+                        Image {
+                            source: "icons/check.svg"
+                            sourceSize: Qt.size(16, 16)
+                            opacity: choice.modelData.checked ? 1 : 0
+                            Accessible.ignored: true
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            text: choice.modelData.text
+                            color: Theme.textPrimary
+                            textFormat: Text.PlainText // track names come from the file
+                            elide: Text.ElideRight
+                        }
+                    }
+                    background: Rectangle { radius: Theme.radiusButton; color: choice.hovered ? Theme.controlHover : "transparent" }
+                    onClicked: { choice.modelData.run(); pick.close() }
+                }
+            }
+        }
+    }
+
+    // Controls over the bottom of the video, on a fade so they read on any picture.
+    Item {
+        id: bar
+        anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+        height: barColumn.implicitHeight + 48
+        visible: player.loaded && opacity > 0
+        opacity: view.controlsShown ? 1 : 0
+        Behavior on opacity { NumberAnimation { duration: Theme.duration } }
+        HoverHandler { id: barHover }
+
+        Rectangle {
+            anchors.fill: parent
+            gradient: Gradient {
+                GradientStop { position: 0; color: "transparent" }
+                GradientStop { position: 1; color: Qt.rgba(0, 0, 0, 0.85) }
+            }
         }
 
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: 12
+        ColumnLayout {
+            id: barColumn
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 16 }
+            spacing: 4
 
-            IconButton {
-                enabled: player.loaded && sync.canControl
-                opacity: enabled ? 1 : 0.4
-                icon.source: sync.playing ? "icons/pause.svg" : "icons/play.svg" // Phosphor "play" / "pause"
-                Accessible.name: sync.playing ? qsTr("Pause") : qsTr("Play")
-                ToolTip.visible: hovered
-                ToolTip.text: Accessible.name
-                onClicked: sync.playing ? sync.pause() : sync.play()
-            }
+            // Why the room isn't playing, or why our copy may not match.
             Label {
-                text: view.time(seekBar.pressed ? seekBar.value : player.position)
-                color: Theme.textSecondary
-                font.pixelSize: Theme.fontSmall
-                font.features: { "tnum": 1 } // digits don't jiggle as they change
-            }
-            Slider {
-                id: seekBar
                 Layout.fillWidth: true
-                enabled: player.loaded && sync.canControl && player.duration > 0
-                from: 0
-                to: Math.max(player.duration, 1)
-                // Follows the player, except while being dragged; the seek happens on release.
-                Binding on value { value: player.position; when: !seekBar.pressed }
-                onPressedChanged: if (!pressed) sync.seek(value)
-                Accessible.name: qsTr("Position")
-                background: Rectangle {
-                    x: seekBar.leftPadding
-                    y: seekBar.topPadding + seekBar.availableHeight / 2 - height / 2
-                    width: seekBar.availableWidth
-                    height: 4
-                    radius: 2
-                    color: Theme.control
-                    Rectangle { width: seekBar.visualPosition * parent.width; height: parent.height; radius: 2; color: Theme.textTertiary }
-                }
-                handle: Rectangle {
-                    x: seekBar.leftPadding + seekBar.visualPosition * (seekBar.availableWidth - width)
-                    y: seekBar.topPadding + seekBar.availableHeight / 2 - height / 2
-                    implicitWidth: 14
-                    implicitHeight: 14
-                    radius: 7
-                    color: seekBar.enabled ? Theme.accent : Theme.textTertiary
-                    border.width: seekBar.visualFocus ? 2 : 0
-                    border.color: Theme.focusRing
-                }
-            }
-            Label {
-                text: view.time(player.duration)
-                color: Theme.textTertiary
+                Layout.leftMargin: 8
+                visible: text !== ""
+                text: sync.waitingFor.length > 0 ? qsTr("Waiting for %1").arg(sync.waitingFor.join(", "))
+                      : sync.hostFile !== "" && sync.hostFileSize !== player.fileSize
+                        ? qsTr("Your file isn't the same size as the host's (%1, %2): it may be a different version.").arg(sync.hostFile).arg(view.size(sync.hostFileSize))
+                      : !sync.canControl ? qsTr("The host controls playback in this room.")
+                      : ""
+                color: Theme.gray300
                 font.pixelSize: Theme.fontSmall
-                font.features: { "tnum": 1 }
+                wrapMode: Text.Wrap
+                textFormat: Text.PlainText
             }
-            IconButton {
-                icon.source: "icons/folder-open.svg" // Phosphor "folder-open"
-                Accessible.name: qsTr("Open video")
-                ToolTip.visible: hovered
-                ToolTip.text: Accessible.name
-                onClicked: fileDialog.open()
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 4
+
+                BarButton {
+                    enabled: sync.canControl
+                    icon.source: sync.playing ? "icons/pause.svg" : "icons/play.svg" // Phosphor "play-fill" / "pause-fill"
+                    tip: sync.playing ? qsTr("Pause (Space)") : qsTr("Play (Space)")
+                    onClicked: view.togglePlay()
+                }
+                BarButton {
+                    enabled: sync.canControl
+                    icon.source: "icons/arrow-counter-clockwise.svg"
+                    tip: qsTr("Back 10 seconds (←)")
+                    onClicked: view.skip(-10)
+                }
+                BarButton {
+                    enabled: sync.canControl
+                    icon.source: "icons/arrow-clockwise.svg"
+                    tip: qsTr("Forward 10 seconds (→)")
+                    onClicked: view.skip(10)
+                }
+
+                Label {
+                    Layout.leftMargin: 8
+                    text: view.time(seekBar.pressed ? seekBar.value : player.position)
+                    color: "white"
+                    font.features: { "tnum": 1 } // digits don't jiggle as they change
+                }
+                Slider {
+                    id: seekBar
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 8
+                    Layout.rightMargin: 8
+                    enabled: sync.canControl && player.duration > 0
+                    from: 0
+                    to: Math.max(player.duration, 1)
+                    // Follows the player, except while being dragged; the seek happens on release.
+                    Binding on value { value: player.position; when: !seekBar.pressed }
+                    onPressedChanged: if (!pressed) sync.seek(value)
+                    Accessible.name: qsTr("Position")
+                    background: Rectangle {
+                        x: seekBar.leftPadding
+                        y: seekBar.topPadding + seekBar.availableHeight / 2 - height / 2
+                        width: seekBar.availableWidth
+                        height: seekBar.hovered || seekBar.pressed ? 6 : 4
+                        radius: height / 2
+                        color: Qt.rgba(1, 1, 1, 0.25)
+                        Rectangle { width: seekBar.visualPosition * parent.width; height: parent.height; radius: parent.radius; color: Theme.accent }
+                    }
+                    handle: Rectangle {
+                        x: seekBar.leftPadding + seekBar.visualPosition * (seekBar.availableWidth - width)
+                        y: seekBar.topPadding + seekBar.availableHeight / 2 - height / 2
+                        implicitWidth: 14
+                        implicitHeight: 14
+                        radius: 7
+                        color: "white"
+                        visible: seekBar.enabled && (seekBar.hovered || seekBar.pressed || seekBar.visualFocus)
+                    }
+                }
+                Label {
+                    Layout.rightMargin: 4
+                    text: "-" + view.time(player.duration - (seekBar.pressed ? seekBar.value : player.position))
+                    color: Theme.gray300
+                    font.features: { "tnum": 1 }
+                }
+
+                // Speed is the room's; the others are this viewer's own.
+                ToolButton {
+                    id: speedButton
+                    enabled: sync.canControl
+                    implicitHeight: 40
+                    text: sync.rate + "×"
+                    hoverEnabled: true
+                    Accessible.name: qsTr("Playback speed")
+                    ToolTip.visible: hovered
+                    ToolTip.text: Accessible.name
+                    ToolTip.delay: 500
+                    contentItem: Label {
+                        text: speedButton.text
+                        color: speedButton.enabled ? "white" : Theme.textTertiary
+                        font.weight: Font.DemiBold
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                    background: Rectangle {
+                        radius: Theme.radiusButton
+                        color: speedButton.hovered || speedList.visible ? Qt.rgba(1, 1, 1, 0.12) : "transparent"
+                    }
+                    onClicked: speedList.open()
+                    PickList {
+                        id: speedList
+                        choices: [0.5, 0.75, 1, 1.25, 1.5, 2].map((r) => ({
+                            text: r === 1 ? qsTr("Normal") : r + "×",
+                            checked: sync.rate === r,
+                            run: () => sync.setRate(r)
+                        }))
+                    }
+                }
+                BarButton {
+                    visible: view.tracksOf("audio").length > 1
+                    icon.source: "icons/translate.svg"
+                    tip: qsTr("Audio track")
+                    onClicked: audioList.open()
+                    PickList {
+                        id: audioList
+                        choices: view.tracksOf("audio").map((t) => ({
+                            text: t.label, checked: t.selected, run: () => player.setTrack("audio", t.id)
+                        }))
+                    }
+                }
+                BarButton {
+                    icon.source: "icons/subtitles.svg"
+                    tip: qsTr("Subtitles")
+                    onClicked: subList.open()
+                    PickList {
+                        id: subList
+                        choices: {
+                            const subs = view.tracksOf("sub")
+                            return [{ text: qsTr("Off"), checked: !subs.some((t) => t.selected), run: () => player.setTrack("sub", 0) }]
+                                .concat(subs.map((t) => ({ text: t.label, checked: t.selected, run: () => player.setTrack("sub", t.id) })))
+                                .concat([{ text: qsTr("Load from file…"), checked: false, run: () => subtitleDialog.open() }])
+                        }
+                    }
+                }
+                BarButton {
+                    icon.source: player.muted || player.volume === 0 ? "icons/speaker-x.svg" : "icons/speaker-high.svg"
+                    tip: player.muted ? qsTr("Unmute (M)") : qsTr("Mute (M)")
+                    onClicked: player.muted = !player.muted
+                }
+                Slider {
+                    id: volumeBar
+                    visible: view.width > 700
+                    Layout.preferredWidth: 90
+                    from: 0
+                    to: 100
+                    Binding on value { value: player.muted ? 0 : player.volume; when: !volumeBar.pressed }
+                    onMoved: { player.volume = value; if (player.muted && value > 0) player.muted = false }
+                    Accessible.name: qsTr("Volume")
+                    background: Rectangle {
+                        x: volumeBar.leftPadding
+                        y: volumeBar.topPadding + volumeBar.availableHeight / 2 - height / 2
+                        width: volumeBar.availableWidth
+                        height: 4
+                        radius: 2
+                        color: Qt.rgba(1, 1, 1, 0.25)
+                        Rectangle { width: volumeBar.visualPosition * parent.width; height: parent.height; radius: 2; color: "white" }
+                    }
+                    handle: Rectangle {
+                        x: volumeBar.leftPadding + volumeBar.visualPosition * (volumeBar.availableWidth - width)
+                        y: volumeBar.topPadding + volumeBar.availableHeight / 2 - height / 2
+                        implicitWidth: 12
+                        implicitHeight: 12
+                        radius: 6
+                        color: "white"
+                    }
+                }
+                BarButton {
+                    icon.source: "icons/folder-open.svg"
+                    tip: qsTr("Open video")
+                    onClicked: fileDialog.open()
+                }
+                BarButton {
+                    icon.source: view.fullscreen ? "icons/corners-in.svg" : "icons/corners-out.svg"
+                    tip: view.fullscreen ? qsTr("Exit full screen (F)") : qsTr("Full screen (F)")
+                    onClicked: view.toggleFullscreen()
+                }
             }
         }
     }

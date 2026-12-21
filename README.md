@@ -18,9 +18,12 @@ Watch together with friends, peer to peer. No accounts, no servers: rooms are fo
   the next member in line takes over. Members who reconnect get straight back in.
 - **Synced playback.** Everyone opens their own copy of a video; the host's player is the room's clock and the
   others follow it to within a fraction of a second. If someone's player is buffering, the room waits for them.
-  Plays nearly any format, through [libmpv](https://mpv.io) inside the window.
+  Plays nearly any format, through [libmpv](https://mpv.io) inside the window, with the controls over the picture:
+  ±10 s, speed (shared by the room), audio and subtitle tracks (your own, or load a subtitle file), volume and full
+  screen. Keys: <kbd>Space</kbd> play/pause, <kbd>←</kbd>/<kbd>→</kbd> 10 s, <kbd>↑</kbd>/<kbd>↓</kbd> volume,
+  <kbd>M</kbd> mute, <kbd>F</kbd> or double-click full screen.
 - **Chat** with usernames, shown as `name (a1b2c3)` so lookalikes stay apart.
-- **Room dock:** on the right on desktop (resizable), full screen on mobile. Toggle with the door button or
+- **Room dock:** on the right on desktop (resizable), next to the video, full screen on mobile. Toggle with the door button or
   <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>B</kbd>.
 
 ## Build and run

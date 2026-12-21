@@ -29,6 +29,9 @@ qt_add_qml_module(openrave
     RESOURCES src/qml/icons/door.svg src/qml/icons/gear.svg src/qml/icons/copy.svg src/qml/icons/check.svg
         src/qml/icons/user-switch.svg src/qml/icons/user-circle-minus.svg src/qml/icons/gear-six.svg src/qml/logo.svg
         src/qml/icons/play.svg src/qml/icons/pause.svg src/qml/icons/folder-open.svg
+        src/qml/icons/arrow-counter-clockwise.svg src/qml/icons/arrow-clockwise.svg src/qml/icons/subtitles.svg
+        src/qml/icons/translate.svg src/qml/icons/speaker-high.svg src/qml/icons/speaker-x.svg
+        src/qml/icons/corners-out.svg src/qml/icons/corners-in.svg
 )
 
 # Be Vietnam Pro (SIL OFL 1.1), the UI font; registered at startup in main.cpp.

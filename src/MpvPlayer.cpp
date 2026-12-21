@@ -11,7 +11,30 @@
 
 namespace {
 
-enum Observed : uint64_t { Pause = 1, TimePos, Duration, PausedForCache };
+enum Observed : uint64_t { Pause = 1, TimePos, Duration, PausedForCache, Volume, Mute, TrackList };
+
+QVariant fromNode(const mpv_node &n)
+{
+    switch (n.format) {
+    case MPV_FORMAT_STRING: return QString::fromUtf8(n.u.string);
+    case MPV_FORMAT_FLAG: return bool(n.u.flag);
+    case MPV_FORMAT_INT64: return qint64(n.u.int64);
+    case MPV_FORMAT_DOUBLE: return n.u.double_;
+    case MPV_FORMAT_NODE_ARRAY: {
+        QVariantList list;
+        for (int i = 0; i < n.u.list->num; ++i)
+            list.append(fromNode(n.u.list->values[i]));
+        return list;
+    }
+    case MPV_FORMAT_NODE_MAP: {
+        QVariantMap map;
+        for (int i = 0; i < n.u.list->num; ++i)
+            map.insert(QString::fromUtf8(n.u.list->keys[i]), fromNode(n.u.list->values[i]));
+        return map;
+    }
+    default: return {};
+    }
+}
 
 void *procAddress(void *, const char *name)
 {
@@ -95,6 +118,7 @@ MpvPlayer::MpvPlayer(QQuickItem *parent)
     mpv_set_option_string(mpv, "input-default-bindings", "no"); // our UI drives playback, not mpv's keys
     mpv_set_option_string(mpv, "config", "no"); // the user's mpv.conf could change how sync behaves
     mpv_set_option_string(mpv, "ytdl", "no"); // local files only: never run youtube-dl on a path
+    mpv_set_option_string(mpv, "sub-auto", "fuzzy"); // subtitles next to the video load by themselves
     if (mpv_initialize(mpv) < 0)
         qFatal("libmpv: mpv_initialize failed");
     mpv_request_log_messages(mpv, "warn"); // mpv's own warnings go to our log
@@ -103,6 +127,9 @@ MpvPlayer::MpvPlayer(QQuickItem *parent)
     mpv_observe_property(mpv, TimePos, "time-pos", MPV_FORMAT_DOUBLE);
     mpv_observe_property(mpv, Duration, "duration", MPV_FORMAT_DOUBLE);
     mpv_observe_property(mpv, PausedForCache, "paused-for-cache", MPV_FORMAT_FLAG);
+    mpv_observe_property(mpv, Volume, "volume", MPV_FORMAT_DOUBLE);
+    mpv_observe_property(mpv, Mute, "mute", MPV_FORMAT_FLAG);
+    mpv_observe_property(mpv, TrackList, "track-list", MPV_FORMAT_NODE);
     // Called from mpv's thread: drain the event queue on ours.
     mpv_set_wakeup_callback(mpv, [](void *self) {
         QMetaObject::invokeMethod(static_cast<MpvPlayer *>(self), &MpvPlayer::onEvents, Qt::QueuedConnection);
@@ -162,6 +189,32 @@ void MpvPlayer::setSpeed(double speed)
     mpv_set_property_async(m_mpv.get(), 0, "speed", MPV_FORMAT_DOUBLE, &speed);
 }
 
+void MpvPlayer::setVolume(double volume)
+{
+    volume = qBound(0.0, volume, 100.0);
+    mpv_set_property_async(m_mpv.get(), 0, "volume", MPV_FORMAT_DOUBLE, &volume);
+}
+
+void MpvPlayer::setMuted(bool muted)
+{
+    int flag = muted;
+    mpv_set_property_async(m_mpv.get(), 0, "mute", MPV_FORMAT_FLAG, &flag);
+}
+
+void MpvPlayer::setTrack(const QString &type, int id)
+{
+    const QByteArray value = id > 0 ? QByteArray::number(id) : QByteArrayLiteral("no");
+    mpv_set_property_string(m_mpv.get(), type == QLatin1String("audio") ? "aid" : "sid", value.constData());
+}
+
+void MpvPlayer::addSubtitle(const QUrl &file)
+{
+    if (!file.isLocalFile())
+        return;
+    const QByteArray p = file.toLocalFile().toUtf8();
+    command({"sub-add", p.constData(), "select"});
+}
+
 void MpvPlayer::onEvents()
 {
     while (true) {
@@ -184,6 +237,30 @@ void MpvPlayer::onEvents()
             } else if (e->reply_userdata == PausedForCache) {
                 m_buffering = has && *static_cast<int *>(p->data);
                 emit bufferingChanged();
+            } else if (e->reply_userdata == Volume && has) {
+                m_volume = *static_cast<double *>(p->data);
+                emit volumeChanged();
+            } else if (e->reply_userdata == Mute && has) {
+                m_muted = *static_cast<int *>(p->data);
+                emit volumeChanged();
+            } else if (e->reply_userdata == TrackList) {
+                m_tracks.clear();
+                const QVariantList all = has ? fromNode(*static_cast<mpv_node *>(p->data)).toList() : QVariantList();
+                for (const QVariant &v : all) {
+                    const QVariantMap t = v.toMap();
+                    const QString type = t.value("type").toString();
+                    if (type != QLatin1String("audio") && type != QLatin1String("sub"))
+                        continue;
+                    // "English · Director's commentary", or "Track 2" when the file names nothing
+                    QStringList parts;
+                    for (const char *key : {"lang", "title"})
+                        if (const QString s = t.value(key).toString(); !s.isEmpty())
+                            parts.append(s);
+                    const int id = t.value("id").toInt();
+                    m_tracks.append(QVariantMap{{"id", id}, {"type", type}, {"selected", t.value("selected").toBool()},
+                                                {"label", parts.isEmpty() ? tr("Track %1").arg(id) : parts.join(QStringLiteral(" · "))}});
+                }
+                emit tracksChanged();
             }
             break;
         }

@@ -271,6 +271,11 @@ async function playback () {
   all.m.send({ type: 'control', action: 'seek', position: 42 })
   const c = await asked
   assert(c.from === all.mId && c.action === 'seek' && c.position === 42, 'control not passed to the host')
+  const sped = all.h.next('control')
+  all.m.send({ type: 'control', action: 'rate', rate: 9 }) // out of range: refused here, never reaches the host
+  assert((await all.m.next('error')).message.includes('bad playback request'), 'speed out of range accepted')
+  all.m.send({ type: 'control', action: 'rate', rate: 1.5 })
+  assert((await sped).rate === 1.5, 'speed request not passed to the host')
   console.log('members can ask the host to seek in a media-all room')
   all.h.kill()
   all.m.kill()

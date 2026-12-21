@@ -227,9 +227,9 @@ void P2PBridge::sendMedia(const QJsonObject &state)
     send(msg);
 }
 
-void P2PBridge::control(const QString &action, double position)
+void P2PBridge::control(const QString &action, double value)
 {
-    send({{"type", "control"}, {"action", action}, {"position", position}});
+    send({{"type", "control"}, {"action", action}, {action == "rate" ? "rate" : "position", value}});
 }
 
 void P2PBridge::setReady(const QString &state)
@@ -327,7 +327,8 @@ void P2PBridge::handle(const QJsonObject &msg)
     } else if (type == "media") {
         emit mediaReceived(msg);
     } else if (type == "control") {
-        emit controlRequested(msg.value("from").toString(), msg.value("action").toString(), msg.value("position").toDouble());
+        const QString action = msg.value("action").toString();
+        emit controlRequested(msg.value("from").toString(), action, msg.value(action == "rate" ? "rate" : "position").toDouble());
     } else if (type == "ready") {
         emit peerReady(msg.value("id").toString(), msg.value("state").toString());
     } else if (type == "error") {

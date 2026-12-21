@@ -21,6 +21,10 @@ class MpvPlayer : public QQuickFramebufferObject
     Q_PROPERTY(double duration READ duration NOTIFY durationChanged)
     Q_PROPERTY(bool buffering READ buffering NOTIFY bufferingChanged) // waiting for data (network files, slow disks)
     Q_PROPERTY(QString error READ error NOTIFY errorChanged) // why the last file didn't open; empty otherwise
+    // Local to each viewer, not synced: volume, and which audio and subtitle track plays.
+    Q_PROPERTY(double volume READ volume WRITE setVolume NOTIFY volumeChanged) // 0-100
+    Q_PROPERTY(bool muted READ muted WRITE setMuted NOTIFY volumeChanged)
+    Q_PROPERTY(QVariantList tracks READ tracks NOTIFY tracksChanged) // [{ id, type: "audio" | "sub", label, selected }]
 
 public:
     explicit MpvPlayer(QQuickItem *parent = nullptr);
@@ -36,6 +40,13 @@ public:
     double duration() const { return m_duration; }
     bool buffering() const { return m_buffering; }
     QString error() const { return m_error; }
+    double volume() const { return m_volume; }
+    bool muted() const { return m_muted; }
+    QVariantList tracks() const { return m_tracks; }
+    void setVolume(double volume);
+    void setMuted(bool muted);
+    Q_INVOKABLE void setTrack(const QString &type, int id); // type "audio" or "sub"; id 0 turns it off
+    Q_INVOKABLE void addSubtitle(const QUrl &file);
 
     // Opens paused at the start, so nothing plays until the room says so.
     Q_INVOKABLE void load(const QUrl &file);
@@ -50,6 +61,8 @@ signals:
     void durationChanged();
     void bufferingChanged();
     void errorChanged();
+    void volumeChanged();
+    void tracksChanged();
 
 private:
     void onEvents();
@@ -67,4 +80,7 @@ private:
     bool m_buffering = false;
     QString m_error;
     double m_speed = 1;
+    double m_volume = 100;
+    bool m_muted = false;
+    QVariantList m_tracks;
 };

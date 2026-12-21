@@ -161,10 +161,21 @@ void SyncController::seek(double seconds)
     }
 }
 
+void SyncController::setRate(double rate)
+{
+    rate = qBound(0.25, rate, 4.0); // what the sidecar accepts
+    if (leading()) {
+        m_rate = rate;
+        apply();
+    } else if (canControl()) {
+        m_bridge->control(QStringLiteral("rate"), rate);
+    }
+}
+
 void SyncController::apply()
 {
     if (m_player) {
-        m_player->setSpeed(1);
+        m_player->setSpeed(m_rate);
         m_player->setPaused(!(m_wantPlay && m_player->loaded() && waitingIds().isEmpty()));
     }
     broadcast();
@@ -182,7 +193,7 @@ void SyncController::broadcast()
     m_bridge->sendMedia({
         {"playing", m_wantPlay && loaded && waiting.isEmpty()},
         {"position", m_player->position()},
-        {"rate", 1},
+        {"rate", m_rate},
         {"file", loaded ? QJsonValue(QJsonObject{{"name", m_player->fileName()}, {"size", m_player->fileSize()}}) : QJsonValue()},
         {"waiting", waiting},
     });
@@ -233,6 +244,7 @@ void SyncController::onRoomChanged()
     const bool lead = leading();
     if (lead && !m_wasLeading) {
         m_wantPlay = m_remote.value("playing").toBool(); // took over: carry on as the room was
+        m_rate = m_remote.value("rate").toDouble(1);
         m_remote = {};
         apply();
     }
@@ -249,7 +261,7 @@ void SyncController::onMedia(const QJsonObject &state)
     emit changed();
 }
 
-void SyncController::onControl(const QString &, const QString &action, double position)
+void SyncController::onControl(const QString &, const QString &action, double position) // position: speed for rate
 {
     if (!leading())
         return; // the sidecar only passes these to the host of a media-'all' room
@@ -259,4 +271,6 @@ void SyncController::onControl(const QString &, const QString &action, double po
         pause();
     else if (action == QLatin1String("seek"))
         seek(position);
+    else if (action == QLatin1String("rate"))
+        setRate(position);
 }

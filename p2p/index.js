@@ -8,7 +8,8 @@
 //              {type:'send', data} | {type:'leave'}
 //              {type:'media', playing, position, rate, file, waiting}   host only: the playback state, sent on every
 //                                                    change and every ~2 s (idea.md §8)
-//              {type:'control', action, position}    a member asks the host to play/pause/seek (media 'all' only)
+//              {type:'control', action, position, rate}  a member asks the host to play/pause/seek/change speed
+//                                                    (media 'all' only)
 //              {type:'ready', state}                 ours: 'none' (no file), 'ready' or 'buffering'
 // core -> app: {type:'created', code, topic} | {type:'joined', code, topic}
 //              {type:'room', me, host, invite, media}   our key, the host's key and the options; on every change
@@ -53,7 +54,7 @@ const MEDIA_BURST = 20 // playback states the host may send per window (one per 
 const CONTROL_BURST = 10 // control requests and ready changes one member may send per window
 const PING_INTERVAL = 2000 // clock pings to every member link
 const PING_SAMPLES = 8 // the offset comes from the lowest-RTT of the last few pings
-const CONTROLS = ['play', 'pause', 'seek']
+const CONTROLS = ['play', 'pause', 'seek', 'rate']
 const READY = ['none', 'ready', 'buffering']
 const DENY_GRACE = 15000 // guest: after a decline, how long the other members still have to let us in
 const AUTH_NS = b4a.from('openrave/room-auth/v1')
@@ -363,6 +364,7 @@ function cleanMedia (m) {
 
 function cleanControl (c) {
   if (!c || !CONTROLS.includes(c.action)) return null
+  if (c.action === 'rate') return Number.isFinite(c.rate) && c.rate >= 0.25 && c.rate <= 4 ? { action: 'rate', rate: c.rate } : null
   if (c.action !== 'seek') return { action: c.action }
   return Number.isFinite(c.position) && c.position >= 0 ? { action: 'seek', position: c.position } : null
 }

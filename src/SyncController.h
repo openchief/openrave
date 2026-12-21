@@ -21,7 +21,8 @@ class SyncController : public QObject
     Q_PROPERTY(P2PBridge *bridge READ bridge WRITE setBridge NOTIFY bridgeChanged)
     Q_PROPERTY(MpvPlayer *player READ player WRITE setPlayer NOTIFY playerChanged)
     Q_PROPERTY(bool playing READ playing NOTIFY changed) // the room wants to play (the button shows pause)
-    Q_PROPERTY(bool canControl READ canControl NOTIFY changed) // we may press play/pause/seek
+    Q_PROPERTY(double rate READ rate NOTIFY changed) // the room's playback speed
+    Q_PROPERTY(bool canControl READ canControl NOTIFY changed) // we may press play/pause/seek/speed
     Q_PROPERTY(QStringList waitingFor READ waitingFor NOTIFY changed) // labels of members the room is waiting for
     Q_PROPERTY(QString hostFile READ hostFile NOTIFY changed) // what the host plays, as a member; empty otherwise
     Q_PROPERTY(qint64 hostFileSize READ hostFileSize NOTIFY changed)
@@ -35,6 +36,7 @@ public:
     void setPlayer(MpvPlayer *player);
 
     bool playing() const;
+    double rate() const { return leading() ? m_rate : m_remote.value("rate").toDouble(1); }
     bool canControl() const;
     QStringList waitingFor() const;
     QString hostFile() const { return leading() ? QString() : m_remote.value("file").toObject().value("name").toString(); }
@@ -43,6 +45,7 @@ public:
     Q_INVOKABLE void play();
     Q_INVOKABLE void pause();
     Q_INVOKABLE void seek(double seconds);
+    Q_INVOKABLE void setRate(double rate);
 
 signals:
     void bridgeChanged();
@@ -65,6 +68,7 @@ private:
     QPointer<MpvPlayer> m_player;
     bool m_wantPlay = false; // leader: play was pressed (actual playing also needs nobody to be buffering)
     bool m_wasLeading = true;
+    double m_rate = 1; // leader: the speed we play and send
     QJsonObject m_remote; // member: the host's last state
     QHash<QString, QString> m_ready; // member id -> "none" / "ready" / "buffering"
     QString m_sentReady;
