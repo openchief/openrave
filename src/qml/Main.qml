@@ -116,23 +116,7 @@ ApplicationWindow {
                 Layout.bottomMargin: 16
                 spacing: 16
 
-                ColumnLayout {
-                    spacing: 0
-                    Label { text: "OpenRave"; color: Theme.textPrimary; font.weight: Font.DemiBold; font.pixelSize: 16 }
-                    Label {
-                        text: qsTr("Built with <a href=\"https://pears.com\">Pears</a>") // our own static text, so styled text is safe
-                        textFormat: Text.StyledText
-                        color: Theme.textTertiary
-                        linkColor: activeFocus ? Theme.textPrimary : Theme.textSecondary
-                        activeFocusOnTab: true
-                        Accessible.role: Accessible.Link
-                        Accessible.name: qsTr("Built with Pears, opens pears.com")
-                        onLinkActivated: (link) => Qt.openUrlExternally(link)
-                        Keys.onReturnPressed: Qt.openUrlExternally("https://pears.com")
-                        Keys.onSpacePressed: Qt.openUrlExternally("https://pears.com")
-                        HoverHandler { cursorShape: parent.hoveredLink !== "" ? Qt.PointingHandCursor : Qt.ArrowCursor }
-                    }
-                }
+                Label { text: "OpenRave"; color: Theme.textPrimary; font.weight: Font.DemiBold; font.pixelSize: 16 }
 
                 Item { Layout.fillWidth: true }
 
