@@ -1,5 +1,6 @@
 // Checks the room ledger offline, then spawns sidecars and runs over the real DHT: create, join by code, shared
-// approval, deny, chat, leave; then host control: host-only invites, kick, rejoin, hand-over, succession, end.
+// approval, deny, chat, leave; then host control: host-only invites, kick, rejoin, hand-over, succession, end; then
+// playback state, clock offset, control requests and ready.
 const { spawn } = require('bare-subprocess')
 const b4a = require('b4a')
 const crypto = require('hypercore-crypto')
@@ -224,10 +225,67 @@ async function hostControl () {
   b3.kill()
 }
 
+// Playback (idea.md §8): only the host's state counts, members' requests need media 'all', ready reaches the host.
+async function playback () {
+  const room = async (media) => {
+    const h = sidecar('ph')
+    const m = sidecar('pm')
+    h.send({ type: 'create', name: 'Host', invite: 'host', media })
+    const made = await h.next('created')
+    m.send({ type: 'join', code: made.code, name: 'M' })
+    const req = await h.next('join-request')
+    const done = Promise.all([m.next('joined'), m.next('room')])
+    h.send({ type: 'approve', id: req.id, allow: true })
+    await done
+    return { h, m, mId: req.id }
+  }
+
+  const { h, m, mId } = await room('host')
+  m.send({ type: 'control', action: 'play' })
+  assert((await m.next('error')).message.includes('only the host controls'), 'member control in a host-only room')
+  m.send({ type: 'media', playing: true, position: 1, rate: 1 })
+  assert((await m.next('error')).message.includes('only the host sends'), 'a member sent the playback state')
+  h.send({ type: 'media', playing: 'yes', position: 1, rate: 1 })
+  assert((await h.next('error')).message.includes('bad playback state'), 'bad state accepted')
+
+  await new Promise((resolve) => setTimeout(resolve, 3000)) // a few clock pings
+  const got = m.next('media')
+  const sentAt = Date.now()
+  h.send({ type: 'media', playing: true, position: 12.5, rate: 1, file: { name: 'film.mkv', size: 1234 }, waiting: [mId, 'junk'] })
+  const st = await got
+  assert(st.playing && st.position === 12.5 && st.file.name === 'film.mkv' && st.file.size === 1234, 'state lost: ' + JSON.stringify(st))
+  assert(st.waiting.length === 1 && st.waiting[0] === mId, 'waiting list not cleaned')
+  // Same machine, same clock: the offset must come out near zero.
+  assert(Math.abs(st.at - sentAt) < 500, 'clock offset off by ' + (st.at - sentAt) + ' ms')
+
+  const ready = h.next('ready')
+  m.send({ type: 'ready', state: 'buffering' })
+  const r = await ready
+  assert(r.id === mId && r.state === 'buffering', 'ready not reported to the host')
+  console.log('playback state and ready reach the room; members cannot drive a host-only room')
+  h.kill()
+  m.kill()
+
+  const all = await room('all')
+  const asked = all.h.next('control')
+  all.m.send({ type: 'control', action: 'seek', position: 42 })
+  const c = await asked
+  assert(c.from === all.mId && c.action === 'seek' && c.position === 42, 'control not passed to the host')
+  console.log('members can ask the host to seek in a media-all room')
+  all.h.kill()
+  all.m.kill()
+}
+
 async function main () {
   ledger()
   if (process.argv.includes('--offline')) { // quick run: ledger checks only, no DHT
     console.log('PASS (offline)')
+    clearTimeout(timer)
+    return
+  }
+  if (process.argv.includes('--playback')) { // just the playback checks (about 20 s)
+    await playback()
+    console.log('PASS (playback)')
     clearTimeout(timer)
     return
   }
@@ -335,6 +393,7 @@ async function main () {
   for (const m of [alice, sam, tom, una]) m.kill()
 
   await hostControl()
+  await playback()
 
   console.log('PASS')
   clearTimeout(timer)

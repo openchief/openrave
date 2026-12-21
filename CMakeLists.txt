@@ -1,7 +1,11 @@
 cmake_minimum_required(VERSION 3.21)
 project(openrave VERSION 0.0.1 LANGUAGES CXX)
 
-find_package(Qt6 6.8 REQUIRED COMPONENTS Quick Svg)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Quick Svg OpenGL)
+
+# libmpv plays the video inside the window (MpvPlayer). macOS: brew install mpv; Debian/Ubuntu: libmpv-dev.
+find_path(MPV_INCLUDE_DIR mpv/render_gl.h REQUIRED)
+find_library(MPV_LIBRARY NAMES mpv libmpv REQUIRED)
 qt_standard_project_setup(REQUIRES 6.8)
 
 qt_add_executable(openrave src/main.cpp)
@@ -19,9 +23,12 @@ qt_add_qml_module(openrave
         src/qml/ThemedDialog.qml
         src/qml/SettingsPage.qml
         src/qml/RoomPanel.qml
+        src/qml/PlayerView.qml
     SOURCES src/P2PBridge.h src/P2PBridge.cpp src/AppHome.h src/NodeKey.h
+        src/MpvPlayer.h src/MpvPlayer.cpp src/SyncController.h src/SyncController.cpp src/Drift.h
     RESOURCES src/qml/icons/door.svg src/qml/icons/gear.svg src/qml/icons/copy.svg src/qml/icons/check.svg
         src/qml/icons/user-switch.svg src/qml/icons/user-circle-minus.svg src/qml/icons/gear-six.svg src/qml/logo.svg
+        src/qml/icons/play.svg src/qml/icons/pause.svg src/qml/icons/folder-open.svg
 )
 
 # Be Vietnam Pro (SIL OFL 1.1), the UI font; registered at startup in main.cpp.
@@ -47,7 +54,8 @@ set_target_properties(openrave PROPERTIES
 )
 
 # Svg: the QML icons are SVG; linking it also makes the deploy tools ship the SVG image plugin.
-target_link_libraries(openrave PRIVATE Qt6::Quick Qt6::Svg)
+target_link_libraries(openrave PRIVATE Qt6::Quick Qt6::Svg Qt6::OpenGL ${MPV_LIBRARY})
+target_include_directories(openrave PRIVATE ${MPV_INCLUDE_DIR})
 
 # The generated QML type registration includes P2PBridge.h by name.
 target_include_directories(openrave PRIVATE src)
@@ -113,4 +121,10 @@ if(NOT ANDROID AND NOT IOS)
     target_include_directories(nodekey_test PRIVATE src)
     target_link_libraries(nodekey_test PRIVATE Qt6::Core)
     add_test(NAME nodekey COMMAND nodekey_test)
+
+    qt_add_executable(drift_test tests/drift_test.cpp)
+    set_target_properties(drift_test PROPERTIES MACOSX_BUNDLE FALSE WIN32_EXECUTABLE FALSE)
+    target_include_directories(drift_test PRIVATE src)
+    target_link_libraries(drift_test PRIVATE Qt6::Core)
+    add_test(NAME drift COMMAND drift_test)
 endif()

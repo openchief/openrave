@@ -6,14 +6,21 @@
 //              {type:'approve', id, allow}           our answer to a 'join-request' (first answer wins)
 //              {type:'kick', id} | {type:'handover', id} | {type:'end'}   host only (idea.md §6.6)
 //              {type:'send', data} | {type:'leave'}
+//              {type:'media', playing, position, rate, file, waiting}   host only: the playback state, sent on every
+//                                                    change and every ~2 s (idea.md §8)
+//              {type:'control', action, position}    a member asks the host to play/pause/seek (media 'all' only)
+//              {type:'ready', state}                 ours: 'none' (no file), 'ready' or 'buffering'
 // core -> app: {type:'created', code, topic} | {type:'joined', code, topic}
 //              {type:'room', me, host, invite, media}   our key, the host's key and the options; on every change
 //              {type:'closed', reason}                  'ended' (by the host) or 'kicked': the app should leave
 //              {type:'join-request', id, name} | {type:'join-closed', id}  (answered elsewhere, or the guest gave up)
 //              {type:'peer', id, name} | {type:'peer-left', id, name} | {type:'message', from, name, data} | {type:'error', message}
+//              {type:'media', playing, position, rate, file, waiting, at}   from the host; at is in our clock (ms)
+//              {type:'control', from, action, position}   to the host only | {type:'ready', id, state}
 //
 // Wire (first line on every connection): {auth, name, chain} from room members, {invite:1, name} from a guest with a
-// code. Then between members: {data} (chat), {chain} (the signed room state, roomstate.js), {rekey} (host, after a kick).
+// code. Then between members: {data} (chat), {chain} (the signed room state, roomstate.js), {rekey} (host, after a kick),
+// {media, at} (host), {control} (to the host), {ready}, {ping} / {pong, t} (clock offset).
 // Every member listens on the invite topic, so a guest asks all of them at once. With invite 'all' the first member to
 // answer sends {secret, chain} or {denied:1}; with 'host' only the host is asked. Known members get back in at once.
 // A guest let in by one member proves the secret to the others on the links it already has.
@@ -41,7 +48,13 @@ const CLAIMS_REPORTED = 3 // wrong takeovers by one member before the host is to
 const ALONE_WINDOW = 10 * 60000 // a host that lost every link this recently accepts a takeover rather than fight it
 const SECRET_SETTLE = 1500 // guest: after the first secret, wait this long for every member's proof (decideJoin)
 const CHAT_BURST = 20 // chat messages one member may send per CHAT_WINDOW
-const CHAT_WINDOW = 5000
+const CHAT_WINDOW = 5000 // also the window for the playback limits below
+const MEDIA_BURST = 20 // playback states the host may send per window (one per change, plus one every ~2 s)
+const CONTROL_BURST = 10 // control requests and ready changes one member may send per window
+const PING_INTERVAL = 2000 // clock pings to every member link
+const PING_SAMPLES = 8 // the offset comes from the lowest-RTT of the last few pings
+const CONTROLS = ['play', 'pause', 'seek']
+const READY = ['none', 'ready', 'buffering']
 const DENY_GRACE = 15000 // guest: after a decline, how long the other members still have to let us in
 const AUTH_NS = b4a.from('openrave/room-auth/v1')
 const ROOM_KEY_NS = b4a.from('openrave/room-key/v1')
@@ -65,6 +78,7 @@ let view = null
 let successionTimer = null
 let lastRequestAt = 0 // when we last showed a join request (REQUEST_INTERVAL)
 let aloneAt = 0 // when our last member link dropped (adopt: a host that was cut off steps down for a fair takeover)
+let myReady = 'none' // what we last told members about our player
 
 const emit = (msg) => process.stdout.write(JSON.stringify(msg) + '\n')
 const withTimeout = (promise, ms, what) => Promise.race([
@@ -188,6 +202,7 @@ function onConnection (conn, info) {
     if (old) old.destroy() // one link per peer, or its messages would arrive twice
     else emit({ type: 'peer', id, name })
     if (chain.length) send(conn, { chain }) // now that they're in: our copy of the room state
+    send(conn, { ready: myReady }) // every member keeps it, so a new host already knows who is ready
     reconcile()
   }
 
@@ -219,7 +234,19 @@ function onConnection (conn, info) {
   onLines(conn, (msg) => {
     if (state === 'member') {
       // The name comes from this link's first line, not the message, so a member can't post as someone else.
-      if ('data' in msg && chatAllowed(conn)) emit({ type: 'message', from: id, name, data: msg.data })
+      if ('data' in msg && allowed(conn, 'chat', CHAT_BURST)) emit({ type: 'message', from: id, name, data: msg.data })
+      if ('ping' in msg && Number.isFinite(msg.ping) && allowed(conn, 'ping', 2 * CHAT_WINDOW / PING_INTERVAL + 2)) send(conn, { pong: msg.ping, t: Date.now() })
+      if ('pong' in msg) onPong(conn, msg)
+      // Playback state counts only from the host's own link; nobody else can speak on it (Noise).
+      if ('media' in msg && view && id === view.host && Number.isFinite(msg.at) && allowed(conn, 'media', MEDIA_BURST)) {
+        const m = cleanMedia(msg.media)
+        if (m) emit({ type: 'media', ...m, at: msg.at - (conn.offset || 0) })
+      }
+      if ('control' in msg && view && view.host === me && view.opts.media === 'all' && allowed(conn, 'control', CONTROL_BURST)) {
+        const c = cleanControl(msg.control)
+        if (c) emit({ type: 'control', from: id, ...c })
+      }
+      if (READY.includes(msg.ready) && allowed(conn, 'ready', CONTROL_BURST)) emit({ type: 'ready', id, state: msg.ready })
       // Signatures are checked in adopt (roomstate.replay); a chain that fails can't come from an honest member.
       if ('chain' in msg) {
         const ok = adopt(msg.chain, conn)
@@ -309,15 +336,48 @@ function onConnection (conn, info) {
   })
 }
 
-// At most CHAT_BURST messages per CHAT_WINDOW from one member; the rest are dropped, so a flood can't swamp the app.
-function chatAllowed (conn) {
+// At most `burst` messages of one kind per CHAT_WINDOW from one member; the rest are dropped, so a flood can't swamp
+// the app.
+function allowed (conn, kind, burst) {
   const t = Date.now()
-  if (t - (conn.chatSince || 0) > CHAT_WINDOW) {
-    conn.chatSince = t
-    conn.chatCount = 0
+  const r = (conn.rates ||= {})[kind] ||= { since: 0, count: 0 }
+  if (t - r.since > CHAT_WINDOW) {
+    r.since = t
+    r.count = 0
   }
-  return ++conn.chatCount <= CHAT_BURST
+  return ++r.count <= burst
 }
+
+// Playback state as the host sends it; anything malformed is dropped whole. Returns a clean copy or null.
+function cleanMedia (m) {
+  if (!m || typeof m !== 'object') return null
+  const { playing, position, rate, file, waiting } = m
+  if (typeof playing !== 'boolean' || !Number.isFinite(position) || position < 0) return null
+  if (!Number.isFinite(rate) || rate < 0.25 || rate > 4) return null
+  const f = file && typeof file === 'object' && typeof file.name === 'string' && Number.isSafeInteger(file.size) && file.size >= 0
+    ? { name: file.name.slice(0, 255), size: file.size }
+    : null
+  const w = Array.isArray(waiting) ? waiting.filter((x) => typeof x === 'string' && HEX64.test(x)).slice(0, roomstate.MAX_MEMBERS) : []
+  return { playing, position, rate, file: f, waiting: w }
+}
+
+function cleanControl (c) {
+  if (!c || !CONTROLS.includes(c.action)) return null
+  if (c.action !== 'seek') return { action: c.action }
+  return Number.isFinite(c.position) && c.position >= 0 ? { action: 'seek', position: c.position } : null
+}
+
+// Clock offset to each member (theirs minus ours), from the ping with the lowest round trip (idea.md §8).
+function onPong (conn, msg) {
+  const now = Date.now()
+  const rtt = now - msg.pong
+  if (!Number.isFinite(msg.pong) || !Number.isFinite(msg.t) || rtt < 0 || rtt > 10000) return
+  const samples = (conn.samples ||= [])
+  samples.push({ rtt, offset: msg.t - (msg.pong + rtt / 2) })
+  if (samples.length > PING_SAMPLES) samples.shift()
+  conn.offset = samples.reduce((a, b) => (b.rtt < a.rtt ? b : a)).offset
+}
+setInterval(() => { for (const conn of peers.values()) send(conn, { ping: Date.now() }) }, PING_INTERVAL).unref()
 
 // A link that proved the room secret: take its room state if it's newer, then check it's allowed in.
 function welcome (conn, theirChain) {
@@ -609,6 +669,29 @@ async function handle (msg) {
       if (!('data' in msg)) throw new Error('send needs data')
       const line = JSON.stringify({ data: msg.data }) + '\n'
       for (const conn of peers.values()) conn.write(line)
+      return
+    }
+    case 'media': {
+      if (!view || view.host !== me) throw new Error('only the host sends the playback state')
+      const m = cleanMedia(msg)
+      if (!m) throw new Error('bad playback state')
+      // shortcut: reaches only members linked to the host (mesh, no relay); sign and relay it if that proves too few
+      const line = JSON.stringify({ media: m, at: Date.now() }) + '\n'
+      for (const conn of peers.values()) conn.write(line)
+      return
+    }
+    case 'control': {
+      if (!view) throw new Error('not in a room')
+      if (view.opts.media !== 'all') throw new Error('only the host controls playback in this room')
+      const c = cleanControl(msg)
+      if (!c) throw new Error('bad playback request')
+      if (!peers.has(view.host)) throw new Error('the host is not connected right now')
+      return send(peers.get(view.host), { control: c })
+    }
+    case 'ready': {
+      if (!READY.includes(msg.state)) throw new Error('bad ready state')
+      myReady = msg.state
+      for (const conn of peers.values()) send(conn, { ready: myReady })
       return
     }
     case 'leave': return shutdown()

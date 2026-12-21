@@ -199,18 +199,11 @@ ApplicationWindow {
                         onClosed: window.showSettings = false
                     }
 
-                    ColumnLayout {
+                    // Kept alive under Settings (hidden, not destroyed), so playback and sync carry on.
+                    PlayerView {
                         visible: !window.showSettings
-                        anchors { fill: parent; topMargin: 40; rightMargin: 24 }
-                        spacing: 8
-                        Label { text: qsTr("Watch together"); color: Theme.textPrimary; font.pixelSize: Theme.fontDisplay; font.weight: Font.DemiBold }
-                        Label {
-                            Layout.fillWidth: true
-                            text: qsTr("Open the room with the room button (%1) to create a room or join one with an invite code.").arg(roomShortcut.nativeText)
-                            color: Theme.textTertiary
-                            wrapMode: Text.Wrap
-                        }
-                        Item { Layout.fillHeight: true }
+                        bridge: p2p
+                        anchors { fill: parent; topMargin: 16; rightMargin: 24 }
                     }
                 }
 

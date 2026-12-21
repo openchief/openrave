@@ -39,9 +39,9 @@
 ┌──────────────────────── Qt app (C++) ─────────────────────────┐
 │  UI (QML / Widgets): room, chat, controls, embedded mpv view   │
 │                                                                │
-│  SyncController   QbtClient        MpvController   P2PBridge   │
-│  (drift, ready,   (QNetwork-       (QLocalSocket   (JSON msgs) │
-│   buffering)       AccessManager)   JSON IPC)                  │
+│  SyncController   QbtClient        MpvPlayer       P2PBridge   │
+│  (drift, ready,   (QNetwork-       (libmpv render  (JSON msgs) │
+│   buffering)       AccessManager)   API, in QML)               │
 └───────┬──────────────┬─────────────────┬──────────────┬────────┘
         │              │ HTTP            │ IPC          │ stdin/stdout (desktop)
         │       ┌──────┴──────┐   ┌──────┴──────┐       │ or embedded C API (mobile)
@@ -61,7 +61,7 @@
 |---|---|---|
 | **UI shell** | Qt 6 (C++, QML) | Room, chat, controls; one codebase for 5 platforms |
 | **Torrent engine** | qBittorrent via Web API (desktop) | Download with sequential mode, report piece states |
-| **Player** | mpv via JSON IPC (desktop), embedded libmpv (mobile) | Playback, precise seek and speed control, every codec |
+| **Player** | libmpv rendered into a QML item (OpenGL render API), all platforms | Playback, precise seek and speed control, every codec |
 | **P2P core** | Bare + Hyperswarm/HyperDHT, Protomux, Hyperdrive | Discovery, hole punching, encrypted connections, sync messages, file relay |
 | **Media library** | Qt SQL (SQLite) + TMDB API via `QNetworkAccessManager` | Search and metadata, title → file mapping, Available list, poster cache |
 | **Bridge** | `P2PBridge` interface | Sidecar backend (QProcess) on desktop; embedded Bare backend (C API) on mobile |
@@ -397,7 +397,27 @@ Every connection starts with one JSON line before any room traffic. Today the wh
 
 `name` is a self-chosen display name (≤ 24 characters). It is untrusted: the app strips control and invisible formatting characters before showing it as `name (a1b2c3)` (`src/PeerName.h`, unit-tested). A label that matches one already seen in this room for a different key (a 6-character prefix takes seconds to grind) is shown with 12 characters instead. Chat text gets the same cleaning (capped at 4,000 characters); each member may send 20 messages per 5 s and the app keeps the last 500 lines.
 
-### Messages (over a Protomux channel `openrave/room/v1`)
+### Playback (built, Phase 1)
+
+Today these are JSON lines on the member links (Protomux later). The sidecar checks types and ranges and enforces
+who may send what; `SyncController` does the rest.
+
+| Wire line | From → to | Meaning |
+|---|---|---|
+| `{media: {playing, position, rate, file: {name, size}, waiting: [ids]}, at}` | host → members | The room's playback, on every change and every 2 s. Accepted only on the host's own link. The sidecar turns `at` into the member's clock before the app sees it |
+| `{control: {action, position}}` | member → host | `play` / `pause` / `seek`; the host's sidecar passes it on only in a media-`all` room, and the host applies it like its own click |
+| `{ready: "none" \| "ready" \| "buffering"}` | everyone → everyone | Whether our player has a file and is playing smoothly. Sent to all, so a new host already knows |
+| `{ping: t0}` / `{pong: t0, t}` | every link, every 2 s | Clock offset: the lowest-RTT of the last 8 samples |
+
+- **Ready rule:** the room plays only while nobody with a file is buffering (`waiting` lists who it waits for).
+  Members who haven't opened a file don't hold the room up, so someone only chatting doesn't block everyone.
+- **Late joiners** follow the next state, at most 2 s later.
+- **Files:** everyone opens their own copy; the host's file name and size are shown to members, with a warning when
+  their file's size differs. Torrents (Phase 2) make this automatic.
+- **Limits:** the host sends at most 20 states per 5 s and each member 10 requests and ready changes; more are dropped.
+- **Shortcut:** states reach only members linked to the host. In the mesh almost everyone is; if not, sign and relay.
+
+### Messages (planned, over a Protomux channel `openrave/room/v1`)
 
 | Message | Direction | Payload |
 |---|---|---|
@@ -467,7 +487,8 @@ openrave/
 ├─ CMakeLists.txt
 ├─ src/
 │  ├─ main.cpp
-│  ├─ MpvController.{h,cpp}     # mpv JSON IPC (desktop) / libmpv (mobile)
+│  ├─ MpvPlayer.{h,cpp}         # libmpv drawn into a QML item (OpenGL)
+│  ├─ Drift.h                   # how members follow the host: seek or nudge speed
 │  ├─ QbtClient.{h,cpp}         # qBittorrent Web API
 │  ├─ P2PBridge.{h,cpp}         # interface + SidecarBridge / EmbeddedBridge
 │  ├─ SyncController.{h,cpp}    # offset, drift, ready, buffering, download-edge
@@ -495,14 +516,14 @@ openrave/
 |---|---|
 | **0. Spike** ✅ | Bare sidecar + Qt `P2PBridge`, room dock (Ctrl/⌘+B), invite codes with shared approval, room-secret auth, usernames, chat. Tested with several instances on one machine; **still to prove:** two different networks |
 | **0b. Identity & host control** ✅ | `node_priv_key.json` + per-room keys, host-signed room state, invite/media options in the Create form, auto-admit on rejoin, kick, end room, hand-over and automatic succession (§6.6). Media option enforced in Phase 1 |
-| **1. Sync MVP** | Desktop: room via full link, mpv control, synced playback of local files, chat |
+| **1. Sync MVP** (in progress) | ✅ libmpv player in the window, synced play/pause/seek of local files, clock offset, drift correction, media option enforced, buffering holds the room. **Still to do:** test across two networks, fullscreen, volume, subtitles/audio track choice |
 | **1b. Media library** | TMDB search and title pages, map files to titles in SQLite, Available list, `title` message with local-copy match |
 | **2. Torrents** | qBittorrent integration, torrent sharing, ready check, download-edge guard |
 | **3. Short codes** | CPace PAKE over Hyperswarm (§6.1b), code-length decision, `maxGuests` / `maxFailures` / `ttl` |
 | **4. Relay** | Hyperdrive relay for guests without torrents |
 | **5. Mobile guest** | Qt Android/iOS build, embedded Bare + libmpv, guest via relay |
 | **6. Polish** | Saved contacts, setup wizard (detect qBittorrent/mpv), voice chat (Opus over Hyperswarm), subtitles |
-| **7. Optional** | Android host via libtorrent; embed libtorrent/libmpv on desktop to remove external dependencies |
+| **7. Optional** | Android host via libtorrent; embed libtorrent on desktop to remove the qBittorrent dependency |
 
 ---
 

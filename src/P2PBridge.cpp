@@ -220,6 +220,23 @@ void P2PBridge::endRoom()
     send({{"type", "end"}});
 }
 
+void P2PBridge::sendMedia(const QJsonObject &state)
+{
+    QJsonObject msg = state;
+    msg.insert("type", "media");
+    send(msg);
+}
+
+void P2PBridge::control(const QString &action, double position)
+{
+    send({{"type", "control"}, {"action", action}, {"position", position}});
+}
+
+void P2PBridge::setReady(const QString &state)
+{
+    send({{"type", "ready"}, {"state", state}});
+}
+
 QVariantList P2PBridge::peers() const
 {
     QVariantList out;
@@ -307,6 +324,12 @@ void P2PBridge::handle(const QJsonObject &msg)
         const QString text = PeerName::clean(data.value("text").toString(), MaxChatLength);
         if (!text.isEmpty())
             emit chatReceived(m_peers.value(from, PeerName::label(msg.value("name").toString(), from)), text);
+    } else if (type == "media") {
+        emit mediaReceived(msg);
+    } else if (type == "control") {
+        emit controlRequested(msg.value("from").toString(), msg.value("action").toString(), msg.value("position").toDouble());
+    } else if (type == "ready") {
+        emit peerReady(msg.value("id").toString(), msg.value("state").toString());
     } else if (type == "error") {
         if (m_state != "inRoom")
             setState(QStringLiteral("idle")); // a failed create/join leaves us able to try again

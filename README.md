@@ -4,8 +4,8 @@ Watch together with friends, peer to peer. No accounts, no servers: rooms are fo
 [Hyperswarm](https://github.com/holepunchto/hyperswarm), and invites are as simple as reading out
 `question-tool-bubble`.
 
-> **Status: early.** Rooms, invite codes, shared join approval and chat work. Synced video playback, torrents and the
-> media library are next — see the roadmap in [`idea.md`](idea.md).
+> **Status: early.** Rooms, invite codes, shared join approval, chat and synced playback of local files work.
+> Torrents and the media library are next — see the roadmap in [`idea.md`](idea.md).
 
 ## Features
 
@@ -16,13 +16,17 @@ Watch together with friends, peer to peer. No accounts, no servers: rooms are fo
   another member. The host signs the room's rules: who may let people in, who may control playback (from the
   playback release on), who's a member. The host can remove someone, end the room, or hand over; if the host leaves,
   the next member in line takes over. Members who reconnect get straight back in.
+- **Synced playback.** Everyone opens their own copy of a video; the host's player is the room's clock and the
+  others follow it to within a fraction of a second. If someone's player is buffering, the room waits for them.
+  Plays nearly any format, through [libmpv](https://mpv.io) inside the window.
 - **Chat** with usernames, shown as `name (a1b2c3)` so lookalikes stay apart.
 - **Room dock:** on the right on desktop (resizable), full screen on mobile. Toggle with the door button or
   <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>B</kbd>.
 
 ## Build and run
 
-Requirements: Qt 6.8+, CMake 3.21+, Ninja, and Node.js/npm (only to install the P2P core's dependencies).
+Requirements: Qt 6.8+, CMake 3.21+, Ninja, libmpv (`brew install mpv`; Debian/Ubuntu `libmpv-dev`), and Node.js/npm
+(only to install the P2P core's dependencies).
 
 ```sh
 npm ci --prefix p2p      # exactly the versions in package-lock.json
@@ -38,7 +42,8 @@ OPENRAVE_HOME=/tmp/a ./build/openrave.app/Contents/MacOS/openrave
 OPENRAVE_HOME=/tmp/b ./build/openrave.app/Contents/MacOS/openrave
 ```
 
-Create a room in one, join with its code in the other, and click **Allow**.
+Create a room in one, join with its code in the other, and click **Allow**. Then open the same video in both and
+press play in the host's window.
 
 ## Tests
 
@@ -77,8 +82,8 @@ person to every room), and `library.db` for the upcoming media library. Rooms an
 
 | Path | What |
 |---|---|
-| `src/` | Qt app: `main.cpp`, `P2PBridge` (runs the P2P core), `PeerName` (cleans names from peers), `AppHome` (data folder), `NodeKey` (identity file) |
-| `src/qml/` | UI: `Main.qml`, `RoomPanel.qml`, `SettingsPage.qml`, theme and components |
+| `src/` | Qt app: `main.cpp`, `P2PBridge` (runs the P2P core), `MpvPlayer` (libmpv in QML), `SyncController` + `Drift` (watching in step), `PeerName` (cleans names from peers), `AppHome` (data folder), `NodeKey` (identity file) |
+| `src/qml/` | UI: `Main.qml`, `PlayerView.qml`, `RoomPanel.qml`, `SettingsPage.qml`, theme and components |
 | `p2p/` | P2P core (Bare): rooms, invite codes, authentication, join approval, signed room ledger (`roomstate.js`) |
 | `tests/` | C++ unit tests |
 | `idea.md` | Design, protocol and roadmap |

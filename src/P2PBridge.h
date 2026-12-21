@@ -36,6 +36,8 @@ public:
     int peerCount() const { return int(m_peers.size()); }
     QVariantList peers() const;
     bool isHost() const { return !m_myId.isEmpty() && m_myId == m_hostId; }
+    bool mediaAll() const { return m_mediaAll; }
+    QString myId() const { return m_myId; }
 
     // The options are fixed for the room's life once it is created.
     Q_INVOKABLE void create(bool inviteAll, bool mediaAll);
@@ -47,6 +49,11 @@ public:
     Q_INVOKABLE void kick(const QString &id);
     Q_INVOKABLE void makeHost(const QString &id);
     Q_INVOKABLE void endRoom();
+
+    // Playback (idea.md §8), used by SyncController. Host: the room's state. Member: a request to the host.
+    void sendMedia(const QJsonObject &state);
+    void control(const QString &action, double position = 0);
+    void setReady(const QString &state); // "none" (no file), "ready" or "buffering"
 
 signals:
     void stateChanged();
@@ -61,6 +68,10 @@ signals:
     void peerJoined(const QString &label);
     void peerLeft(const QString &label);
     void errorOccurred(const QString &message);
+    // From the host: {playing, position, rate, at, file: {name, size} | null, waiting: [ids]}; at is our clock, in ms
+    void mediaReceived(const QJsonObject &state);
+    void controlRequested(const QString &from, const QString &action, double position); // we're host
+    void peerReady(const QString &id, const QString &state);
 
 private:
     void send(const QJsonObject &msg);
