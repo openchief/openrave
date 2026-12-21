@@ -11,6 +11,9 @@
 # The build is tuned for this exact CPU (-mcpu/-march=native) with link-time optimisation, so it may not start on an
 # older CPU of the same kind: build on the machine, or the oldest kind of machine, you'll run it on.
 
+# bash, for `set -o pipefail` in recipes (macOS ships GNU Make 3.81, which has no .SHELLFLAGS).
+SHELL := bash
+
 APP     := openrave
 VERSION := $(shell sed -n "s/^project.* VERSION \([0-9.]*\).*/\1/p" CMakeLists.txt)
 ARCH    := $(shell uname -m)
@@ -49,11 +52,12 @@ package-darwin:
 	@# Qt, libmpv and ffmpeg into the app (follows Homebrew's symlinks; see CMakeLists.txt). macdeployqt also copies
 	@# add-ons we never use whose libraries Homebrew keeps elsewhere, and reports each one it can't find; the prune
 	@# script removes those add-ons and lists them, so its report replaces macdeployqt's.
-	macdeployqt $(DIST)/darwin/$(APP).app -qmldir=src/qml 2>&1 | grep -vE 'Cannot resolve rpath|^ERROR:  using QList' || true
+	@# pipefail: if macdeployqt itself fails, the build stops here instead of hiding behind the filter.
+	set -o pipefail; macdeployqt $(DIST)/darwin/$(APP).app -qmldir=src/qml 2>&1 \
+		| { grep -vE 'Cannot resolve rpath|^ERROR:  using QList' || true; }
 	scripts/prune-macos-bundle.sh $(DIST)/darwin/$(APP).app
-	@# Signed after the clean-up, or the deletions would break the signature.
-	codesign --force --deep --sign "$(CODESIGN_ID)" $(if $(filter-out -,$(CODESIGN_ID)),--options runtime --timestamp) \
-		$(DIST)/darwin/$(APP).app
+	@# Signed after the clean-up, or the deletions would break the signature; the P2P core's binaries too.
+	scripts/sign-macos-bundle.sh $(DIST)/darwin/$(APP).app "$(CODESIGN_ID)"
 	@# The disk image holds the app and an Applications shortcut to drag it onto.
 	rm -rf $(DIST)/dmg && mkdir -p $(DIST)/dmg && cp -R $(DIST)/darwin/$(APP).app $(DIST)/dmg/ && ln -s /Applications $(DIST)/dmg/Applications
 	hdiutil create -volname OpenRave -srcfolder $(DIST)/dmg -ov -format UDZO $(PACKAGE).dmg

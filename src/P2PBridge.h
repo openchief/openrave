@@ -100,4 +100,5 @@ private:
     QTimer m_leaveKill;
     QByteArray m_outbox; // commands written while the sidecar is still starting
     static constexpr int MaxChatLength = 4000; // characters shown per chat message
+    static constexpr int MaxFileNameLength = 255; // the host's file name, as the sidecar caps it
 };

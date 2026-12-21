@@ -326,7 +326,13 @@ void P2PBridge::handle(const QJsonObject &msg)
         if (!text.isEmpty())
             emit chatReceived(m_peers.value(from, PeerName::label(msg.value("name").toString(), from)), text);
     } else if (type == "media") {
-        emit mediaReceived(msg);
+        // The file name is the host's to choose: cleaned like names and chat (no direction overrides or invisibles).
+        QJsonObject state = msg;
+        if (QJsonObject file = state.value("file").toObject(); !file.isEmpty()) {
+            file.insert("name", PeerName::clean(file.value("name").toString(), MaxFileNameLength));
+            state.insert("file", file);
+        }
+        emit mediaReceived(state);
     } else if (type == "control") {
         const QString action = msg.value("action").toString();
         emit controlRequested(msg.value("from").toString(), action, msg.value(action == "rate" ? "rate" : "position").toDouble());

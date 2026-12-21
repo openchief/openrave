@@ -380,16 +380,28 @@ function cleanControl (c) {
 }
 
 // Clock offset to each member (theirs minus ours), from the ping with the lowest round trip (idea.md §8).
+// Only answers to pings we sent on this link count, each once: a made-up {pong} can't pick its own round trip.
 function onPong (conn, msg) {
   const now = Date.now()
+  const asked = (conn.pings || []).indexOf(msg.pong)
+  if (asked < 0 || !Number.isFinite(msg.t)) return
+  conn.pings.splice(asked, 1)
   const rtt = now - msg.pong
-  if (!Number.isFinite(msg.pong) || !Number.isFinite(msg.t) || rtt < 0 || rtt > 10000) return
+  if (rtt < 0 || rtt > 10000) return
   const samples = (conn.samples ||= [])
   samples.push({ rtt, offset: msg.t - (msg.pong + rtt / 2) })
   if (samples.length > PING_SAMPLES) samples.shift()
   conn.offset = samples.reduce((a, b) => (b.rtt < a.rtt ? b : a)).offset
 }
-setInterval(() => { for (const conn of peers.values()) send(conn, { ping: Date.now() }) }, PING_INTERVAL).unref()
+setInterval(() => {
+  const t = Date.now()
+  for (const conn of peers.values()) {
+    const pings = (conn.pings ||= [])
+    pings.push(t)
+    if (pings.length > PING_SAMPLES) pings.shift() // unanswered ones expire
+    send(conn, { ping: t })
+  }
+}, PING_INTERVAL).unref()
 
 // A link that proved the room secret: take its room state if it's newer, then check it's allowed in.
 function welcome (conn, theirChain) {

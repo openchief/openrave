@@ -6,6 +6,7 @@
 #include <memory>
 
 struct mpv_handle;
+struct MpvLink;
 
 // A video player inside QML: libmpv draws into this item through its OpenGL render API, so the video sits in the
 // window like any other item. Needs the OpenGL scene graph backend (main.cpp picks it).
@@ -78,7 +79,10 @@ private:
     void onEvents();
     void applyCrop();
     void command(std::initializer_list<const char *> args);
+    void setString(const char *name, const QByteArray &value); // set an mpv property without waiting for it
 
+    // Declared before m_mpv, so it outlives it: mpv's threads reach this item only through the link (MpvPlayer.cpp).
+    std::shared_ptr<MpvLink> m_link;
     std::shared_ptr<mpv_handle> m_mpv; // shared with the renderer, which can outlive this item on the render thread
     bool m_loaded = false;
     QString m_fileName;
@@ -96,4 +100,6 @@ private:
     QVariantList m_tracks;
     QString m_aspect;
     QString m_crop;
+    qint64 m_videoWidth = 0; // the video's size in pixels, for the crop rectangle
+    qint64 m_videoHeight = 0;
 };

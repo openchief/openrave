@@ -19,7 +19,7 @@ SyncController::SyncController(QObject *parent) : QObject(parent)
             return;
         if (leading()) {
             if (++m_ticks % (HeartbeatMs / FollowMs) == 0) // the timer runs at the follow rate
-                broadcast();
+                broadcast(true);
         } else {
             follow();
         }
@@ -200,7 +200,7 @@ void SyncController::seek(double seconds)
     if (leading()) {
         if (m_player)
             m_player->seek(seconds);
-        broadcast();
+        broadcast(true);
     } else if (canControl()) {
         m_bridge->control(QStringLiteral("seek"), seconds);
     }
@@ -228,21 +228,27 @@ void SyncController::apply()
     emit changed();
 }
 
-void SyncController::broadcast()
+void SyncController::broadcast(bool force)
 {
-    if (!inRoom() || !m_bridge->isHost() || !m_player)
+    if (!inRoom() || !m_bridge->isHost() || !m_player) {
+        m_lastSent = {}; // whoever leads next starts with a full state
         return;
+    }
     const bool loaded = m_player->loaded();
     QJsonArray waiting;
     for (const QString &id : waitingIds())
         waiting.append(id);
-    m_bridge->sendMedia({
+    QJsonObject state{
         {"playing", m_wantPlay && loaded && waiting.isEmpty()},
-        {"position", m_player->position()},
         {"rate", m_rate},
         {"file", loaded ? QJsonValue(QJsonObject{{"name", m_player->fileName()}, {"size", m_player->fileSize()}}) : QJsonValue()},
         {"waiting", waiting},
-    });
+    };
+    if (!force && state == m_lastSent)
+        return;
+    m_lastSent = state;
+    state.insert("position", m_player->position());
+    m_bridge->sendMedia(state);
 }
 
 void SyncController::follow(bool force)
@@ -290,6 +296,8 @@ void SyncController::onRoomChanged()
         m_ready.clear();
         m_sentReady.clear(); // the next sidecar starts with "none"
     }
+    if (!inRoom() || !m_bridge->isHost())
+        m_lastSent = {}; // host again later: the first state goes out in full, not skipped as unchanged
     reportReady();
     const bool lead = leading();
     if (lead && !m_wasLeading) {

@@ -1,6 +1,7 @@
 #include "MpvPlayer.h"
 
 #include <QFileInfo>
+#include <QMutex>
 #include <QOpenGLContext>
 #include <QOpenGLFramebufferObject>
 #include <QQuickOpenGLUtils>
@@ -9,9 +10,17 @@
 #include <mpv/client.h>
 #include <mpv/render_gl.h>
 
+// How mpv's threads (new events, new frames) reach the item: they lock this and post only while the item is alive.
+// The item's destructor clears `item` under the same lock, so a callback can never post to a destroyed item, even
+// while the renderer (and so mpv) lives on a little longer on the render thread.
+struct MpvLink {
+    QMutex lock;
+    MpvPlayer *item;
+};
+
 namespace {
 
-enum Observed : uint64_t { Pause = 1, TimePos, Duration, PausedForCache, Volume, Mute, TrackList };
+enum Observed : uint64_t { Pause = 1, TimePos, Duration, PausedForCache, Volume, Mute, TrackList, Width, Height };
 
 QVariant fromNode(const mpv_node &n)
 {
@@ -46,7 +55,7 @@ void *procAddress(void *, const char *name)
 class MpvRenderer : public QQuickFramebufferObject::Renderer
 {
 public:
-    MpvRenderer(std::shared_ptr<mpv_handle> mpv, MpvPlayer *item) : m_mpv(std::move(mpv)), m_item(item) {}
+    MpvRenderer(std::shared_ptr<MpvLink> link, std::shared_ptr<mpv_handle> mpv) : m_link(std::move(link)), m_mpv(std::move(mpv)) {}
     ~MpvRenderer() override
     {
         if (m_ctx)
@@ -69,9 +78,12 @@ public:
                 m_ctx = nullptr;
             } else {
                 // Called from any thread when mpv has a new frame: schedule a repaint on the GUI thread.
-                mpv_render_context_set_update_callback(m_ctx, [](void *item) {
-                    QMetaObject::invokeMethod(static_cast<MpvPlayer *>(item), &QQuickItem::update, Qt::QueuedConnection);
-                }, m_item);
+                mpv_render_context_set_update_callback(m_ctx, [](void *p) {
+                    auto *link = static_cast<MpvLink *>(p);
+                    QMutexLocker guard(&link->lock);
+                    if (link->item)
+                        QMetaObject::invokeMethod(link->item, &QQuickItem::update, Qt::QueuedConnection);
+                }, m_link.get());
             }
         }
         return QQuickFramebufferObject::Renderer::createFramebufferObject(size);
@@ -94,10 +106,8 @@ public:
     }
 
 private:
+    std::shared_ptr<MpvLink> m_link; // before m_mpv: outlives it, since the callbacks point at it
     std::shared_ptr<mpv_handle> m_mpv;
-    // shortcut: assumes the item lives as long as its window (true in Main.qml); a player made and destroyed at runtime
-    // would need the update callback cleared from the render thread first
-    MpvPlayer *m_item;
     mpv_render_context *m_ctx = nullptr;
 };
 
@@ -105,10 +115,12 @@ private:
 
 MpvPlayer::MpvPlayer(QQuickItem *parent)
     : QQuickFramebufferObject(parent)
+    , m_link(std::make_shared<MpvLink>())
     , m_mpv(mpv_create(), mpv_terminate_destroy)
 {
     if (!m_mpv)
         qFatal("libmpv: mpv_create failed");
+    m_link->item = this;
     mpv_handle *mpv = m_mpv.get();
     mpv_set_option_string(mpv, "vo", "libmpv");
     mpv_set_option_string(mpv, "hwdec", "auto-safe");
@@ -119,6 +131,11 @@ MpvPlayer::MpvPlayer(QQuickItem *parent)
     mpv_set_option_string(mpv, "config", "no"); // the user's mpv.conf could change how sync behaves
     mpv_set_option_string(mpv, "ytdl", "no"); // local files only: never run youtube-dl on a path
     mpv_set_option_string(mpv, "sub-auto", "fuzzy"); // subtitles next to the video load by themselves
+    // None of mpv's own Lua scripts (stats, console, menus, profiles...): our QML is the interface. This keeps LuaJIT
+    // from running at all, which the hardened runtime of a signed release would kill (its JIT isn't MAP_JIT).
+    for (const char *script : {"load-scripts", "load-stats-overlay", "load-console", "load-commands", "load-context-menu",
+                               "load-positioning", "load-select", "load-auto-profiles"})
+        mpv_set_option_string(mpv, script, "no");
     if (mpv_initialize(mpv) < 0)
         qFatal("libmpv: mpv_initialize failed");
     mpv_request_log_messages(mpv, "warn"); // mpv's own warnings go to our log
@@ -130,20 +147,33 @@ MpvPlayer::MpvPlayer(QQuickItem *parent)
     mpv_observe_property(mpv, Volume, "volume", MPV_FORMAT_DOUBLE);
     mpv_observe_property(mpv, Mute, "mute", MPV_FORMAT_FLAG);
     mpv_observe_property(mpv, TrackList, "track-list", MPV_FORMAT_NODE);
+    mpv_observe_property(mpv, Width, "width", MPV_FORMAT_INT64);
+    mpv_observe_property(mpv, Height, "height", MPV_FORMAT_INT64);
     // Called from mpv's thread: drain the event queue on ours.
-    mpv_set_wakeup_callback(mpv, [](void *self) {
-        QMetaObject::invokeMethod(static_cast<MpvPlayer *>(self), &MpvPlayer::onEvents, Qt::QueuedConnection);
-    }, this);
+    mpv_set_wakeup_callback(mpv, [](void *p) {
+        auto *link = static_cast<MpvLink *>(p);
+        QMutexLocker guard(&link->lock);
+        if (link->item)
+            QMetaObject::invokeMethod(link->item, &MpvPlayer::onEvents, Qt::QueuedConnection);
+    }, m_link.get());
 }
 
 MpvPlayer::~MpvPlayer()
 {
-    mpv_set_wakeup_callback(m_mpv.get(), nullptr, nullptr); // no queued calls into a destroyed item
+    // From here on mpv's threads can't post to us. Calls already queued go with this object (Qt drops them).
+    QMutexLocker guard(&m_link->lock);
+    m_link->item = nullptr;
 }
 
 QQuickFramebufferObject::Renderer *MpvPlayer::createRenderer() const
 {
-    return new MpvRenderer(m_mpv, const_cast<MpvPlayer *>(this));
+    return new MpvRenderer(m_link, m_mpv);
+}
+
+void MpvPlayer::setString(const char *name, const QByteArray &value)
+{
+    const char *data = value.constData(); // mpv copies it before this returns
+    mpv_set_property_async(m_mpv.get(), 0, name, MPV_FORMAT_STRING, &data);
 }
 
 void MpvPlayer::command(std::initializer_list<const char *> args)
@@ -161,6 +191,9 @@ void MpvPlayer::load(const QUrl &file)
     const QFileInfo info(path);
     m_pendingName = info.fileName();
     m_pendingSize = info.size();
+    // Not the last film's position: the host sends this to the room as soon as the new file is open.
+    m_position = 0;
+    emit positionChanged();
     setPaused(true);
     const QByteArray p = path.toUtf8();
     command({"loadfile", p.constData(), "replace"});
@@ -201,7 +234,7 @@ void MpvPlayer::setAspect(const QString &aspect)
         return;
     m_aspect = aspect;
     const QByteArray value = aspect.isEmpty() ? QByteArrayLiteral("no") : aspect.toUtf8(); // no: mpv's usual choice
-    mpv_set_property_string(m_mpv.get(), "video-aspect-override", value.constData());
+    setString("video-aspect-override", value);
     emit aspectChanged();
 }
 
@@ -215,22 +248,21 @@ void MpvPlayer::setCrop(const QString &crop)
 }
 
 // The largest middle part of the picture in m_crop's shape, as a pixel rectangle ("" goes back to no crop, or the
-// file's own). Recomputed for each video, since it depends on the size (VIDEO_RECONFIG).
+// file's own). Recomputed whenever the video's size changes, since it depends on it (Width/Height).
 // shortcut: treats pixels as square, so on an anamorphic file the result is off by its pixel aspect
 void MpvPlayer::applyCrop()
 {
     QByteArray rect;
     const QStringList parts = m_crop.split(':');
     const double shape = parts.size() == 2 && parts[1].toDouble() > 0 ? parts[0].toDouble() / parts[1].toDouble() : 0;
-    int64_t w = 0, h = 0;
-    if (shape > 0 && mpv_get_property(m_mpv.get(), "width", MPV_FORMAT_INT64, &w) >= 0
-        && mpv_get_property(m_mpv.get(), "height", MPV_FORMAT_INT64, &h) >= 0 && w > 0 && h > 0) {
-        const int64_t cw = shape > double(w) / h ? w : qRound64(h * shape); // wider shape: trim top and bottom
-        const int64_t ch = shape > double(w) / h ? qRound64(w / shape) : h; // narrower: trim the sides
+    const qint64 w = m_videoWidth, h = m_videoHeight; // observed, so nothing here waits on mpv
+    if (shape > 0 && w > 0 && h > 0) {
+        const qint64 cw = shape > double(w) / h ? w : qRound64(h * shape); // wider shape: trim top and bottom
+        const qint64 ch = shape > double(w) / h ? qRound64(w / shape) : h; // narrower: trim the sides
         rect = QByteArray::number(cw) + 'x' + QByteArray::number(ch) + '+' + QByteArray::number((w - cw) / 2) + '+'
                + QByteArray::number((h - ch) / 2);
     }
-    mpv_set_property_string(m_mpv.get(), "video-crop", rect.constData());
+    setString("video-crop", rect);
 }
 
 void MpvPlayer::setMuted(bool muted)
@@ -242,7 +274,7 @@ void MpvPlayer::setMuted(bool muted)
 void MpvPlayer::setTrack(const QString &type, int id)
 {
     const QByteArray value = id > 0 ? QByteArray::number(id) : QByteArrayLiteral("no");
-    mpv_set_property_string(m_mpv.get(), type == QLatin1String("audio") ? "aid" : "sid", value.constData());
+    setString(type == QLatin1String("audio") ? "aid" : "sid", value);
 }
 
 void MpvPlayer::addSubtitle(const QUrl &file)
@@ -281,6 +313,10 @@ void MpvPlayer::onEvents()
             } else if (e->reply_userdata == Mute && has) {
                 m_muted = *static_cast<int *>(p->data);
                 emit volumeChanged();
+            } else if (e->reply_userdata == Width || e->reply_userdata == Height) {
+                (e->reply_userdata == Width ? m_videoWidth : m_videoHeight) = has ? *static_cast<int64_t *>(p->data) : 0;
+                if (!m_crop.isEmpty())
+                    applyCrop(); // a new video, or its size changed
             } else if (e->reply_userdata == TrackList) {
                 m_tracks.clear();
                 const QVariantList all = has ? fromNode(*static_cast<mpv_node *>(p->data)).toList() : QVariantList();
@@ -324,10 +360,6 @@ void MpvPlayer::onEvents()
             }
             break;
         }
-        case MPV_EVENT_VIDEO_RECONFIG: // a new video, or its size changed: the crop rectangle depends on it
-            if (!m_crop.isEmpty())
-                applyCrop();
-            break;
         case MPV_EVENT_LOG_MESSAGE: {
             auto *m = static_cast<mpv_event_log_message *>(e->data);
             qWarning("mpv %s: %s", m->prefix, QByteArray(m->text).trimmed().constData());

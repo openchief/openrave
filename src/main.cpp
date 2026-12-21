@@ -12,6 +12,9 @@
 #include <QSurfaceFormat>
 #include <clocale>
 #include <QTimer>
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
 
 int main(int argc, char *argv[])
 {
@@ -43,6 +46,19 @@ int main(int argc, char *argv[])
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed,
                      &app, [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
     engine.loadFromModule("OpenRave", "Main");
+
+    // No working OpenGL (some VMs and remote desktops; Windows falls back to Qt's software OpenGL when it ships
+    // opengl32sw.dll): the window can't draw anything, so say why instead of showing a blank window or nothing.
+    if (auto *window = engine.rootObjects().isEmpty() ? nullptr : qobject_cast<QQuickWindow *>(engine.rootObjects().first())) {
+        QObject::connect(window, &QQuickWindow::sceneGraphError, &app, [](QQuickWindow::SceneGraphError, const QString &why) {
+            const QString text = QStringLiteral("OpenRave needs OpenGL to show its window and video, and it couldn't start:\n\n") + why;
+            qCritical("%s", qPrintable(text));
+#ifdef Q_OS_WIN
+            MessageBoxW(nullptr, reinterpret_cast<const wchar_t *>(text.utf16()), L"OpenRave", MB_ICONERROR);
+#endif
+            QCoreApplication::exit(1);
+        });
+    }
 
 #ifdef OPENRAVE_DEV_OVERRIDES
     DevHooks::run(engine); // opt-in builds only: screenshots and scripted watch parties (DevHooks.h)

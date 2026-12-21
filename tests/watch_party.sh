@@ -18,7 +18,7 @@ trap 'kill $GP 2>/dev/null || true; [ -n "${KEEP:-}" ] && echo "logs in $DIR" ||
 
 # Steps are seconds after each side's first peer; the guest's clock starts ~3 s before the host's "play".
 case $MODE in
-host) MEDIA=host; HOST="3:play,20:pause,25:seek=120,30:play,45:rate=1.5,65:rate=1,80:quit"; GUEST="53:pause,57:play" ;;
+host) MEDIA=host; HOST="3:play,20:pause,25:seek=120,30:play,45:rate=1.5,65:rate=1,80:quit"; GUEST="51:pause,55:play" ;;
 free) MEDIA=free; HOST="3:play,35:pause,55:quit"; GUEST="8:play,12:seek=100,20:sync" ;;
 *) echo "usage: $0 [host|free] [build-dir]"; exit 2 ;;
 esac

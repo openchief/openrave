@@ -66,7 +66,9 @@ private:
     bool freePlay() const;
     QStringList waitingIds() const;
     void apply(); // leader: set our player from what the room wants, and tell the room
-    void broadcast();
+    // force: send even if nothing but the position moved (a seek, the 2 s heartbeat). Otherwise only real changes go
+    // out: members take at most 20 states per 5 s, and a burst of no-op resends could push a pause out of that window.
+    void broadcast(bool force = false);
     void follow(bool force = false); // member: move our player to where the host is (force: even in free play)
     void reportReady();
     void onRoomChanged();
@@ -87,4 +89,5 @@ private:
     qint64 m_settleUntil = 0; // member: after a seek, give the player a moment before judging drift again
     QTimer m_heartbeat; // leader: resend the state; member: re-check drift between states
     int m_ticks = 0;
+    QJsonObject m_lastSent; // leader: the last state sent, without the position (broadcast)
 };

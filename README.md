@@ -85,6 +85,10 @@ make build CODESIGN_ID='Developer ID Application: Your Name (TEAMID)' NOTARY_PRO
 # NOTARY_PROFILE is set up once with: xcrun notarytool store-credentials openrave
 ```
 
+That signs everything inside, the P2P core's binaries included, with the hardened runtime and only the JIT
+permission the two JavaScript engines need (`scripts/macos.entitlements`). To try a hardened app before you have an
+ID: `HARDENED=1 scripts/sign-macos-bundle.sh dist/darwin/openrave.app -`.
+
 ## Where data is stored
 
 Everything OpenRave saves lives in `~/.openrave` (override with `OPENRAVE_HOME`), readable only by you:
@@ -98,7 +102,8 @@ person to every room), and `library.db` for the upcoming media library. Rooms an
 | `src/` | Qt app: `main.cpp`, `P2PBridge` (runs the P2P core), `MpvPlayer` (libmpv in QML), `SyncController` + `Drift` (watching in step), `PeerName` (cleans names from peers), `AppHome` (data folder), `NodeKey` (identity file) |
 | `src/qml/` | UI: `Main.qml`, `PlayerView.qml`, `RoomPanel.qml`, `SettingsPage.qml`, theme and components |
 | `p2p/` | P2P core (Bare): rooms, invite codes, authentication, join approval, signed room ledger (`roomstate.js`) |
-| `tests/` | C++ unit tests |
+| `tests/` | C++ unit tests, and `watch_party.sh` (two app instances watching together) |
+| `scripts/` | macOS packaging: removing Qt add-ons that can't load, signing |
 | `idea.md` | Design, protocol and roadmap |
 
 ## Security notes
