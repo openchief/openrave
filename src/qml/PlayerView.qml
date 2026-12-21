@@ -56,7 +56,6 @@ FocusScope {
 
     MpvPlayer {
         id: player
-        objectName: "player" // found by the OPENRAVE_OPEN dev hook in main.cpp
         anchors.fill: parent // always visible: mpv needs our renderer to exist before a file opens
     }
 

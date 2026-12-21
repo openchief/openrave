@@ -30,7 +30,8 @@ int main()
     const auto inSync = Drift::decide(0.1, true);
     expect(!inSync.seek && near(inSync.speed, 1), "0.1 s: leave it");
     expect(Drift::decide(0.5, false).seek, "paused and 0.5 s off: seek, speed can't fix it");
-    expect(!Drift::decide(0.1, false).seek, "paused and 0.1 s off: leave it");
+    expect(Drift::decide(0.07, false).seek, "paused and 70 ms off: seek to the host's frame");
+    expect(!Drift::decide(0.02, false).seek, "paused and 20 ms off (under a frame): leave it");
 
     if (failures == 0)
         std::printf("PASS\n");

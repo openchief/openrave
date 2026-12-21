@@ -1,4 +1,7 @@
 #include "AppHome.h"
+#ifdef OPENRAVE_DEV_OVERRIDES
+#include "DevHooks.h"
+#endif
 
 #include <QDirIterator>
 #include <QFontDatabase>
@@ -42,25 +45,7 @@ int main(int argc, char *argv[])
     engine.loadFromModule("OpenRave", "Main");
 
 #ifdef OPENRAVE_DEV_OVERRIDES
-    // Dev aid (opt-in builds only): OPENRAVE_GRAB=<file.png> saves the window after it settles, then quits.
-    // Lets UI changes be checked without screen-recording permission.
-    // OPENRAVE_OPEN=<video> opens it in the player at startup and starts playing, for checking playback the same way.
-    if (const QString open = qEnvironmentVariable("OPENRAVE_OPEN"); !open.isEmpty()) {
-        const auto roots = engine.rootObjects();
-        if (auto *player = roots.isEmpty() ? nullptr : roots.first()->findChild<QObject *>(QStringLiteral("player"))) {
-            // After the first frame: mpv's video output needs the player's renderer, made when it is first drawn.
-            QTimer::singleShot(500, player, [player, open] { QMetaObject::invokeMethod(player, "load", Q_ARG(QUrl, QUrl::fromLocalFile(open))); });
-            QTimer::singleShot(1500, player, [player] { QMetaObject::invokeMethod(player, "setPaused", Q_ARG(bool, false)); });
-        }
-    }
-    if (const QString grab = qEnvironmentVariable("OPENRAVE_GRAB"); !grab.isEmpty()) {
-        QTimer::singleShot(3000, &app, [&engine, grab] {
-            const auto roots = engine.rootObjects();
-            auto *window = roots.isEmpty() ? nullptr : qobject_cast<QQuickWindow *>(roots.first());
-            const bool saved = window && window->grabWindow().save(grab);
-            QCoreApplication::exit(saved ? 0 : 1);
-        });
-    }
+    DevHooks::run(engine); // opt-in builds only: screenshots and scripted watch parties (DevHooks.h)
 #endif
 
     return app.exec();

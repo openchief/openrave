@@ -53,7 +53,11 @@ press play in the host's window.
 ```sh
 ctest --test-dir build      # C++ unit tests
 cd p2p && npm test          # P2P core, over the real public DHT (about a minute)
+tests/watch_party.sh        # two app instances watch together; checks they stay in step (dev build, ffmpeg, ~2 min)
 ```
+
+`watch_party.sh` needs a dev build, whose test hooks (`src/DevHooks.h`) are off in normal builds:
+`cmake -S . -B build-dev -G Ninja -DOPENRAVE_DEV_OVERRIDES=ON && cmake --build build-dev`.
 
 ## Release builds
 

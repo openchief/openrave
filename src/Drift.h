@@ -21,7 +21,7 @@ struct Step {
 inline Step decide(double drift, bool playing)
 {
     const double gap = std::abs(drift);
-    if (gap > (playing ? 1.0 : 0.15)) // paused, speeding up does nothing: jump to the host's frame
+    if (gap > (playing ? 1.0 : 0.04)) // paused, speeding up does nothing: jump to the host's frame (within a frame)
         return {true, 1.0};
     if (playing && gap > 0.15)
         return {false, drift > 0 ? 1.05 : 0.95};

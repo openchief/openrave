@@ -78,7 +78,9 @@ void SyncController::setPlayer(MpvPlayer *player)
 
 bool SyncController::inRoom() const
 {
-    return m_bridge && m_bridge->state() == QLatin1String("inRoom");
+    // A guest is in once the room state names it, a few seconds before its own DHT announcements finish ("joined").
+    return m_bridge && (m_bridge->state() == QLatin1String("inRoom")
+                        || (m_bridge->state() == QLatin1String("joining") && !m_bridge->myId().isEmpty()));
 }
 
 bool SyncController::leading() const
@@ -211,7 +213,8 @@ void SyncController::follow()
     if (t < m_settleUntil)
         return;
     const double target = Drift::target(playing, m_remote.value("position").toDouble(),
-                                        m_remote.value("at").toInteger(), t, rate);
+                                        // a double: the clock offset makes it fractional, and toInteger() gives 0 then
+                                        qint64(m_remote.value("at").toDouble()), t, rate);
     const Drift::Step step = Drift::decide(target - m_player->position(), playing);
     if (step.seek) {
         m_player->seek(target);
