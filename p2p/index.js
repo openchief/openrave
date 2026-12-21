@@ -37,6 +37,9 @@ const ENTER_TIMEOUT = 30000 // for the DHT to confirm our room and invite announ
 const SUCCESSION_STEP = 5000 // the n-th member in line waits n steps before taking over from a host that left
 const HERE_INTERVAL = 30000 // the host answers a wrong takeover at most this often (answerTakeover)
 const CLAIMS_REPORTED = 3 // wrong takeovers by one member before the host is told
+const ALONE_WINDOW = 10 * 60000 // a host that lost every link this recently accepts a takeover rather than fight it
+const SECRET_SETTLE = 1500 // guest: after the first secret, wait this long for every member's proof (decideJoin)
+const DENY_GRACE = 15000 // guest: after a decline, how long the other members still have to let us in
 const AUTH_NS = b4a.from('openrave/room-auth/v1')
 const ROOM_KEY_NS = b4a.from('openrave/room-key/v1')
 const HEX64 = /^[0-9a-f]{64}$/
@@ -55,6 +58,7 @@ let myName = '' // our display name, sent in every first line
 let chain = [] // the signed room state (roomstate.js); view is its replayed result
 let view = null
 let successionTimer = null
+let aloneAt = 0 // when our last member link dropped (adopt: a host that was cut off steps down for a fair takeover)
 
 const emit = (msg) => process.stdout.write(JSON.stringify(msg) + '\n')
 const withTimeout = (promise, ms, what) => Promise.race([
@@ -67,7 +71,8 @@ const hex = (buf) => b4a.toString(buf, 'hex')
 
 // Splits a byte stream into JSON objects, one per line. Drops bad or oversized lines.
 // Buffers bytes, not text, so a multi-byte character split across chunks decodes intact.
-function onLines (stream, cb, onOversize = () => {}) {
+// Nothing a line contains may throw out of here (that would end the process): onThrow decides what happens instead.
+function onLines (stream, cb, onOversize = () => {}, onThrow = (err) => emit({ type: 'error', message: err.message })) {
   let buf = b4a.alloc(0)
   let skipping = false // inside an oversized line: drop bytes until its newline, so its tail isn't parsed as a line
   stream.on('data', (chunk) => {
@@ -86,7 +91,8 @@ function onLines (stream, cb, onOversize = () => {}) {
       if (!line.trim()) continue
       let msg
       try { msg = JSON.parse(line) } catch { continue }
-      if (msg && typeof msg === 'object') cb(msg)
+      if (!msg || typeof msg !== 'object') continue
+      try { cb(msg) } catch (err) { onThrow(err) }
     }
     if (buf.length > MAX_LINE) {
       buf = b4a.alloc(0)
@@ -113,15 +119,32 @@ function validProof (conn, auth, key = roomSecret) {
 // its chain shows the other members that the host added it (needed in host-only rooms).
 const hello = (conn, withChain = false) => ({ auth: hex(proof(conn.handshakeHash, conn.isInitiator)), name: myName, ...(withChain ? { chain } : {}) })
 
-// Guest side: whether to believe a {secret}. The sender must have proved that same secret on its {auth} line,
-// and if other members we asked already sent their proofs, at least one must agree. This stops a fake room
-// that only knows the (brute-forceable) code from out-racing the real one once any real member has spoken.
+// Guest side: which secret to believe, once the members we reached have had SECRET_SETTLE to speak. A secret is
+// taken only if *every* member that sent a proof proved that same secret: two rooms answering one code means one
+// of them is fake (the code is brute-forceable), and we can't tell which, so we refuse rather than guess.
 // shortcut: a fake room that is the only one we reached still wins; idea.md §6.1b PAKE replaces this in Phase 3
-function trustSecret (sender, secret) {
-  const vouches = (c) => validProof(c, c.theirAuth, secret)
-  if (!vouches(sender)) return false
-  const others = [...asking].filter((c) => c !== sender && c.theirAuth)
-  return others.length === 0 || others.some(vouches)
+function decideJoin () {
+  if (!guest || roomSecret) return
+  guest.settle = null
+  const offers = [...asking].filter((c) => c.offer)
+  if (!offers.length) return
+  const proven = [...asking].filter((c) => c.theirAuth !== null)
+  const agreed = (c) => {
+    const s = b4a.from(c.offer.secret, 'hex')
+    return validProof(c, c.theirAuth, s) && proven.every((p) => validProof(p, p.theirAuth, s))
+  }
+  const pick = offers.find(agreed)
+  if (!pick) return stopLooking('two different rooms answered this code, so one may be fake; ask for a new code')
+  if (!adopt(pick.offer.chain, pick)) return stopLooking('the room sent an invalid room state') // must check out too
+  clearTimeout(guest.denyTimer) // let in after all
+  asking.delete(pick)
+  pick.admit()
+  const code = guest.code
+  const entered = enterRoom(pick.offer.secret, code) // sets roomSecret before its first await
+  for (const other of [...asking]) other.upgrade()
+  entered.then(
+    (topic) => emit({ type: 'joined', code, topic }),
+    (err) => emit({ type: 'error', message: 'could not enter the room: ' + err.message }))
 }
 
 // Our room key: the same seed and code always give the same key, so the room knows us when we come back;
@@ -192,12 +215,14 @@ function onConnection (conn, info) {
       // The name comes from this link's first line, not the message, so a member can't post as someone else.
       if ('data' in msg) emit({ type: 'message', from: id, name, data: msg.data })
       // Signatures are checked in adopt (roomstate.replay); a chain that fails can't come from an honest member.
-      if ('chain' in msg && !adopt(msg.chain, conn)) return misbehaved(conn, 'sent a forged room state')
-      // Only the host moves the room, and only on its own (Noise-authenticated) link.
-      if ('rekey' in msg) {
-        if (!view || id !== view.host) return misbehaved(conn, 'sent a host command without being host')
-        if (typeof msg.rekey === 'string' && HEX64.test(msg.rekey)) moveRoom(msg.rekey)
+      if ('chain' in msg) {
+        const ok = adopt(msg.chain, conn)
+        conn.synced = true // from now on, anything this member signs was signed while linked to us
+        if (!ok) return misbehaved(conn, 'sent a forged room state')
       }
+      // Only the host moves the room, and only on its own (Noise-authenticated) link. Not misbehaviour otherwise:
+      // right after a takeover two sides can briefly disagree on who is host.
+      if ('rekey' in msg && view && id === view.host && typeof msg.rekey === 'string' && HEX64.test(msg.rekey)) moveRoom(msg.rekey)
       return
     }
     // Capped so a peer can't push huge strings through; members send theirs on the {auth} line.
@@ -210,21 +235,20 @@ function onConnection (conn, info) {
       }
       if (typeof msg.secret === 'string' && HEX64.test(msg.secret)) {
         if (roomSecret || !guest) return conn.destroy() // already let in elsewhere, or we gave up (e.g. declined)
-        if (!trustSecret(conn, b4a.from(msg.secret, 'hex'))) return conn.destroy()
-        if (!adopt(msg.chain, conn)) return conn.destroy() // its signed room state must check out too
-        asking.delete(conn)
-        conn.admit()
-        const code = guest.code
-        const entered = enterRoom(msg.secret, code) // sets roomSecret before its first await
-        for (const other of [...asking]) other.upgrade()
-        return entered.then(
-          (topic) => emit({ type: 'joined', code, topic }),
-          (err) => emit({ type: 'error', message: 'could not enter the room: ' + err.message }))
+        conn.offer = { secret: msg.secret, chain: msg.chain }
+        // Give the other members' proofs a moment to arrive, so a fake room can't win just by answering first.
+        if (!guest.settle) guest.settle = setTimeout(decideJoin, SECRET_SETTLE)
+        return
       }
       if (msg.denied) {
+        // Anyone who knows the code can send this, unproven: it ends only this member's answer. The others still
+        // get a short while to let us in before we report the decline.
         state = 'done'
+        asking.delete(conn)
         conn.destroy()
-        return stopLooking('your request to join was declined')
+        guest.declined = true
+        if (asking.size === 0) return stopLooking('your request to join was declined')
+        if (!guest.denyTimer) guest.denyTimer = setTimeout(() => stopLooking('your request to join was declined'), DENY_GRACE)
       }
       return
     }
@@ -251,7 +275,7 @@ function onConnection (conn, info) {
       return
     }
     conn.destroy()
-  })
+  }, undefined, () => conn.destroy()) // a line that makes us throw ends that peer's link, never the process
 
   conn.on('close', () => {
     clearTimeout(timer)
@@ -263,15 +287,17 @@ function onConnection (conn, info) {
       asking.delete(conn)
       if (asking.size === 0 && guest) {
         // Others in the room may still be found: only give up once the find window is over.
+        const why = guest.declined ? 'your request to join was declined' : 'nobody in the room answered'
         const left = guest.deadline - Date.now()
-        if (left <= 0) stopLooking('nobody in the room answered')
-        else guest.timer = setTimeout(() => stopLooking('nobody in the room answered'), left)
+        if (left <= 0 || guest.declined) stopLooking(why)
+        else guest.timer = setTimeout(() => stopLooking(why), left)
       }
       return
     }
     if (state !== 'member' || peers.get(id) !== conn) return // never admitted, or replaced by a newer connection
     peers.delete(id)
     emit({ type: 'peer-left', id, name })
+    if (peers.size === 0) aloneAt = Date.now() // nobody could reach us: a takeover from now on is fair (adopt)
     if (view && id === view.host) scheduleSuccession()
   })
 }
@@ -283,7 +309,10 @@ function welcome (conn, theirChain) {
     return false
   }
   if (view.banned.includes(conn.peerId)) return false
-  return view.opts.invite === 'all' || view.members.includes(conn.peerId)
+  if (view.members.includes(conn.peerId)) return true
+  // Proving the secret is enough in an invite-'all' room, but not once the member list is full: otherwise someone
+  // holding the secret could bring in keys without end.
+  return view.opts.invite === 'all' && view.members.length < roomstate.MAX_MEMBERS
 }
 
 function letIn (conn) {
@@ -305,6 +334,12 @@ function commit ({ chain: next, state }) {
 function adopt (theirs, from) {
   const r = roomstate.choose(chain, theirs)
   if (!r) return false
+  if (r.equivocation) { // a host signed two versions of the room; whoever relayed it may be innocent
+    const x = r.equivocation
+    emit({ type: 'error', message: 'member ' + x.slice(0, 12) + ' signed two different versions of the room' })
+    if (view && x !== view.host && peers.has(x)) misbehaved(peers.get(x), 'signed two different versions of the room')
+    return true
+  }
   if (!r.wins) {
     if (r.d < chain.length) send(from, { chain })
     return true
@@ -312,11 +347,20 @@ function adopt (theirs, from) {
   for (let i = Math.max(r.d, 1); i < r.chain.length; i++) {
     if (r.chain[i].op !== 'succeed') continue
     const old = r.states[i - 1].host
-    if (old === me) {
-      answerTakeover(r.chain[i].by)
+    const claimant = r.chain[i].by
+    // A takeover of us: only a question while our own chain still says we're host (a rejoining ex-host has none).
+    if (old === me && view && view.host === me) {
+      if (Date.now() - aloneAt < ALONE_WINDOW) break // we lost every link a moment ago: the claim is fair, step down
+      if (from && from.peerId === claimant && from.synced) { // signed while linked to us: it could see we're here
+        misbehaved(from, 'claimed to be host while the host was there')
+        return true
+      }
+      answerTakeover(claimant)
       return true
     }
-    if (peers.has(old)) { // we can still see that host: not our call to replace it, but let it know
+    // Another host we can still see: not our call to replace it, so let it answer. If the host itself sends the
+    // chain, though, it has stepped down.
+    if (old !== me && peers.has(old) && !(from && from.peerId === old)) {
       send(peers.get(old), { chain: r.chain })
       return true
     }
@@ -329,14 +373,14 @@ function adopt (theirs, from) {
   return true
 }
 
-// Someone claimed our host role while we're still here. Our 'here' entry wins the fork, but every answer is a
-// permanent entry, so a rogue member claiming over and over could fill the room state (roomstate MAX_OPS).
-// A member linked to us has no honest reason to claim (it can see us): ignore it. Others get at most one answer
-// per HERE_INTERVAL; the rest are settled by our next entry anyway. Repeat claimers are reported to the host.
+// Someone claimed our host role while we were still around for others (we never lost every link). Our 'here' entry
+// wins the fork while the takeover is still its chain's tip, but every answer is a permanent entry, so a rogue
+// member claiming over and over could fill the room state: at most one answer per HERE_INTERVAL, and repeat
+// claimers are reported to the host. (A claimant that was linked to us the whole time is handled in adopt.)
 let lastHere = 0
 const claims = new Map() // member key -> claims we answered
 function answerTakeover (claimant) {
-  if (peers.has(claimant) || Date.now() - lastHere < HERE_INTERVAL) return
+  if (Date.now() - lastHere < HERE_INTERVAL) return
   lastHere = Date.now()
   try { commit(roomstate.append(chain, keyPair, 'here')) } catch { return }
   const n = (claims.get(claimant) || 0) + 1
@@ -359,10 +403,13 @@ function changed (before) {
 }
 
 // Host: members let in by someone else (invite 'all') join the signed list, so the room knows them if they come back.
+// Never throws: it runs while handling a peer's line, and a full room must not take the host down.
 function reconcile () {
   if (!view || view.host !== me || view.closed) return
   for (const id of peers.keys()) {
-    if (!view.members.includes(id) && !view.banned.includes(id)) commit(roomstate.append(chain, keyPair, 'add', id))
+    if (view.members.includes(id) || view.banned.includes(id)) continue
+    if (view.members.length >= roomstate.MAX_MEMBERS) return // welcome stops new ones; these stay unlisted guests
+    try { commit(roomstate.append(chain, keyPair, 'add', id)) } catch { return }
   }
 }
 
@@ -458,9 +505,11 @@ async function create (name, opts) {
 // Guest gives up on an invite code: stop looking, drop every open request, and let the app try again.
 function stopLooking (message) {
   if (!guest) return
-  const { topic, timer } = guest
+  const { topic, timer, settle, denyTimer } = guest
   guest = null
   clearTimeout(timer)
+  clearTimeout(settle)
+  clearTimeout(denyTimer)
   swarm.leave(topic).catch(() => {})
   for (const conn of [...asking]) conn.destroy() // their join dialogs close too
   asking.clear()
@@ -485,6 +534,9 @@ function join (input, name) {
 function approve (id, allow) {
   const conn = pending.get(String(id))
   if (!conn) throw new Error('that join request is gone')
+  if (allow && !view.members.includes(conn.peerId) && view.members.length >= roomstate.MAX_MEMBERS) {
+    throw new Error('the room is full')
+  }
   if (allow && view.host === me) {
     if (!view.members.includes(conn.peerId)) commit(roomstate.append(chain, keyPair, 'add', conn.peerId))
   } else if (allow && view.opts.invite === 'host') {

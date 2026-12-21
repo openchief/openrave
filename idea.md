@@ -135,7 +135,10 @@ denied:   guest closes every link; every member's dialog closes
 ```
 
 - **Why the guest reuses its links:** Hyperswarm keeps one link per peer, so the link a guest used to ask a member must become its member link; a second connection would not open.
-- **Any member can decline**, and a decline ends the request for everyone.
+- **Any member can decline.** A decline is unproven (anyone who knows the code could send one), so it ends only that
+  member's answer: the others get 15 s more to let the guest in before the guest reports the decline.
+- **Two rooms answering one code:** after the first secret arrives, the guest waits 1.5 s for every member's proof, and
+  joins only if all of them proved that same secret. Otherwise one room is fake and the guest refuses, saying so.
 
 > **Why approval, not just the code?** DHT nodes see the invite topic, and 33 bits can be brute-forced offline from an observed announce in minutes. So the code is a **locator, not a password**: finding the room only earns a join request, and nothing secret is sent until someone in the room clicks Allow.
 
@@ -161,7 +164,7 @@ Make the code itself prove the guest is the invited friend, so approval becomes 
 | `approve` | always on, shared | **Built.** Every member gets "Someone wants to join. Allow?"; the first answer counts and the others' dialogs close. Host-only option and auto-admit of known members: built (§6.6). |
 | Approval timeout | 120 s | **Built.** An unanswered request is dropped. |
 | Find-room timeout | 60 s | **Built.** Guest gives up with "no room found for that code" and can retry. |
-| `done` flag | — | **Built.** Guest accepts the first member that sends a secret and upgrades its other links to member links. |
+| `done` flag | — | **Built.** Guest takes a secret that every member's proof agrees with (see above) and upgrades its other links to member links. |
 | `maxGuests` | 8 | Planned. Multi-use code for group parties (today the code stays open while anyone is in the room). |
 | `maxFailures` | 3 | Planned with PAKE. Too many wrong attempts → code closed, room warned. |
 | `ttl` | 15 min | Planned. Code expires; members stop announcing. |
@@ -222,16 +225,21 @@ prev  = BLAKE2b(previous entry ‖ its sig)
 |---|---|
 | `opts.invite` | `"all"` (any member approves joins) or `"host"` (only the host) |
 | `opts.media` | `"host"` (only the host controls playback) or `"all"` |
-| `members` | Member keys in join order, host first. Doubles as the auto-admit list and the succession order |
+| `members` | Member keys in join order, host first. Doubles as the auto-admit list and the succession order. At most 64 (`MAX_MEMBERS`): adds alone can never use up the entries removal and closing need, and a full room admits no new unlisted members |
 | `banned` | Kicked keys: refused even with a valid proof or an approval, and firewalled by Hyperswarm |
 
 - **Options are fixed at creation** (only `create` carries `opts`). Create form defaults: invite `"all"`, media `"host"`.
 - **Only the host signs**, except `succeed`. A member that approves a guest (invite `"all"`) sends the secret; the host
   appends the guest when the guest proves the secret on its link.
-- **Spread:** the whole chain rides on every member's first line (`{auth, name, chain}`), with `{secret}`, and in a
-  `{chain}` line after every change; members pass a newer chain on. At most 256 entries, so it fits one 256 KiB line.
-- **Choosing between two chains:** a valid chain that extends ours wins. If they fork, the entry at the fork that the
-  host of that moment signed wins; between two takeovers, the member earlier in the list; otherwise the lower signature.
+- **Spread:** the whole chain goes to a member once it has proved the secret (never to an unproven peer), with
+  `{secret}`, and in a `{chain}` line after every change; members pass a newer chain on. At most 256 entries, so it
+  fits one 256 KiB line. Every field is type-checked before any crypto runs, and a line that still makes the sidecar
+  throw only closes that peer's link.
+- **Choosing between two chains:** a valid chain that extends ours wins. If they fork, at the first difference:
+  - two entries by the host of that moment: the host equivocated. The one seen first stays (so a key that once held
+    the role can't rewrite the room from there) and the equivocating key is reported;
+  - the host's entry against a takeover: the host wins only while the takeover is still the tip of its chain;
+  - two takeovers: the member earlier in the list, then the lower signature.
 
 #### Host powers
 
@@ -247,9 +255,12 @@ prev  = BLAKE2b(previous entry ‖ its sig)
 
 - When the host's link drops, the *n*-th member in line (members in order, skipping the host) waits `n × 5 s`; if no
   takeover has arrived and the host isn't back, it appends `succeed`. Others accept it unless they can still see the old
-  host. An old host that is still around answers with `here`, which wins the fork.
+  host (then they pass it to the host to answer), or unless the old host itself sends it (it stepped down).
+- **The old host's answer:** if it lost every link in the last 10 minutes, the claim is fair: it steps down. If the
+  claimant signed it over a link to the host that was already up, the claimant could see the host: misbehaviour. Otherwise
+  the host answers with `here` (at most once per 30 s; repeat claimers are reported to it).
 - **Forks** (e.g. the room split in two): resolved by the rule above; the losing side adopts the winner's chain.
-- **A returning ex-host** is a normal member; succession never moves backwards.
+- **A returning ex-host** (rejoining with an empty chain) simply adopts the room's chain and is a normal member.
 
 #### Rejoin
 
@@ -264,12 +275,12 @@ prev  = BLAKE2b(previous entry ‖ its sig)
   allows, so they stay verifiable when relayed by other members.
 - **Host commands sent directly** (`{rekey}` today; playback commands in Phase 1) are accepted only on the host's own
   link. Phase 1 commands that must travel through other members get signed envelopes like room-state entries.
-- **Misbehaviour:** a member that sends a room state whose signatures fail (or for another room), or a host command
-  while it isn't host, can't be honest. The host removes and bans it; other members (who can't sign a removal) drop
-  the link. Either way the app is told which member it was. A wrong proof of the secret is *not* treated this way: an
-  honest peer can hold the old secret right after a kick.
-- **The host's own takeover defence:** claims from members linked to the host are ignored, others get at most one
-  `here` per 30 s, and repeat claimers are reported to the host.
+- **Misbehaviour:** a member that sends a room state whose signatures or field types fail (or for another room),
+  claims the host role over a link to the host that was already up, or signs two versions of the room as host, can't
+  be honest. The host removes and bans it; other members (who can't sign a removal) drop the link. Either way the app
+  is told which member it was. Not treated this way: a wrong proof of the secret (an honest peer can hold the old
+  secret right after a kick) and a `{rekey}` from a non-host (two sides can briefly disagree on who is host); both are
+  just ignored.
 
 #### Limits
 

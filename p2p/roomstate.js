@@ -11,6 +11,9 @@ const NS = b4a.from('openrave/room-state/v1')
 const HEX64 = /^[0-9a-f]{64}$/
 const HEX128 = /^[0-9a-f]{128}$/
 const MAX_OPS = 256 // a whole chain stays well under one 256 KiB line
+// Members are capped well below MAX_OPS, so adds alone (which anyone holding the secret can cause in an invite-'all'
+// room) can never use up the entries that removal, hand-over, takeover and closing need.
+const MAX_MEMBERS = 64
 const INVITE = ['all', 'host']
 const MEDIA = ['host', 'all']
 
@@ -36,8 +39,12 @@ function sign (fields, keyPair) {
 
 // The state after entry e, given the state before it (null for the first entry), or null if e is not allowed there.
 function apply (s, e, i, prev) {
-  if (!e || typeof e !== 'object' || e.i !== i || !HEX64.test(e.room) || !HEX64.test(e.by) || !HEX128.test(e.sig)) return null
-  if (e.key !== null && !HEX64.test(e.key)) return null
+  // Strings only: a regex test coerces its argument, so ['<hex>'] would pass and then break the crypto calls.
+  const hexOf = (re, v) => typeof v === 'string' && re.test(v)
+  if (!e || typeof e !== 'object' || e.i !== i || typeof e.op !== 'string' || typeof e.prev !== 'string') return null
+  if (!hexOf(HEX64, e.room) || !hexOf(HEX64, e.by) || !hexOf(HEX128, e.sig)) return null
+  if (e.key !== null && !hexOf(HEX64, e.key)) return null
+  if (e.opts !== null && (typeof e.opts !== 'object' || Array.isArray(e.opts))) return null
   if (e.prev !== (prev ? digest(prev) : '')) return null
   if (!sodium.crypto_sign_verify_detached(b4a.from(e.sig, 'hex'), b4a.concat([NS, encode(e)]), b4a.from(e.by, 'hex'))) return null
 
@@ -52,6 +59,7 @@ function apply (s, e, i, prev) {
   switch (e.op) {
     case 'add':
       if (!byHost || e.key === null || s.members.includes(e.key) || s.banned.includes(e.key)) return null
+      if (s.members.length >= MAX_MEMBERS) return null
       return { ...s, members: [...s.members, e.key] }
     case 'kick':
       if (!byHost || !member) return null
@@ -109,8 +117,12 @@ const clean = (chain) => chain.map((e) => ({
 // Compares a peer's chain with ours. Returns null if theirs is invalid or for another room; otherwise
 // { wins, d, chain, states }: d is where the chains first differ, wins says whether to take theirs, and chain
 // (cleaned) and states are theirs.
-// Fork rule: at the first difference, an op by the host of that moment beats a takeover; between two takeovers,
-// the member earlier in the list wins; anything else is settled by the lower signature.
+// Fork rule, at the first difference d (both entries are valid there; only the host's ops and takeovers can be):
+// - two entries by the host of that moment: the host equivocated. Keep ours (the one seen first), so a key that once
+//   held the role can't rewrite the room from that point; `equivocation` names the key.
+// - the host's entry against a takeover: the host wins only while the takeover is still its chain's tip; once the
+//   new host has built on it, the takeover stands.
+// - two takeovers: the member earlier in the list wins, then the lower signature.
 function choose (mine, theirs) {
   const states = replay(theirs)
   if (!states) return null
@@ -121,10 +133,17 @@ function choose (mine, theirs) {
   if (d === theirs.length) return { wins: false, d, chain: theirs, states }
   if (d === mine.length) return { wins: true, d, chain: theirs, states }
   const before = states[d - 1]
-  const rank = (e) => e.by === before.host ? -1 : before.members.indexOf(e.by)
-  const a = rank(mine[d])
-  const b = rank(theirs[d])
-  return { wins: b < a || (b === a && theirs[d].sig < mine[d].sig), d, chain: theirs, states }
+  const a = mine[d]
+  const b = theirs[d]
+  const byHost = (e) => e.by === before.host
+  if (byHost(a) && byHost(b)) return { wins: false, d, chain: theirs, states, equivocation: a.by }
+  if (byHost(a) || byHost(b)) {
+    const takeoverIsTip = byHost(a) ? d === theirs.length - 1 : d === mine.length - 1
+    return { wins: byHost(b) ? takeoverIsTip : !takeoverIsTip, d, chain: theirs, states }
+  }
+  const ia = before.members.indexOf(a.by)
+  const ib = before.members.indexOf(b.by)
+  return { wins: ib < ia || (ib === ia && b.sig < a.sig), d, chain: theirs, states }
 }
 
-module.exports = { create, append, replay, choose }
+module.exports = { create, append, replay, choose, MAX_MEMBERS }

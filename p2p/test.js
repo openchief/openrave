@@ -7,6 +7,7 @@ const Hyperswarm = require('hyperswarm')
 const process = require('process')
 const invite = require('./invite.js')
 const roomstate = require('./roomstate.js')
+const sodium = require('sodium-universal')
 
 // seed: the identity the app would read from node_priv_key.json; the same seed rejoins as the same member.
 function sidecar (name, seed = b4a.toString(crypto.randomBytes(32), 'hex')) {
@@ -68,6 +69,26 @@ function ledger () {
   const closed = roomstate.append(c, kH, 'close').chain
   assert(throws(() => roomstate.append(closed, kH, 'add', hx(crypto.keyPair()))), 'an op after close')
   assert(roomstate.choose(c, roomstate.create(kH, { invite: 'all', media: 'host' })) === null, 'another room mixed in')
+
+  // Wrong types are refused, not thrown on: an array passes a regex test but breaks the signature check.
+  assert(roomstate.replay([{ ...c[0], sig: [c[0].sig] }]) === null, 'array signature accepted or thrown')
+  assert(roomstate.replay([{ ...c[0], by: [c[0].by] }]) === null, 'array key accepted or thrown')
+
+  // The host signing two versions of one entry (e.g. un-doing a hand-over): whichever was seen first stays.
+  const handed = roomstate.append(c, kH, 'handover', hx(kA)).chain
+  const undone = roomstate.append(c, kH, 'add', hx(crypto.keyPair())).chain
+  const eq = roomstate.choose(handed, undone)
+  assert(!eq.wins && eq.equivocation === hx(kH) && !roomstate.choose(undone, handed).wins, 'host equivocation')
+
+  // The old host's answer beats a takeover only while nothing is built on it yet.
+  const builtOn = roomstate.append(byA, kA, 'here').chain
+  assert(!roomstate.choose(builtOn, here).wins && roomstate.choose(here, builtOn).wins, 'old host undid a built-on takeover')
+
+  // Members are capped, so adds can't use up the entries removal and closing need.
+  let full = roomstate.create(kH, { invite: 'all', media: 'host' })
+  for (let i = 1; i < roomstate.MAX_MEMBERS; i++) full = roomstate.append(full, kH, 'add', hx(crypto.keyPair())).chain
+  assert(throws(() => roomstate.append(full, kH, 'add', hx(crypto.keyPair()))), 'member cap not enforced')
+  assert(!throws(() => roomstate.append(full, kH, 'close')), 'a full member list blocked closing')
   console.log('ledger checks pass')
 }
 
@@ -130,6 +151,13 @@ async function hostControl () {
   for (const m of await took) assert(m.host === hostId, 'the next in line did not take over')
   console.log('hand-over and succession work')
 
+  // B was host and was taken over from; it comes back with the same identity: it gets in as a member.
+  const b3 = sidecar('b3', b.seed)
+  b3.send({ type: 'join', code: made.code, name: 'B' })
+  const [, b3room] = await Promise.all([b3.next('joined'), b3.next('room')])
+  assert(b3room.host === hostId && b3room.me === bId, 'a taken-over host could not rejoin as a member')
+  console.log('a taken-over host rejoined as a member')
+
   // A rogue member: let in properly, then it sends a tampered room state. The host removes it and says why.
   const rogue = new Hyperswarm()
   const rogueOut = new Promise((resolve) => {
@@ -143,9 +171,9 @@ async function hostControl () {
           const msg = JSON.parse(buf.slice(0, i))
           buf = buf.slice(i + 1)
           if (msg.auth && !msg.chain) conn.write(JSON.stringify({ invite: 1, name: 'Rogue' }) + '\n')
-          if (msg.secret) { // we're in: now lie about the room
+          if (msg.secret) { // we're in: now send a room state shaped to crash the parser (a signature as an array)
             const forged = msg.chain.map((e) => ({ ...e }))
-            forged[forged.length - 1].key = b4a.toString(crypto.randomBytes(32), 'hex')
+            forged[forged.length - 1].sig = [forged[forged.length - 1].sig]
             conn.write(JSON.stringify({ chain: forged }) + '\n')
           }
         }
@@ -163,16 +191,46 @@ async function hostControl () {
   await rogue.destroy()
   console.log('a member sending a forged room state was removed')
 
+  // A fake room answers the same code with its own secret, next to the real members: the guest must refuse.
+  // (It answers 3 s late only so the real members' proofs are surely in; the guest waits for them either way.)
+  const fakeSecret = crypto.randomBytes(32)
+  const fake = new Hyperswarm()
+  const authNs = b4a.from('openrave/room-auth/v1')
+  fake.on('connection', (conn) => {
+    conn.on('error', () => {})
+    const auth = b4a.alloc(32)
+    sodium.crypto_generichash(auth, b4a.concat([authNs, conn.handshakeHash, b4a.from([conn.isInitiator ? 1 : 0])]), fakeSecret)
+    conn.write(JSON.stringify({ auth: b4a.toString(auth, 'hex'), name: 'Fake' }) + '\n')
+    conn.once('data', () => setTimeout(() => {
+      const fakeChain = roomstate.create(fake.keyPair, { invite: 'all', media: 'host' })
+      conn.write(JSON.stringify({ secret: b4a.toString(fakeSecret, 'hex'), chain: fakeChain }) + '\n')
+    }, 3000))
+  })
+  await fake.join(invite.topic(made.code), { server: true, client: false }).flushed()
+  const g = sidecar('g')
+  g.send({ type: 'join', code: made.code, name: 'Guest' })
+  const refused = await g.next('error')
+  assert(refused.message.includes('two different rooms'), 'guest joined despite a second room: ' + refused.message)
+  await fake.destroy()
+  g.kill()
+  console.log('a guest refused a code answered by two rooms')
+
   const ended = c.next('closed')
   h.send({ type: 'end' })
   assert((await ended).reason === 'ended', 'ending the room not seen')
   console.log('end room works')
   h.kill()
   c.kill()
+  b3.kill()
 }
 
 async function main () {
   ledger()
+  if (process.argv.includes('--offline')) { // quick run: ledger checks only, no DHT
+    console.log('PASS (offline)')
+    clearTimeout(timer)
+    return
+  }
   // Codes: 3 known words, normalized; anything else rejected.
   const code = invite.generate()
   assert(/^[a-z]+-[a-z]+-[a-z]+$/.test(code), 'bad generated code ' + code)

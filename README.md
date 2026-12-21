@@ -9,8 +9,8 @@ Watch together with friends, peer to peer. No accounts, no servers: rooms are fo
 
 ## Features
 
-- **Rooms with invite codes.** Create a room and share a 3-word code. Anyone in the room can approve a join request;
-  the first answer counts.
+- **Rooms with invite codes.** Create a room and share a 3-word code. Anyone in the room can approve a join request
+  (or only the host, if the room was created that way); the first to allow it lets them in.
 - **Encrypted and authenticated.** Every link is Noise-encrypted, and every member proves they know the room secret.
 - **Host control.** Each install has its own key, and each room gets a key derived from it, so nobody can pass as
   another member. The host signs the room's rules: who may let people in, who may control playback (from the

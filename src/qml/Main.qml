@@ -274,7 +274,7 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 text: approveDialog.current === null ? ""
                       : (p2p.inviteAll
-                         ? qsTr("Someone calling themselves %1 wants to join. The name is their own claim: check the key with them if unsure. Everyone in the room gets this request and the first answer counts.")
+                         ? qsTr("Someone calling themselves %1 wants to join. The name is their own claim: check the key with them if unsure. Everyone in the room gets this request; whoever allows it first lets them in.")
                          : qsTr("Someone calling themselves %1 wants to join. The name is their own claim: check the key with them if unsure. Only you, the host, get this request.")).arg(approveDialog.current.label)
                 color: Theme.textSecondary
                 wrapMode: Text.Wrap
