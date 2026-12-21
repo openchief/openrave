@@ -32,6 +32,8 @@ Item {
                 panel.error = "" // a new room, or back to the start: old errors no longer apply
             if (panel.bridge.state === "idle")
                 chatField.clear() // don't carry a draft into the next room
+            if (panel.bridge.state !== "inRoom")
+                roomMenu.close()
             chatView.following = true // each room starts at its newest message
         }
     }
@@ -51,6 +53,107 @@ Item {
                 elide: Label.ElideRight
             }
             // Round icon buttons like the header's; the title above fills the space before them.
+            IconButton {
+                id: roomMenuButton
+                visible: panel.inRoom
+                large: true
+                icon.source: "icons/gear-six.svg" // Phosphor "gear-six" (regular); the header's plain gear is app settings
+                Accessible.name: qsTr("Room settings")
+                ToolTip.visible: hovered && !roomMenu.visible
+                ToolTip.text: qsTr("Room settings")
+                checked: roomMenu.visible
+                onClicked: roomMenu.visible ? roomMenu.close() : roomMenu.open()
+
+                // Who's here (everyone sees it) and what you can do; member actions for the host only.
+                Popup {
+                    id: roomMenu
+                    x: roomMenuButton.width - width
+                    y: roomMenuButton.height + 8
+                    width: 300
+                    padding: 16
+                    focus: true // Esc closes it
+                    background: Rectangle {
+                        color: Theme.surface
+                        radius: Theme.radiusTile
+                        border.width: 1
+                        border.color: Theme.divider
+                    }
+
+                    contentItem: ColumnLayout {
+                        spacing: 12
+
+                        Label {
+                            text: qsTr("People here")
+                            color: Theme.textPrimary
+                            font.weight: Font.DemiBold
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            text: panel.bridge.isHost ? qsTr("You · host") : qsTr("You")
+                            color: Theme.textSecondary
+                        }
+                        Repeater {
+                            model: roomMenu.visible ? panel.bridge.peers : []
+                            delegate: RowLayout {
+                                id: member
+                                required property var modelData
+                                Layout.fillWidth: true
+                                spacing: 8
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: member.modelData.host ? qsTr("%1 · host").arg(member.modelData.label) : member.modelData.label
+                                    color: Theme.textSecondary
+                                    elide: Text.ElideRight
+                                    textFormat: Text.PlainText
+                                }
+                                IconButton {
+                                    visible: panel.bridge.isHost
+                                    icon.source: "icons/user-switch.svg"
+                                    Accessible.name: qsTr("Make %1 the host").arg(member.modelData.label)
+                                    ToolTip.visible: hovered
+                                    ToolTip.text: qsTr("Make host")
+                                    onClicked: panel.bridge.makeHost(member.modelData.id)
+                                }
+                                IconButton {
+                                    visible: panel.bridge.isHost
+                                    icon.source: "icons/user-circle-minus.svg"
+                                    icon.color: Theme.danger
+                                    Accessible.name: qsTr("Remove %1 from the room").arg(member.modelData.label)
+                                    ToolTip.visible: hovered
+                                    ToolTip.text: qsTr("Remove from the room")
+                                    onClicked: panel.bridge.kick(member.modelData.id)
+                                }
+                            }
+                        }
+                        Label {
+                            visible: panel.bridge.peerCount === 0
+                            text: qsTr("Nobody else yet")
+                            color: Theme.textTertiary
+                            font.pixelSize: Theme.fontSmall
+                        }
+
+                        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.divider }
+
+                        FlatButton {
+                            Layout.fillWidth: true
+                            text: qsTr("Exit room")
+                            onClicked: {
+                                roomMenu.close()
+                                panel.bridge.leave()
+                            }
+                        }
+                        FlatButton {
+                            visible: panel.bridge.isHost
+                            Layout.fillWidth: true
+                            text: qsTr("End room for everyone")
+                            onClicked: {
+                                roomMenu.close()
+                                panel.bridge.endRoom()
+                            }
+                        }
+                    }
+                }
+            }
             IconButton {
                 visible: panel.inRoom && panel.bridge.isHost
                 large: true
