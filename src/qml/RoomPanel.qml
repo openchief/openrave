@@ -156,7 +156,9 @@ Item {
                             color: Theme.textSecondary
                         }
                         Repeater {
-                            model: roomMenu.visible ? panel.bridge.peers : []
+                            // Always built: a row's click handler closes the menu, and a row destroyed by that
+                            // would lose its context mid-handler (the Remove action never ran).
+                            model: panel.bridge.peers
                             delegate: RowLayout {
                                 id: member
                                 required property var modelData
@@ -185,12 +187,12 @@ Item {
                                     ToolTip.visible: hovered
                                     ToolTip.text: qsTr("Remove from the room")
                                     onClicked: {
-                                        const id = member.modelData.id // the menu's rows go away when it closes
+                                        const id = member.modelData.id // the row can change before Remove is confirmed
                                         const label = member.modelData.label
-                                        roomMenu.close()
                                         confirmDialog.ask(qsTr("Remove from the room?"),
                                                           qsTr("%1 will be disconnected and can't come back with this identity.").arg(label),
                                                           qsTr("Remove"), () => panel.bridge.kick(id))
+                                        roomMenu.close() // last: nothing in this handler runs after it
                                     }
                                 }
                             }
