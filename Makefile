@@ -1,6 +1,7 @@
 # OpenRave builds.
 #
 #   make build    a fully packaged app for this machine, optimised for its CPU (in dist/)
+#   make test     a quick dev build (dev hooks on, not packaged): runs the unit tests, then opens the app
 #   make mobile   coming soon
 #   make clean
 #
@@ -32,9 +33,9 @@ PACKAGE := $(DIST)/$(APP)-$(VERSION)-$(OS)-$(ARCH)
 CODESIGN_ID    ?= -
 NOTARY_PROFILE ?=
 
-.PHONY: help build mobile clean
+.PHONY: help build test mobile clean
 help:
-	@sed -n '3,5p' Makefile | sed 's/^# *//'
+	@sed -n '3,6p' Makefile | sed 's/^# *//'
 
 build:
 	@test -n "$(OS)" || { echo "make build: don't know how to package for $(UNAME)"; exit 1; }
@@ -72,8 +73,17 @@ package-linux:
 package-windows:
 	cd $(DIST)/windows && $(CMAKE) -E tar cf ../$(notdir $(PACKAGE)).zip --format=zip .
 
+# Dev build for trying features by hand. OPENRAVE_HOME=/some/dir make test keeps your real ~/.openrave out of it.
+TEST_BUILD := build/test
+test:
+	@test -d p2p/node_modules || { echo "make test: run 'npm ci --prefix p2p' first (the app starts the P2P core)"; exit 1; }
+	$(CMAKE) -S . -B $(TEST_BUILD) -G Ninja -DCMAKE_BUILD_TYPE=Debug -DOPENRAVE_DEV_OVERRIDES=ON
+	$(CMAKE) --build $(TEST_BUILD)
+	ctest --test-dir $(TEST_BUILD) --output-on-failure
+	$(if $(filter darwin,$(OS)),$(TEST_BUILD)/$(APP).app/Contents/MacOS/$(APP),$(TEST_BUILD)/$(APP))
+
 mobile:
 	@echo "make mobile: coming soon"
 
 clean:
-	rm -rf build/release build/release-* $(DIST)
+	rm -rf build/release build/release-* build/test $(DIST)
