@@ -2,13 +2,16 @@ import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 
-// Settings: the username peers see as "name (a1b2c3)", and the TMDB key (write-only: never shown back).
+// Settings: the username peers see as "name (a1b2c3)", the TMDB key (write-only: never shown back), and whether
+// title pages play trailers behind their backdrop (applies at once, like Remove).
 ColumnLayout {
     id: page
     property string username
     property bool hasTmdbKey: false
     signal saved(string username, string tmdbKey) // tmdbKey "" keeps the saved key
     signal tmdbKeyRemoved()
+    property bool backgroundTrailers: true
+    signal backgroundTrailersToggled(bool on)
     signal closed()
 
     spacing: 24
@@ -80,6 +83,54 @@ ColumnLayout {
             wrapMode: Text.Wrap
         }
         TmdbAttribution { Layout.fillWidth: true; Layout.topMargin: 8 }
+    }
+
+    ColumnLayout {
+        Layout.fillWidth: true
+        Layout.maximumWidth: 480
+        spacing: 8
+
+        Switch {
+            id: trailerSwitch
+            Layout.fillWidth: true
+            leftPadding: 0
+            checked: page.backgroundTrailers
+            onToggled: page.backgroundTrailersToggled(checked)
+            text: qsTr("Play trailers behind title pages")
+            contentItem: Label {
+                text: trailerSwitch.text
+                color: Theme.textSecondary
+                verticalAlignment: Text.AlignVCenter
+                rightPadding: trailerSwitch.indicator.width + 12
+            }
+            indicator: Rectangle {
+                x: trailerSwitch.width - width
+                anchors.verticalCenter: parent.verticalCenter
+                implicitWidth: 40
+                implicitHeight: 22
+                radius: height / 2
+                color: trailerSwitch.checked ? Theme.accent : Theme.control
+                border.width: trailerSwitch.visualFocus ? 2 : 0
+                border.color: Theme.focusRing
+                Behavior on color { ColorAnimation { duration: Theme.duration } }
+                Rectangle {
+                    x: trailerSwitch.checked ? parent.width - width - 3 : 3
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 16
+                    height: 16
+                    radius: 8
+                    color: trailerSwitch.checked ? Theme.page : Theme.textPrimary
+                    Behavior on x { NumberAnimation { duration: Theme.duration; easing.type: Theme.easing } }
+                }
+            }
+        }
+        Label {
+            Layout.fillWidth: true
+            text: qsTr("After a few seconds on a movie or series, its trailer plays muted in place of the backdrop.")
+            color: Theme.textTertiary
+            font.pixelSize: Theme.fontSmall
+            wrapMode: Text.Wrap
+        }
     }
 
     RowLayout {

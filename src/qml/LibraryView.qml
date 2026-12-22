@@ -13,6 +13,7 @@ Item {
     property real topInset: 72 // the header's height
     signal openSettings()
     signal playTrailer(string videoId, string title)
+    property bool backgroundTrailers: true // Settings: trailers behind title pages' backdrops
 
     readonly property bool overHero: stack.currentItem !== null && stack.currentItem.hasHero === true
                                      && stack.currentItem.contentY - stack.currentItem.originY < 40
@@ -101,9 +102,11 @@ Item {
     Component {
         id: titlePage
         TitlePage {
+            objectName: "titlePage" // DevHooks: OPENRAVE_SCROLL
             sidePadding: library.sidePadding
             onOpen: (type, id) => library.openTitle(type, id)
             onPlayTrailer: (videoId, title) => library.playTrailer(videoId, title)
+            backgroundTrailers: library.backgroundTrailers
         }
     }
     Component {
@@ -125,9 +128,12 @@ Item {
         }
     }
 
-    // Back from a title page (Esc does the same).
+    // Back from a title page (Esc does the same, at any scroll).
     IconButton {
-        visible: library.canGoBack
+        // Only near the top of the page: further down it would sit on the content under the header.
+        opacity: library.canGoBack && library.overHero ? 1 : 0
+        visible: opacity > 0
+        Behavior on opacity { NumberAnimation { duration: Theme.duration } }
         x: library.sidePadding
         y: library.topInset + 8
         large: true

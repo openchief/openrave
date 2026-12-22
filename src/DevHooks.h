@@ -11,6 +11,7 @@
 //                               connects (or after start, outside a room); steps go through SyncController like clicks
 // OPENRAVE_OPEN_VIDEO=<link>    open a web video link in the room's player (MpvPlayer::loadVideo), like OPENRAVE_OPEN
 // OPENRAVE_TITLE=movie/<id>     open that title page in the library (tv/<id> for a series)
+// OPENRAVE_SCROLL=<s>[:<px>]    then scroll that title page down (400 px by default), that long after start
 // OPENRAVE_TRAILER=<video id>  open the trailer player on it (TrailerPlayer.qml), once the first frame is drawn
 // OPENRAVE_TRACE=1              mute, and print "trace <epoch ms> <position> <paused>" every 250 ms to stderr
 
@@ -53,9 +54,17 @@ inline void run(QQmlApplicationEngine &engine)
     const bool inRoom = !createFile.isEmpty() || !joinFile.isEmpty();
 
     if (const QString title = env("OPENRAVE_TITLE"); !title.isEmpty()) {
-        if (QObject *library = root->findChild<QObject *>(QStringLiteral("library")))
+        QObject *library = root->findChild<QObject *>(QStringLiteral("library"));
+        if (library)
             QTimer::singleShot(500, library, [library, title] {
                 QMetaObject::invokeMethod(library, "openTitle", QVariant(title.section('/', 0, 0)), QVariant(title.section('/', 1).toInt()));
+            });
+        const QString scroll = env("OPENRAVE_SCROLL");
+        const double px = scroll.section(':', 1, 1).toDouble();
+        if (const double at = scroll.section(':', 0, 0).toDouble(); at > 0 && library)
+            QTimer::singleShot(int(at * 1000), library, [library, px] {
+                if (QObject *page = library->findChild<QObject *>(QStringLiteral("titlePage")))
+                    page->setProperty("contentY", page->property("contentY").toDouble() + (px > 0 ? px : 400));
             });
     }
 

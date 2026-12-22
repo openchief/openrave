@@ -13,10 +13,31 @@ Flickable {
     property real sidePadding: 48
     property var details: null
     property string logo: ""
+    property var collection: null // a movie's collection: { name, parts: [movies by release date] }
+    // Series: the season whose episodes are listed (its season_number; -1 before details), and those episodes.
+    property int season: -1
+    property var episodes: []
+    property bool episodesLoading: false
+    readonly property var seasons: (details?.seasons ?? []).filter((s) => s.season_number > 0 || s.episode_count > 0)
+    onSeasonChanged: {
+        episodes = []
+        if (season < 0) return
+        episodesLoading = true
+        const asked = season
+        TmdbClient.get("tv/" + tmdbId + "/season/" + season, {}, 24, (data) => {
+            if (page.season !== asked) return // another season was picked meanwhile
+            page.episodesLoading = false
+            page.episodes = data?.episodes ?? []
+        })
+    }
     property string error: ""
     property bool backgroundMuted: true // the background trailer's sound, off until asked for
+    property bool backgroundTrailers: true // Settings: play trailers behind the backdrop at all
     property bool trailerOpened: false // Watch trailer was pressed: no background trailer until the page shows anew
-    onVisibleChanged: if (visible) trailerOpened = false
+    property bool scrolledAway: false // scrolled down the page: the same, the trailer fading back to the backdrop
+    // Shown anew: start over, unless it comes back scrolled down (e.g. from a "More like this" title).
+    onVisibleChanged: if (visible) { trailerOpened = false; scrolledAway = contentY - originY > 40 }
+    onContentYChanged: if (contentY - originY > 40) scrolledAway = true
     readonly property bool hasHero: true
     signal open(string mediaType, int tmdbId)
     signal back()
@@ -67,6 +88,17 @@ Flickable {
         page.details = data
         const logos = data.images?.logos ?? []
         page.logo = (logos.find((l) => l.file_path.endsWith(".png")) ?? logos[0])?.file_path ?? ""
+        // Series: open on the first regular season (season 0 is "Specials"), or whatever there is.
+        if (page.mediaType === "tv" && page.seasons.length > 0)
+            page.season = (page.seasons.find((s) => s.season_number > 0) ?? page.seasons[0]).season_number
+        // Part of a series of films: all of them, in release order (unreleased, undated ones last).
+        const set = data.belongs_to_collection
+        if (page.mediaType === "movie" && set?.id)
+            TmdbClient.get("collection/" + set.id, {}, 168, (c) => {
+                const parts = (c?.parts ?? []).slice().sort((a, b) =>
+                    (a.release_date || "9999").localeCompare(b.release_date || "9999"))
+                if (parts.length > 1) page.collection = { name: c.name ?? set.name ?? "", parts: parts }
+            })
     })
 
     ColumnLayout {
@@ -99,7 +131,7 @@ Flickable {
             Item {
                 id: background
                 anchors.fill: parent
-                readonly property bool wanted: page.visible && !page.trailerOpened && page.trailer !== ""
+                readonly property bool wanted: page.visible && page.backgroundTrailers && !page.trailerOpened && page.trailer !== ""
                 property bool due: false // the backdrop has had its 5 s
                 property bool done: false // failed or ended: the backdrop until the page shows anew
                 readonly property bool rolling: video.item !== null && video.item.rolling
@@ -109,6 +141,9 @@ Flickable {
                     if (wanted) delay.restart(); else delay.stop()
                 }
                 Timer { id: delay; interval: 5000; onTriggered: background.due = true }
+                // Scrolled away: one that hasn't shown yet just doesn't start; one that's playing fades out first.
+                readonly property bool dismissed: page.scrolledAway
+                onDismissedChanged: if (dismissed && !rolling) done = true
 
                 Loader {
                     id: video
@@ -122,9 +157,9 @@ Flickable {
                         readonly property bool ending: duration > 0 && position >= duration - 1
                         muted: page.backgroundMuted
                         fill: true // cover the area like the backdrop, not sit in black bars
-                        opacity: rolling && !ending ? 1 : 0
+                        opacity: rolling && !ending && !background.dismissed ? 1 : 0
                         Behavior on opacity { NumberAnimation { duration: 700; easing.type: Easing.InOutQuad } }
-                        onOpacityChanged: if (ending && opacity === 0) background.done = true
+                        onOpacityChanged: if ((ending || background.dismissed) && opacity === 0) background.done = true
                         onLoadedChanged: if (loaded) setPaused(false) // opened paused, like any file
                         onErrorChanged: if (error !== "") background.done = true
                         Component.onCompleted: loadVideo(page.trailer)
@@ -266,7 +301,7 @@ Flickable {
             // Sound for the background trailer, while it plays.
             IconButton {
                 anchors { top: parent.top; topMargin: 88; right: parent.right; rightMargin: page.sidePadding }
-                opacity: background.rolling ? 1 : 0
+                opacity: background.rolling && !background.dismissed ? 1 : 0
                 visible: opacity > 0
                 Behavior on opacity { NumberAnimation { duration: Theme.duration } }
                 icon.source: page.backgroundMuted ? "icons/speaker-x.svg" : "icons/speaker-high.svg" // Phosphor "speaker-x" / "speaker-high"
@@ -354,7 +389,84 @@ Flickable {
             }
         }
 
-        // Series: one poster per season (episodes come with linking files).
+        // Movie: the other films in its collection, in release order; this one outlined, the others open.
+        ColumnLayout {
+            visible: page.collection !== null
+            Layout.fillWidth: true
+            spacing: 12
+            Label {
+                Layout.leftMargin: page.sidePadding
+                text: page.collection?.name ?? ""
+                color: Theme.textPrimary
+                font.pixelSize: 20
+                font.weight: Font.DemiBold
+                textFormat: Text.PlainText
+            }
+            ListView {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 290
+                orientation: ListView.Horizontal
+                spacing: 16
+                leftMargin: page.sidePadding
+                rightMargin: page.sidePadding
+                boundsBehavior: Flickable.StopAtBounds
+                model: page.collection?.parts ?? []
+                delegate: ColumnLayout {
+                    id: part
+                    required property var modelData
+                    readonly property bool here: modelData.id === page.tmdbId
+                    width: 160
+                    spacing: 6
+                    Rectangle {
+                        Layout.preferredWidth: 160
+                        Layout.preferredHeight: 240
+                        radius: Theme.radiusTile
+                        color: Theme.surface
+                        Label {
+                            anchors.centerIn: parent
+                            width: parent.width - 16
+                            visible: !part.modelData.poster_path
+                            text: part.modelData.title ?? ""
+                            color: Theme.textTertiary
+                            wrapMode: Text.Wrap
+                            horizontalAlignment: Text.AlignHCenter
+                            textFormat: Text.PlainText
+                        }
+                        RoundImage {
+                            anchors.fill: parent
+                            source: part.modelData.poster_path ? "image://art/title/w342" + part.modelData.poster_path : ""
+                            sourceSize.width: 342
+                        }
+                        Rectangle { // this film, or the one under the mouse
+                            anchors.fill: parent
+                            radius: parent.radius
+                            color: "transparent"
+                            border.width: 2
+                            border.color: part.here ? Theme.accent : Theme.textTertiary
+                            visible: part.here || partHover.hovered
+                        }
+                        HoverHandler { id: partHover; enabled: !part.here; cursorShape: Qt.PointingHandCursor }
+                        TapHandler { enabled: !part.here; onTapped: page.open("movie", part.modelData.id) }
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: part.modelData.title ?? ""
+                        color: part.here ? Theme.accent : Theme.textPrimary
+                        font.pixelSize: Theme.fontSmall
+                        font.weight: Font.DemiBold
+                        elide: Text.ElideRight
+                        textFormat: Text.PlainText
+                    }
+                    Label {
+                        text: (part.modelData.release_date ?? "").slice(0, 4) || qsTr("Coming")
+                        color: Theme.textTertiary
+                        font.pixelSize: Theme.fontSmall
+                    }
+                }
+            }
+        }
+
+        // Series: one poster per season; the picked one's episodes below (episodes come with linking files).
         ColumnLayout {
             visible: page.mediaType === "tv" && seasonList.count > 0
             Layout.fillWidth: true
@@ -375,9 +487,11 @@ Flickable {
                 leftMargin: page.sidePadding
                 rightMargin: page.sidePadding
                 boundsBehavior: Flickable.StopAtBounds
-                model: (page.details?.seasons ?? []).filter((s) => s.season_number > 0 || s.episode_count > 0)
+                model: page.seasons
                 delegate: ColumnLayout {
+                    id: seasonCard
                     required property var modelData
+                    readonly property bool picked: modelData.season_number === page.season
                     width: 160
                     spacing: 6
                     Rectangle {
@@ -387,14 +501,24 @@ Flickable {
                         color: Theme.surface
                         RoundImage {
                             anchors.fill: parent
-                            source: modelData.poster_path ? "image://art/title/w342" + modelData.poster_path : ""
+                            source: seasonCard.modelData.poster_path ? "image://art/title/w342" + seasonCard.modelData.poster_path : ""
                             sourceSize.width: 342
                         }
+                        Rectangle { // the season listed below, or the one under the mouse
+                            anchors.fill: parent
+                            radius: parent.radius
+                            color: "transparent"
+                            border.width: 2
+                            border.color: seasonCard.picked ? Theme.accent : Theme.textTertiary
+                            visible: seasonCard.picked || seasonHover.hovered
+                        }
+                        HoverHandler { id: seasonHover; enabled: !seasonCard.picked; cursorShape: Qt.PointingHandCursor }
+                        TapHandler { enabled: !seasonCard.picked; onTapped: page.season = seasonCard.modelData.season_number }
                     }
                     Label {
                         Layout.fillWidth: true
                         text: modelData.name ?? ""
-                        color: Theme.textPrimary
+                        color: seasonCard.picked ? Theme.accent : Theme.textPrimary
                         font.pixelSize: Theme.fontSmall
                         font.weight: Font.DemiBold
                         elide: Text.ElideRight
@@ -405,6 +529,152 @@ Flickable {
                         color: Theme.textTertiary
                         font.pixelSize: Theme.fontSmall
                     }
+                }
+            }
+
+            // The picked season's episodes: still, number and name, overview, runtime and air date.
+            Label {
+                Layout.leftMargin: page.sidePadding
+                Layout.topMargin: 12
+                text: {
+                    const s = page.seasons.find((x) => x.season_number === page.season)
+                    const name = s?.name ?? ""
+                    return page.episodesLoading ? name
+                         : page.episodes.length === 1 ? qsTr("%1 · 1 episode").arg(name)
+                         : qsTr("%1 · %2 episodes").arg(name).arg(page.episodes.length)
+                }
+                color: Theme.textPrimary
+                font.pixelSize: 20
+                font.weight: Font.DemiBold
+                textFormat: Text.PlainText
+            }
+            // One sideways row, like the other rows: about four stills at a time, the next one peeking in.
+            Item {
+                id: episodeRow
+                Layout.fillWidth: true
+                readonly property real cardWidth: Math.max(260, (page.width - 2 * page.sidePadding - 3 * 16) / 4.3)
+                Layout.preferredHeight: cardWidth * 9 / 16 + 24 // the stills, and room for one growing on hover
+                visible: page.episodes.length > 0
+                HoverHandler { id: episodeHover }
+
+                ListView {
+                    id: episodeList
+                    anchors.fill: parent
+                    orientation: ListView.Horizontal
+                    spacing: 16
+                    leftMargin: page.sidePadding
+                    rightMargin: page.sidePadding
+                    boundsBehavior: Flickable.StopAtBounds
+                    model: page.episodes
+                    // A new season starts at its first episode. Not positionViewAtBeginning(): that puts the first
+                    // card at the very edge, scrolled past the left margin. Later, once the new cards are laid out.
+                    onModelChanged: Qt.callLater(() => { episodeSlide.stop(); contentX = originX - leftMargin })
+                    // Just the still; on hover it grows like the other cards and shows the episode over a shade.
+                    delegate: Item {
+                        id: episode
+                        required property var modelData
+                        y: 12 // room to grow on hover
+                        width: episodeRow.cardWidth
+                        height: width * 9 / 16
+                        scale: episodeCardHover.hovered ? 1.05 : 1
+                        z: episodeCardHover.hovered ? 1 : 0 // over its neighbours
+                        Behavior on scale { NumberAnimation { duration: Theme.duration; easing.type: Theme.easing } }
+                        HoverHandler { id: episodeCardHover }
+                        Accessible.role: Accessible.StaticText
+                        Accessible.name: (episode.modelData.episode_number ?? "") + ". " + (episode.modelData.name ?? "")
+
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: Theme.radiusTile
+                            color: Theme.surface
+                            clip: true
+                            RoundImage {
+                                anchors.fill: parent
+                                // TMDB's stills come at 300 px or the original: the original when the card needs more.
+                                readonly property bool big: width * Screen.devicePixelRatio > 300
+                                source: episode.modelData.still_path ? "image://art/still/" + (big ? "original" : "w300") + episode.modelData.still_path : ""
+                                sourceSize.width: Math.ceil(width * Screen.devicePixelRatio)
+                            }
+                            Item {
+                                anchors.fill: parent
+                                opacity: episodeCardHover.hovered ? 1 : 0
+                                visible: opacity > 0
+                                Behavior on opacity { NumberAnimation { duration: Theme.duration } }
+                                Rectangle {
+                                    anchors.fill: parent
+                                    radius: Theme.radiusTile
+                                    gradient: Gradient {
+                                        GradientStop { position: 0; color: Qt.rgba(0, 0, 0, 0.15) }
+                                        GradientStop { position: 0.45; color: Qt.rgba(0, 0, 0, 0.55) }
+                                        GradientStop { position: 1; color: Qt.rgba(0, 0, 0, 0.92) }
+                                    }
+                                }
+                                ColumnLayout {
+                                    anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 14 }
+                                    spacing: 6
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: (episode.modelData.episode_number ?? "") + ". " + (episode.modelData.name ?? "")
+                                        color: Theme.textPrimary
+                                        font.weight: Font.DemiBold
+                                        elide: Text.ElideRight
+                                        textFormat: Text.PlainText
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        visible: text !== ""
+                                        text: episode.modelData.overview ?? ""
+                                        color: Theme.textSecondary
+                                        font.pixelSize: Theme.fontSmall
+                                        wrapMode: Text.Wrap
+                                        maximumLineCount: 3
+                                        elide: Text.ElideRight
+                                        textFormat: Text.PlainText
+                                    }
+                                    Label {
+                                        visible: text !== ""
+                                        text: {
+                                            const parts = []
+                                            if (episode.modelData.runtime > 0) parts.push(qsTr("%1 min").arg(episode.modelData.runtime))
+                                            const d = episode.modelData.air_date ? new Date(episode.modelData.air_date + "T00:00:00") : null
+                                            if (d && !isNaN(d)) parts.push(d.toLocaleDateString(Qt.locale(), "MMM d, yyyy"))
+                                            return parts.join("  ·  ")
+                                        }
+                                        color: Theme.gray300
+                                        font.pixelSize: Theme.fontSmall
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // One screen of episodes at a time.
+                    function page(direction) {
+                        const step = width - 2 * leftMargin
+                        const min = originX - leftMargin, max = originX + contentWidth + rightMargin - width
+                        episodeSlide.to = Math.max(min, Math.min(max, contentX + direction * step))
+                        episodeSlide.restart()
+                    }
+                    NumberAnimation { id: episodeSlide; target: episodeList; property: "contentX"; duration: 450; easing.type: Easing.OutCubic }
+                }
+
+                NavArrow {
+                    x: 8
+                    anchors.verticalCenter: parent.verticalCenter
+                    shown: episodeHover.hovered
+                    enabled: !episodeList.atXBeginning
+                    icon.source: "icons/caret-left.svg" // Phosphor "caret-left"
+                    Accessible.name: qsTr("Previous episodes")
+                    onClicked: episodeList.page(-1)
+                }
+                NavArrow {
+                    x: parent.width - width - 8
+                    anchors.verticalCenter: parent.verticalCenter
+                    shown: episodeHover.hovered
+                    enabled: !episodeList.atXEnd
+                    icon.source: "icons/caret-right.svg" // Phosphor "caret-right"
+                    Accessible.name: qsTr("Next episodes")
+                    onClicked: episodeList.page(1)
                 }
             }
         }

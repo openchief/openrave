@@ -86,6 +86,7 @@ ApplicationWindow {
         location: window.configFile
         property string username: ""
         property string tmdbKey: "" // only read by the TMDB client; Settings never shows it
+        property bool backgroundTrailers: true // title pages play the trailer behind the backdrop
     }
     Binding { target: TmdbClient; property: "token"; value: settings.tmdbKey }
 
@@ -172,6 +173,7 @@ ApplicationWindow {
                     topInset: window.headerHeight
                     onOpenSettings: window.showSettings = true
                     onPlayTrailer: (videoId, title) => trailer.play(videoId, title)
+                    backgroundTrailers: settings.backgroundTrailers
                 }
 
                 SettingsPage {
@@ -186,6 +188,8 @@ ApplicationWindow {
                         window.showSettings = false
                     }
                     onTmdbKeyRemoved: settings.tmdbKey = ""
+                    backgroundTrailers: settings.backgroundTrailers
+                    onBackgroundTrailersToggled: (on) => settings.backgroundTrailers = on
                     onClosed: window.showSettings = false
                 }
 
