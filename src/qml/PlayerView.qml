@@ -9,6 +9,7 @@ import OpenRave
 FocusScope {
     id: view
     required property P2PBridge bridge
+    property bool webVideo: false // Settings: video links (and the host's web videos) at all
     property bool fullscreen: false
     property bool roomOpen: false
     property bool mini: false // a small window over the library: just the picture, the window handles the clicks
@@ -40,6 +41,7 @@ FocusScope {
         id: sync
         bridge: view.bridge
         player: player
+        webVideo: view.webVideo
         property bool wasPlaying: false
         // The notify signal also fires on every state from the host (every 2 s): wake only on a real change.
         onPlayingChanged: if (playing !== wasPlaying) { wasPlaying = playing; view.wake() }
@@ -72,7 +74,8 @@ FocusScope {
             Label {
                 Layout.fillWidth: true
                 visible: openDialog.inRoom
-                text: view.bridge.freePlay && !view.bridge.isHost ? qsTr("Everyone plays at their own pace here, so this opens just for you.")
+                text: !view.webVideo ? qsTr("A file opens just for you: everyone in the room needs their own copy.")
+                      : view.bridge.freePlay && !view.bridge.isHost ? qsTr("Everyone plays at their own pace here, so this opens just for you.")
                       : sync.canControl ? qsTr("A link changes the video for everyone in the room. A file opens just for you: everyone needs their own copy.")
                       : qsTr("The host chooses what the room watches, so this opens just for you.")
                 color: Theme.textSecondary
@@ -82,6 +85,7 @@ FocusScope {
                 id: form
                 Layout.fillWidth: true
                 busy: player.opening
+                linkEnabled: view.webVideo
                 onChooseFile: { openDialog.close(); fileDialog.open() }
                 onOpenLink: (text) => { openDialog.close(); sync.openVideo(text) }
             }
@@ -144,10 +148,12 @@ FocusScope {
         Label {
             Layout.fillWidth: true
             text: player.opening ? qsTr("Opening the video…")
+                  : sync.hostVideo !== "" && !view.webVideo ? qsTr("The host is playing %1, a web video. Turn on Web videos in Settings to watch along.").arg(sync.hostFile)
                   : sync.hostVideo !== "" ? qsTr("The host is playing %1.").arg(sync.hostFile)
                   : sync.hostFile !== ""
                     ? qsTr("The host is playing %1 (%2). Open your copy to watch along.").arg(sync.hostFile).arg(view.size(sync.hostFileSize))
-                    : qsTr("Open a video from this computer, or paste a video link. In a room, everyone watches in step: a link opens for everyone, a file needs everyone's own copy.")
+                    : view.webVideo ? qsTr("Open a video from this computer, or paste a video link. In a room, everyone watches in step: a link opens for everyone, a file needs everyone's own copy.")
+                    : qsTr("Open a video from this computer. In a room, everyone opens their own copy and playback stays in step.")
             color: Theme.textTertiary
             wrapMode: Text.Wrap
             textFormat: Text.PlainText // the file name comes from the host
@@ -157,6 +163,7 @@ FocusScope {
             Layout.fillWidth: true
             Layout.topMargin: 8
             busy: player.opening
+            linkEnabled: view.webVideo
             onChooseFile: fileDialog.open()
             onOpenLink: (text) => sync.openVideo(text)
         }

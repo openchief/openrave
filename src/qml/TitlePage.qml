@@ -33,6 +33,7 @@ Flickable {
     property string error: ""
     property bool backgroundMuted: true // the background trailer's sound, off until asked for
     property bool backgroundTrailers: true // Settings: play trailers behind the backdrop at all
+    property bool webVideo: false // Settings: web videos at all; off, no trailer is offered or played
     property bool trailerOpened: false // Watch trailer was pressed: no background trailer until the page shows anew
     property bool scrolledAway: false // scrolled down the page: the same, the trailer fading back to the backdrop
     // Shown anew: start over, unless it comes back scrolled down (e.g. from a "More like this" title).
@@ -68,6 +69,7 @@ Flickable {
     // The video ID of the best trailer TMDB lists: an official English trailer first, then any trailer, then a
     // teaser. Only IDs in the 11-character form the resolver takes (p2p/resolve.mjs); other hosts use other forms.
     readonly property string trailer: {
+        if (!webVideo) return ""
         const videos = (details?.videos?.results ?? []).filter((v) => /^[A-Za-z0-9_-]{11}$/.test(v.key ?? ""))
         const rank = (v) => (v.type === "Trailer" ? 0 : v.type === "Teaser" ? 4 : 8) + (v.official ? 0 : 2) + (v.iso_639_1 === "en" ? 0 : 1)
         const best = videos.filter((v) => v.type === "Trailer" || v.type === "Teaser").sort((a, b) => rank(a) - rank(b))[0]

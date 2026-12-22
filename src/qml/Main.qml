@@ -86,8 +86,24 @@ ApplicationWindow {
         location: window.configFile
         property string username: ""
         property string tmdbKey: "" // only read by the TMDB client; Settings never shows it
-        property bool backgroundTrailers: true // title pages play the trailer behind the backdrop
+        // Here, not in the properties' own bindings: those run before Settings knows its file (location).
+        Component.onCompleted: {
+            window.backgroundTrailers = window.setting("backgroundTrailers", true)
+            window.webVideo = window.setting("webVideo", false)
+        }
     }
+    // On/off settings, kept outside Settings' own properties: its ini file holds them as the text "true"/"false",
+    // which Settings doesn't turn back into a bool, so a bool property there snapped back to its default on every
+    // start. Read as text or bool once Settings is ready (below), written back on each change.
+    function setting(key, fallback) {
+        const v = settings.value(key, fallback)
+        return v === true || v === "true" ? true : v === false || v === "false" ? false : fallback
+    }
+    property bool backgroundTrailers: true // title pages play the trailer behind the backdrop
+    // Video links and trailers, looked up on a third-party site: off until the user turns them on.
+    property bool webVideo: false
+    onBackgroundTrailersChanged: settings.setValue("backgroundTrailers", backgroundTrailers)
+    onWebVideoChanged: settings.setValue("webVideo", webVideo)
     Binding { target: TmdbClient; property: "token"; value: settings.tmdbKey }
 
     color: Theme.page
@@ -173,7 +189,8 @@ ApplicationWindow {
                     topInset: window.headerHeight
                     onOpenSettings: window.showSettings = true
                     onPlayTrailer: (videoId, title) => trailer.play(videoId, title)
-                    backgroundTrailers: settings.backgroundTrailers
+                    backgroundTrailers: window.backgroundTrailers
+                    webVideo: window.webVideo
                 }
 
                 SettingsPage {
@@ -188,8 +205,10 @@ ApplicationWindow {
                         window.showSettings = false
                     }
                     onTmdbKeyRemoved: settings.tmdbKey = ""
-                    backgroundTrailers: settings.backgroundTrailers
-                    onBackgroundTrailersToggled: (on) => settings.backgroundTrailers = on
+                    backgroundTrailers: window.backgroundTrailers
+                    onBackgroundTrailersToggled: (on) => window.backgroundTrailers = on
+                    webVideo: window.webVideo
+                    onWebVideoToggled: (on) => window.webVideo = on
                     onClosed: window.showSettings = false
                 }
 
@@ -214,6 +233,7 @@ ApplicationWindow {
                         anchors.fill: parent
                         mini: !playerFrame.full
                         bridge: p2p
+                        webVideo: window.webVideo
                         fullscreen: window.fullscreen
                         roomOpen: window.roomOpen
                         onToggleFullscreen: window.fullscreen = !window.fullscreen
@@ -332,7 +352,7 @@ ApplicationWindow {
                 spacing: 4
                 Repeater {
                     model: [["discover", qsTr("Discover")], ["movies", qsTr("Movies")], ["series", qsTr("Series")],
-                            ["available", qsTr("Available")], ["requests", qsTr("Requests")]]
+                            ["iptv", qsTr("IPTV")], ["available", qsTr("Available")], ["requests", qsTr("Requests")]]
                     delegate: AbstractButton {
                         id: tab
                         required property var modelData

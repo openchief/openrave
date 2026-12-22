@@ -10,6 +10,7 @@
 // OPENRAVE_SCRIPT=<steps>       e.g. "2:play,15:pause,20:seek=100,30:rate=1.5,32:aspect=4:3,45:quit": seconds after the first peer
 //                               connects (or after start, outside a room); steps go through SyncController like clicks
 // OPENRAVE_OPEN_VIDEO=<link>    open a web video link in the room's player (MpvPlayer::loadVideo), like OPENRAVE_OPEN
+// OPENRAVE_SECTION=<name>       start on that nav section (discover, movies, series, iptv, available, requests)
 // OPENRAVE_TITLE=movie/<id>     open that title page in the library (tv/<id> for a series)
 // OPENRAVE_SCROLL=<s>[:<px>]    then scroll that title page down (400 px by default), that long after start
 // OPENRAVE_TRAILER=<video id>  open the trailer player on it (TrailerPlayer.qml), once the first frame is drawn
@@ -52,6 +53,9 @@ inline void run(QQmlApplicationEngine &engine)
 
     const QString createFile = env("OPENRAVE_CREATE"), joinFile = env("OPENRAVE_JOIN"), script = env("OPENRAVE_SCRIPT");
     const bool inRoom = !createFile.isEmpty() || !joinFile.isEmpty();
+
+    if (const QString section = env("OPENRAVE_SECTION"); !section.isEmpty())
+        root->setProperty("section", section);
 
     if (const QString title = env("OPENRAVE_TITLE"); !title.isEmpty()) {
         QObject *library = root->findChild<QObject *>(QStringLiteral("library"));

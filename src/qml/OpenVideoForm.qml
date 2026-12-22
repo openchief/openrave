@@ -6,6 +6,7 @@ import QtQuick.Layouts
 ColumnLayout {
     id: form
     property bool busy: false // a video is being opened: one at a time
+    property bool linkEnabled: true // Settings: web videos; off, it's just the file button
     signal chooseFile()
     signal openLink(string text)
 
@@ -21,6 +22,7 @@ ColumnLayout {
         onClicked: form.chooseFile()
     }
     Label {
+        visible: form.linkEnabled
         Layout.alignment: Qt.AlignHCenter
         Layout.topMargin: 12
         Layout.bottomMargin: 12
@@ -29,6 +31,7 @@ ColumnLayout {
         font.pixelSize: Theme.fontSmall
     }
     RowLayout {
+        visible: form.linkEnabled
         Layout.fillWidth: true
         spacing: 12
         UnderlineField {

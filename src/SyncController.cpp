@@ -220,6 +220,16 @@ void SyncController::setRate(double rate)
     }
 }
 
+void SyncController::setWebVideo(bool on)
+{
+    if (on == m_webVideo)
+        return;
+    m_webVideo = on;
+    if (on && !m_remote.isEmpty())
+        onMedia(m_remote); // turned on in a room where the host plays a web video: open it now
+    emit changed();
+}
+
 void SyncController::openVideo(const QString &linkOrId)
 {
     if (!m_player)
@@ -338,7 +348,7 @@ void SyncController::onMedia(const QJsonObject &state)
     // The host started a web video: everyone can open the same stream, so do it for the member (a file needs their
     // own copy). Only when it changes, so a free-play member's own pick isn't undone every 2 s, nor a failed one
     // retried. The ID was checked by the sidecar (cleanMedia) and is checked again by loadVideo.
-    if (const QString video = hostVideo(); m_player && !video.isEmpty() && video != m_hostVideoSeen) {
+    if (const QString video = hostVideo(); m_webVideo && m_player && !video.isEmpty() && video != m_hostVideoSeen) {
         m_hostVideoSeen = video;
         if (video != m_player->videoId() && video != m_player->pendingVideoId())
             m_player->loadVideo(video);
@@ -349,7 +359,7 @@ void SyncController::onMedia(const QJsonObject &state)
 
 void SyncController::onVideoRequest(const QString &, const QString &videoId)
 {
-    if (leading() && m_player) // the sidecar only passes these to the host of a media-'all' room
+    if (leading() && m_player && m_webVideo) // the sidecar only passes these to the host of a media-'all' room
         m_player->loadVideo(videoId);
 }
 

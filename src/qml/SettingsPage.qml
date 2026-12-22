@@ -3,7 +3,7 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 
 // Settings: the username peers see as "name (a1b2c3)", the TMDB key (write-only: never shown back), and whether
-// title pages play trailers behind their backdrop (applies at once, like Remove).
+// web videos (off by default) and title pages' background trailers (both apply at once, like Remove).
 ColumnLayout {
     id: page
     property string username
@@ -12,6 +12,8 @@ ColumnLayout {
     signal tmdbKeyRemoved()
     property bool backgroundTrailers: true
     signal backgroundTrailersToggled(bool on)
+    property bool webVideo: false
+    signal webVideoToggled(bool on)
     signal closed()
 
     spacing: 24
@@ -90,42 +92,30 @@ ColumnLayout {
         Layout.maximumWidth: 480
         spacing: 8
 
-        Switch {
-            id: trailerSwitch
+        SettingSwitch {
             Layout.fillWidth: true
-            leftPadding: 0
-            checked: page.backgroundTrailers
-            onToggled: page.backgroundTrailersToggled(checked)
-            text: qsTr("Play trailers behind title pages")
-            contentItem: Label {
-                text: trailerSwitch.text
-                color: Theme.textSecondary
-                verticalAlignment: Text.AlignVCenter
-                rightPadding: trailerSwitch.indicator.width + 12
-            }
-            indicator: Rectangle {
-                x: trailerSwitch.width - width
-                anchors.verticalCenter: parent.verticalCenter
-                implicitWidth: 40
-                implicitHeight: 22
-                radius: height / 2
-                color: trailerSwitch.checked ? Theme.accent : Theme.control
-                border.width: trailerSwitch.visualFocus ? 2 : 0
-                border.color: Theme.focusRing
-                Behavior on color { ColorAnimation { duration: Theme.duration } }
-                Rectangle {
-                    x: trailerSwitch.checked ? parent.width - width - 3 : 3
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 16
-                    height: 16
-                    radius: 8
-                    color: trailerSwitch.checked ? Theme.page : Theme.textPrimary
-                    Behavior on x { NumberAnimation { duration: Theme.duration; easing.type: Theme.easing } }
-                }
-            }
+            text: qsTr("Web videos")
+            checked: page.webVideo
+            onToggled: page.webVideoToggled(checked)
         }
         Label {
             Layout.fillWidth: true
+            text: qsTr("Play video links and trailers. They are looked up and streamed from a third-party video site that OpenRave is not affiliated with; turn this on only if you choose to use it. Off, the app never contacts that site.")
+            color: Theme.textTertiary
+            font.pixelSize: Theme.fontSmall
+            wrapMode: Text.Wrap
+        }
+        SettingSwitch {
+            Layout.fillWidth: true
+            Layout.topMargin: 8
+            enabled: page.webVideo
+            text: qsTr("Play trailers behind title pages")
+            checked: page.backgroundTrailers
+            onToggled: page.backgroundTrailersToggled(checked)
+        }
+        Label {
+            Layout.fillWidth: true
+            opacity: page.webVideo ? 1 : 0.4
             text: qsTr("After a few seconds on a movie or series, its trailer plays muted in place of the backdrop.")
             color: Theme.textTertiary
             font.pixelSize: Theme.fontSmall

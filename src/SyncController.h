@@ -31,6 +31,8 @@ class SyncController : public QObject
     Q_PROPERTY(QString hostFile READ hostFile NOTIFY changed) // what the host plays, as a member; empty otherwise
     Q_PROPERTY(qint64 hostFileSize READ hostFileSize NOTIFY changed)
     Q_PROPERTY(QString hostVideo READ hostVideo NOTIFY changed) // the web video the host plays, as a member: its ID
+    // Settings: web videos at all. Off, the host's web video isn't opened for us, nor a member's request for the room.
+    Q_PROPERTY(bool webVideo READ webVideo WRITE setWebVideo NOTIFY changed)
 
 public:
     explicit SyncController(QObject *parent = nullptr);
@@ -49,6 +51,8 @@ public:
     QString hostFile() const { return m_remote.value("file").toObject().value("name").toString(); }
     qint64 hostFileSize() const { return m_remote.value("file").toObject().value("size").toInteger(); }
     QString hostVideo() const { return m_remote.value("file").toObject().value("video").toString(); }
+    bool webVideo() const { return m_webVideo; }
+    void setWebVideo(bool on);
     bool canSyncToHost() const;
 
     Q_INVOKABLE void play();
@@ -91,6 +95,7 @@ private:
     qint64 m_catchUpUntil = 0; // free play: after syncToHost, keep closing the gap until then // member: playing faster or slower to close a small gap (Drift::decide)
     QJsonObject m_remote; // member: the host's last state
     QString m_hostVideoSeen; // member: the host's web video we last followed; a new one is opened for us (onMedia)
+    bool m_webVideo = false;
     QHash<QString, QString> m_ready; // member id -> "none" / "ready" / "buffering"
     QString m_sentReady;
     qint64 m_settleUntil = 0; // member: after a seek, give the player a moment before judging drift again

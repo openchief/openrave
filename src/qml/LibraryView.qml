@@ -2,11 +2,12 @@ import QtQuick
 import QtQuick.Controls.Basic
 import OpenRave
 
-// The media library (idea.md §7b): Discover, Movies, Series, Available and Requests, search, and title pages on top.
+// The media library (idea.md §7b): Discover, Movies, Series, IPTV (coming next), Available and Requests, search, and
+// title pages on top.
 // Pages scroll under the window's header; it stays see-through while a page's hero is at the top.
 Item {
     id: library
-    required property string section // discover | movies | series | available | requests
+    required property string section // discover | movies | series | iptv | available | requests
     property string searchText: ""
     property bool hasKey: false
     property real sidePadding: 48
@@ -14,6 +15,7 @@ Item {
     signal openSettings()
     signal playTrailer(string videoId, string title)
     property bool backgroundTrailers: true // Settings: trailers behind title pages' backdrops
+    property bool webVideo: false // Settings: video links and trailers at all
 
     readonly property bool overHero: stack.currentItem !== null && stack.currentItem.hasHero === true
                                      && stack.currentItem.contentY - stack.currentItem.originY < 40
@@ -29,7 +31,7 @@ Item {
     }
     // The section's page, or search results while there's a search.
     function reset() {
-        if (!hasKey) { stack.clear(); stack.push(noKeyPage); return }
+        if (!hasKey && !sections[section].noKey) { stack.clear(); stack.push(noKeyPage); return }
         const text = searchText.trim()
         if (text !== "") { stack.clear(); stack.push(searchPage, { query: text }); return }
         const page = sections[section]
@@ -77,6 +79,9 @@ Item {
                       [10759, qsTr("Action and adventure")], [9648, qsTr("Mystery")], [99, qsTr("Documentary")]].map(([id, title]) => ({
                 title: title, path: "discover/tv", mediaType: "tv",
                 query: { with_genres: id, sort_by: "popularity.desc" } }))) } },
+        iptv: { component: messagePage, noKey: true, props: { // not TMDB: shown with or without a key
+            title: qsTr("IPTV isn't available yet"),
+            text: qsTr("Live TV channels from your own IPTV playlists are coming next, to watch alone or together in a room.") } },
         available: { component: messagePage, props: {
             title: qsTr("Nothing available yet"),
             text: qsTr("Movies and episodes you link to files on this computer show up here, ready to play or watch together.") } },
@@ -107,6 +112,7 @@ Item {
             onOpen: (type, id) => library.openTitle(type, id)
             onPlayTrailer: (videoId, title) => library.playTrailer(videoId, title)
             backgroundTrailers: library.backgroundTrailers
+            webVideo: library.webVideo
         }
     }
     Component {

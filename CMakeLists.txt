@@ -39,6 +39,7 @@ qt_add_qml_module(openrave
         src/qml/VolumeBar.qml
         src/qml/OpenVideoForm.qml
         src/qml/NavArrow.qml
+        src/qml/SettingSwitch.qml
         src/qml/TrailerPlayer.qml
     SOURCES src/P2PBridge.h src/P2PBridge.cpp src/AppHome.h src/NodeKey.h src/BareRuntime.h src/VideoLink.h
         src/MpvPlayer.h src/MpvPlayer.cpp src/SyncController.h src/SyncController.cpp src/Drift.h src/DevHooks.h

@@ -54,6 +54,10 @@ else
     HOST_OPEN="OPENRAVE_OPEN=$DIR/film.mp4"; GUEST_OPEN=$HOST_OPEN
 fi
 
+# Web videos are off until turned on in Settings: on for both, as a user who wants them would have it.
+mkdir -p "$DIR/h" "$DIR/g"
+printf '[General]\nwebVideo=true\n' | tee "$DIR/h/config.ini" > "$DIR/g/config.ini"
+
 env OPENRAVE_HOME=$DIR/h OPENRAVE_CREATE=$DIR/code OPENRAVE_MEDIA=$MEDIA "$HOST_OPEN" "$FAKE" OPENRAVE_TRACE=1 \
     OPENRAVE_SCRIPT="$HOST" "$APP" 2> "$DIR/host.log" &
 HP=$!
