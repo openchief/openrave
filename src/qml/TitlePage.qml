@@ -14,6 +14,9 @@ Flickable {
     property var details: null
     property string logo: ""
     property string error: ""
+    property bool backgroundMuted: true // the background trailer's sound, off until asked for
+    property bool trailerOpened: false // Watch trailer was pressed: no background trailer until the page shows anew
+    onVisibleChanged: if (visible) trailerOpened = false
     readonly property bool hasHero: true
     signal open(string mediaType, int tmdbId)
     signal back()
@@ -87,6 +90,58 @@ Flickable {
                 asynchronous: true
                 opacity: status === Image.Ready ? 1 : 0
                 Behavior on opacity { NumberAnimation { duration: Theme.duration } }
+            }
+
+            // The trailer, muted, in place of the backdrop: after the backdrop has shown for 5 s, and only once its
+            // frames are moving. The backdrop stays underneath, so a trailer that's missing, fails, stalls or ends
+            // just leaves (or fades back to) the backdrop. Its own player, never the room's; it exists only while
+            // the page is on screen, and each time the page shows again it starts over.
+            Item {
+                id: background
+                anchors.fill: parent
+                readonly property bool wanted: page.visible && !page.trailerOpened && page.trailer !== ""
+                property bool due: false // the backdrop has had its 5 s
+                property bool done: false // failed or ended: the backdrop until the page shows anew
+                readonly property bool rolling: video.item !== null && video.item.rolling
+                onWantedChanged: {
+                    due = false
+                    done = false
+                    if (wanted) delay.restart(); else delay.stop()
+                }
+                Timer { id: delay; interval: 5000; onTriggered: background.due = true }
+
+                Loader {
+                    id: video
+                    anchors.fill: parent
+                    active: background.wanted && background.due && !background.done
+                    sourceComponent: MpvPlayer {
+                        id: player
+                        // Playing, not just open: the first frames are on screen.
+                        readonly property bool rolling: loaded && !paused && position > 0.3
+                        // Fade back to the backdrop a second before the end, then let go of the player.
+                        readonly property bool ending: duration > 0 && position >= duration - 1
+                        muted: page.backgroundMuted
+                        fill: true // cover the area like the backdrop, not sit in black bars
+                        opacity: rolling && !ending ? 1 : 0
+                        Behavior on opacity { NumberAnimation { duration: 700; easing.type: Easing.InOutQuad } }
+                        onOpacityChanged: if (ending && opacity === 0) background.done = true
+                        onLoadedChanged: if (loaded) setPaused(false) // opened paused, like any file
+                        onErrorChanged: if (error !== "") background.done = true
+                        Component.onCompleted: loadVideo(page.trailer)
+                        // A stream that opens but never gets going: keep the backdrop.
+                        Timer { interval: 30000; running: !player.rolling; onTriggered: background.done = true }
+                    }
+                }
+                // Video is brighter than most backdrops: a longer fade into the page, so it has no bottom edge.
+                Rectangle {
+                    anchors.fill: parent
+                    opacity: video.item !== null ? video.item.opacity : 0 // comes and goes with the video
+                    gradient: Gradient {
+                        GradientStop { position: 0.55; color: "transparent" }
+                        GradientStop { position: 0.8; color: Qt.rgba(Theme.page.r, Theme.page.g, Theme.page.b, 0.6) }
+                        GradientStop { position: 0.95; color: Theme.page }
+                    }
+                }
             }
             Rectangle {
                 anchors.fill: parent
@@ -193,7 +248,10 @@ Flickable {
                     accent: true
                     text: qsTr("Watch trailer")
                     icon.source: "icons/play.svg" // Phosphor "play-fill"
-                    onClicked: page.playTrailer(page.trailer, page.name)
+                    onClicked: {
+                        page.trailerOpened = true // the background one stops: no two trailers at once
+                        page.playTrailer(page.trailer, page.name)
+                    }
                 }
                 Label {
                     Layout.fillWidth: true
@@ -203,6 +261,20 @@ Flickable {
                     wrapMode: Text.Wrap
                     textFormat: Text.PlainText
                 }
+            }
+
+            // Sound for the background trailer, while it plays.
+            IconButton {
+                anchors { top: parent.top; topMargin: 88; right: parent.right; rightMargin: page.sidePadding }
+                opacity: background.rolling ? 1 : 0
+                visible: opacity > 0
+                Behavior on opacity { NumberAnimation { duration: Theme.duration } }
+                icon.source: page.backgroundMuted ? "icons/speaker-x.svg" : "icons/speaker-high.svg" // Phosphor "speaker-x" / "speaker-high"
+                Accessible.name: page.backgroundMuted ? qsTr("Unmute trailer") : qsTr("Mute trailer")
+                ToolTip.visible: hovered
+                ToolTip.text: Accessible.name
+                ToolTip.delay: 500
+                onClicked: page.backgroundMuted = !page.backgroundMuted
             }
 
             EmptyState {

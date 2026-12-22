@@ -162,6 +162,7 @@ ApplicationWindow {
 
                 LibraryView {
                     id: library
+                    objectName: "library" // DevHooks: OPENRAVE_TITLE
                     anchors.fill: parent
                     visible: window.playerMode !== "full" && !window.showSettings
                     section: window.section

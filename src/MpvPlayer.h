@@ -34,6 +34,8 @@ class MpvPlayer : public QQuickFramebufferObject
     Q_PROPERTY(QString aspect READ aspect WRITE setAspect NOTIFY aspectChanged)
     // Cut the picture to a shape, keeping its middle, like VLC's Crop menu: "" for none, or e.g. "16:9", "2.35:1".
     Q_PROPERTY(QString crop READ crop WRITE setCrop NOTIFY cropChanged)
+    // Fill the item, cutting off what overflows (like an Image's PreserveAspectCrop), instead of showing it all.
+    Q_PROPERTY(bool fill READ fill WRITE setFill NOTIFY fillChanged)
 
 public:
     explicit MpvPlayer(QQuickItem *parent = nullptr);
@@ -59,6 +61,8 @@ public:
     void setAspect(const QString &aspect);
     QString crop() const { return m_crop; }
     void setCrop(const QString &crop);
+    bool fill() const { return m_fill; }
+    void setFill(bool fill);
     void setVolume(double volume);
     void setMuted(bool muted);
     Q_INVOKABLE void setTrack(const QString &type, int id); // type "audio" or "sub"; id 0 turns it off
@@ -86,6 +90,7 @@ signals:
     void tracksChanged();
     void aspectChanged();
     void cropChanged();
+    void fillChanged();
 
 private:
     void onEvents();
@@ -118,6 +123,7 @@ private:
     QVariantList m_tracks;
     QString m_aspect;
     QString m_crop;
+    bool m_fill = false;
     qint64 m_videoWidth = 0; // the video's size in pixels, for the crop rectangle
     qint64 m_videoHeight = 0;
     QPointer<QProcess> m_resolver; // loadVideo's lookup while it runs

@@ -343,6 +343,15 @@ void MpvPlayer::setAspect(const QString &aspect)
     emit aspectChanged();
 }
 
+void MpvPlayer::setFill(bool fill)
+{
+    if (fill == m_fill)
+        return;
+    m_fill = fill;
+    setString("panscan", fill ? QByteArrayLiteral("1.0") : QByteArrayLiteral("0.0"));
+    emit fillChanged();
+}
+
 void MpvPlayer::setCrop(const QString &crop)
 {
     if (crop == m_crop)
