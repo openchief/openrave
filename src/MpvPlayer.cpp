@@ -98,12 +98,19 @@ public:
     {
         if (!m_ctx)
             return;
+        // Required after every update callback with ADVANCED_CONTROL (render.h); this runs on each one's repaint.
+        mpv_render_context_update(m_ctx);
         QOpenGLFramebufferObject *fbo = framebufferObject();
         mpv_opengl_fbo target{int(fbo->handle()), fbo->width(), fbo->height(), 0};
         int flip = 0; // Qt's FBO is already the right way up for the scene graph
+        // Don't wait here for the frame's display time: this is Qt's render thread, and waiting (~45 ms a frame,
+        // measured) held the whole UI to the video's frame rate, so scrolling stuttered. video-timing-offset=0 goes
+        // with it, as render.h recommends.
+        int block = 0;
         mpv_render_param params[] = {
             {MPV_RENDER_PARAM_OPENGL_FBO, &target},
             {MPV_RENDER_PARAM_FLIP_Y, &flip},
+            {MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME, &block},
             {MPV_RENDER_PARAM_INVALID, nullptr},
         };
         mpv_render_context_render(m_ctx, params);
@@ -135,6 +142,7 @@ MpvPlayer::MpvPlayer(QQuickItem *parent)
     mpv_set_option_string(mpv, "input-default-bindings", "no"); // our UI drives playback, not mpv's keys
     mpv_set_option_string(mpv, "config", "no"); // the user's mpv.conf could change how sync behaves
     mpv_set_option_string(mpv, "ytdl", "no"); // never hand a path to mpv's external downloader hook
+    mpv_set_option_string(mpv, "video-timing-offset", "0"); // with BLOCK_FOR_TARGET_TIME off (MpvRenderer::render)
     mpv_set_option_string(mpv, "sub-auto", "fuzzy"); // subtitles next to the video load by themselves
     // None of mpv's own Lua scripts (stats, console, menus, profiles...): our QML is the interface. This keeps LuaJIT
     // from running at all, which the hardened runtime of a signed release would kill (its JIT isn't MAP_JIT).
