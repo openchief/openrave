@@ -79,5 +79,14 @@ dist-css/
 # Local notes (not shared)
 handover/
 
-# macOS Finder metadata
+# Files operating systems and editors leave behind
 .DS_Store
+._*
+Thumbs.db
+ehthumbs.db
+desktop.ini
+$RECYCLE.BIN/
+.directory
+.Trash-*
+*~
+*.swp

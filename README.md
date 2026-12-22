@@ -39,27 +39,16 @@ Watch together with friends, peer to peer. No accounts, no servers: rooms are fo
 - **Room dock:** on the right on desktop (resizable), next to the video, full screen on mobile. Toggle with the door button or
   <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>B</kbd>.
 
-## Build and run
+## Build
 
-Requirements: Qt 6.8+, CMake 3.21+, Ninja, libmpv (`brew install mpv`; Debian/Ubuntu `libmpv-dev`), and Node.js/npm
-(only to install the P2P core's dependencies).
+OpenRave is source only, so you build it yourself. **[docs/build.md](docs/build.md)** has the full steps for Linux,
+macOS and Windows; in short, with Qt 6.8+, libmpv, CMake, Ninja and Node.js installed:
 
 ```sh
-npm ci --prefix p2p      # exactly the versions in package-lock.json
+npm ci --prefix p2p
 cmake -S . -B build -G Ninja
 cmake --build build
-./build/openrave.app/Contents/MacOS/openrave   # macOS; on Linux/Windows run build/openrave
 ```
-
-To try a room on one machine, start two instances with separate data folders:
-
-```sh
-OPENRAVE_HOME=/tmp/a ./build/openrave.app/Contents/MacOS/openrave
-OPENRAVE_HOME=/tmp/b ./build/openrave.app/Contents/MacOS/openrave
-```
-
-Create a room in one, join with its code in the other, and click **Allow**. Then open the same video in both and
-press play in the host's window.
 
 ## Web videos
 
@@ -79,48 +68,9 @@ To stay a light, steady visitor, the app keeps each lookup for three hours and r
 
 ## Tests
 
-```sh
-ctest --test-dir build      # C++ unit tests
-cd p2p && npm test          # P2P core, over the real public DHT (about a minute)
-tests/watch_party.sh        # two app instances watch together; checks they stay in step (dev build, ffmpeg, ~2 min)
-tests/watch_party.sh free   # the same for a free-play room: independent, then synced on request (~1 min)
-tests/watch_party.sh video  # a web video in a room, including a quality change (~1 min)
-tests/watch_party.sh request  # a member asks for a web video, and it plays for everyone (~1 min)
-```
-
-The `video` and `request` modes stream a generated test film from a local server through a stand-in for the lookup
-(`tests/fake_resolve.mjs`), so they never contact a video site.
-
-`watch_party.sh` needs a dev build, whose test hooks (`src/DevHooks.h`) are off in normal builds:
-`cmake -S . -B build-dev -G Ninja -DOPENRAVE_DEV_OVERRIDES=ON && cmake --build build-dev`.
-
-## Packaging it for yourself
-
-```sh
-make build     # a fully packaged app for this machine, in dist/
-make test      # a dev build with the test hooks; runs the unit tests and opens the app
-make mobile    # coming soon
-make clean
-```
-
-`make build` packages for the system it runs on: a `.dmg` on macOS, a `.tar.gz` on Linux, a `.zip` on Windows (from
-Git Bash/MSYS2 in an MSVC developer shell). Everything the app needs is inside it: Qt, libmpv, ffmpeg and the P2P
-core. It is optimised for the machine it's built on (`-O3`, link-time optimisation, and `-mcpu`/`-march=native`), so
-it may not start on an older CPU of the same kind: build on the oldest kind of machine you'll run it on. The macOS
-build is checked; Linux and Windows packaging isn't yet.
-
-The package is for your own machines: the project doesn't publish builds (see **Source only** above). macOS builds
-are ad-hoc signed by default, which is fine on the Mac that built them; another Mac's Gatekeeper warns about them. If
-you have a Developer ID, you can sign and notarise your own build:
-
-```sh
-make build CODESIGN_ID='Developer ID Application: Your Name (TEAMID)' NOTARY_PROFILE=openrave
-# NOTARY_PROFILE is set up once with: xcrun notarytool store-credentials openrave
-```
-
-That signs everything inside, the P2P core's binaries included, with the hardened runtime and only the JIT
-permission the two JavaScript engines need (`scripts/macos.entitlements`). To try a hardened app before you have an
-ID: `HARDENED=1 scripts/sign-macos-bundle.sh dist/darwin/openrave.app -`.
+See [docs/build.md](docs/build.md#tests). The `watch_party.sh` room tests (`host`, `free`, `video`, `request`) run two
+app copies in one room and check they stay in step; the `video` and `request` modes stream a generated film from a
+local server through a stand-in for the lookup (`tests/fake_resolve.mjs`), so they never contact a video site.
 
 ## Where data is stored
 
@@ -136,6 +86,7 @@ person to every room), `metadata/` for TMDB artwork, and `video/` for recent web
 | `src/` | Qt app: `main.cpp`, `P2PBridge` (runs the P2P core), `MpvPlayer` (libmpv in QML), `SyncController` + `Drift` (watching in step), `PeerName` (cleans names from peers), `AppHome` (data folder), `NodeKey` (identity file) |
 | `src/qml/` | UI: `Main.qml`, `PlayerView.qml`, `RoomPanel.qml`, `SettingsPage.qml`, theme and components |
 | `p2p/` | P2P core (Bare): rooms, invite codes, authentication, join approval, signed room ledger (`roomstate.js`); and the optional web-video lookup (`resolve.mjs`, `playlist.js`), run in its own process |
+| `docs/` | `build.md`: building on Linux, macOS and Windows |
 | `tests/` | C++ unit tests, `watch_party.sh` (two app instances watching together), and `fake_resolve.mjs` (its stand-in for web-video lookups) |
 | `scripts/` | macOS packaging: removing Qt add-ons that can't load, signing |
 | `idea.md` | Design, protocol and roadmap |
