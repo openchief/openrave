@@ -10,6 +10,8 @@ Flickable {
     required property var rows // [{ title, path, query, mediaType }]
     property real sidePadding: 48
     property string error: ""
+    // A row has shown up. Until then the rows take no height, so the footer would sit right under the hero.
+    property bool rowShown: false
     readonly property bool hasHero: true // the header stays see-through over it
     signal open(string mediaType, int tmdbId)
 
@@ -63,10 +65,12 @@ Flickable {
                 cardWidth: page.cardWidth
                 sidePadding: page.sidePadding
                 onOpen: (type, id) => page.open(type, id)
+                onVisibleChanged: if (visible) page.rowShown = true
             }
         }
 
         TmdbAttribution {
+            visible: page.rowShown
             Layout.fillWidth: true
             Layout.leftMargin: page.sidePadding
             Layout.rightMargin: page.sidePadding
