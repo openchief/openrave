@@ -78,3 +78,6 @@ dist-css/
 
 # Local notes (not shared)
 handover/
+
+# macOS Finder metadata
+.DS_Store
