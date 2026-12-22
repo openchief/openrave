@@ -330,6 +330,11 @@ Flickable {
             onOpen: (type, id) => page.open(type, id)
         }
 
-        Item { Layout.preferredHeight: 24 }
+        TmdbAttribution {
+            Layout.fillWidth: true
+            Layout.leftMargin: page.sidePadding
+            Layout.rightMargin: page.sidePadding
+            Layout.bottomMargin: 32
+        }
     }
 }

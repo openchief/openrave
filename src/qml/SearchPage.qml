@@ -44,6 +44,11 @@ GridView {
         }
     }
 
+    footer: TmdbAttribution {
+        width: page.width - 2 * page.sidePadding
+        height: 56
+    }
+
     delegate: Item {
         required property var modelData
         width: page.cellWidth

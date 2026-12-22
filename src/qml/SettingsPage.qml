@@ -79,24 +79,7 @@ ColumnLayout {
             font.pixelSize: Theme.fontSmall
             wrapMode: Text.Wrap
         }
-        // TMDB's terms: their logo and this notice wherever their data is used; logo smaller than ours.
-        RowLayout {
-            Layout.fillWidth: true
-            Layout.topMargin: 8
-            spacing: 12
-            Image {
-                source: "tmdb-logo.svg"
-                sourceSize.height: 12
-                Accessible.name: "TMDB"
-            }
-            Label {
-                Layout.fillWidth: true
-                text: qsTr("This product uses the TMDB API but is not endorsed or certified by TMDB.")
-                color: Theme.textTertiary
-                font.pixelSize: Theme.fontSmall
-                wrapMode: Text.Wrap
-            }
-        }
+        TmdbAttribution { Layout.fillWidth: true; Layout.topMargin: 8 }
     }
 
     RowLayout {

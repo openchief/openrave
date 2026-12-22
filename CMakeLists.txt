@@ -33,6 +33,7 @@ qt_add_qml_module(openrave
         src/qml/MediaCard.qml
         src/qml/RoundImage.qml
         src/qml/EmptyState.qml
+        src/qml/TmdbAttribution.qml
     SOURCES src/P2PBridge.h src/P2PBridge.cpp src/AppHome.h src/NodeKey.h
         src/MpvPlayer.h src/MpvPlayer.cpp src/SyncController.h src/SyncController.cpp src/Drift.h src/DevHooks.h
         src/TmdbClient.h src/TmdbClient.cpp src/ArtworkProvider.h src/ArtworkProvider.cpp
