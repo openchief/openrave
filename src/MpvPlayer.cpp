@@ -1,8 +1,10 @@
 #include "MpvPlayer.h"
+#include "AppHome.h"
 #include "BareRuntime.h"
 #include "VideoLink.h"
 
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTimer>
@@ -207,6 +209,12 @@ void MpvPlayer::load(const QUrl &file)
     m_pendingSize = info.size();
     m_pendingVideoId.clear();
     setOpening(false);
+    m_switching = false;
+    if (!m_streams.isEmpty()) {
+        m_streams.clear();
+        m_quality = 0;
+        emit qualitiesChanged();
+    }
     // Not the last film's position: the host sends this to the room as soon as the new file is open.
     m_position = 0;
     emit positionChanged();
@@ -225,8 +233,33 @@ void MpvPlayer::loadVideo(const QString &linkOrId)
     stopResolving();
     setError({});
     m_pendingVideoId = id;
+    m_retried = false;
     setOpening(true);
+    resolve(id, false);
+}
+
+// Web stream URLs: https only. Dev builds also take the local test server (tests/watch_party.sh).
+static bool streamUrl(const QUrl &url)
+{
+#ifdef OPENRAVE_DEV_OVERRIDES
+    if (url.scheme() == QLatin1String("http") && url.host() == QLatin1String("127.0.0.1"))
+        return true;
+#endif
+    return url.scheme() == QLatin1String("https");
+}
+
+void MpvPlayer::resolve(const QString &id, bool fresh)
+{
     const QString dir = BareRuntime::scriptsDir();
+    QString script = dir + QStringLiteral("/resolve.mjs");
+#ifdef OPENRAVE_DEV_OVERRIDES
+    if (const QString env = qEnvironmentVariable("OPENRAVE_RESOLVER"); !env.isEmpty())
+        script = env; // a stand-in that never asks the site (tests/fake_resolve.mjs)
+#endif
+    // Where the resolver keeps its session and recent results: private, like the rest of the app's home.
+    const QString state = AppHome::path() + QStringLiteral("/video");
+    if (!AppHome::ensure() || !QDir().mkpath(state))
+        qWarning("resolve: can't create %s; nothing will be kept", qPrintable(state));
     auto *proc = new QProcess(this);
     m_resolver = proc;
     connect(proc, &QProcess::errorOccurred, this, [this, proc](QProcess::ProcessError error) {
@@ -240,49 +273,106 @@ void MpvPlayer::loadVideo(const QString &linkOrId)
             return; // replaced or cancelled
         m_resolver = nullptr;
         proc->deleteLater();
-        // One JSON line: { title, duration, video, audio } or { error } (p2p/resolve.mjs).
+        // One JSON line: { title, duration, video, audio, height, qualities, cached } or { error, blocked, page }
+        // (p2p/resolve.mjs).
         const QList<QByteArray> lines = proc->readAllStandardOutput().trimmed().split('\n');
         const QJsonObject out = QJsonDocument::fromJson(lines.last()).object();
         const QUrl video(out.value(QLatin1String("video")).toString());
         const QUrl audio(out.value(QLatin1String("audio")).toString()); // empty: the video has its own sound
-        if (video.scheme() != QLatin1String("https") || (!audio.isEmpty() && audio.scheme() != QLatin1String("https"))) {
+        if (!streamUrl(video) || (!audio.isEmpty() && !streamUrl(audio))) {
             if (const QByteArray err = proc->readAllStandardError().trimmed(); !err.isEmpty())
                 qWarning().noquote() << "resolve:" << err;
-            setError(tr("Couldn't play this video: %1").arg(out.value(QLatin1String("error")).toString(tr("the lookup failed"))));
+            const QUrl page(out.value(QLatin1String("page")).toString());
+            const QString why = out.value(QLatin1String("blocked")).toBool()
+                ? tr("The video site wants to check you're not a bot, so it won't play here for now. It usually passes in a few hours.")
+                : tr("Couldn't play this video: %1").arg(out.value(QLatin1String("error")).toString(tr("the lookup failed")));
+            setError(why, page.scheme() == QLatin1String("https") ? page : QUrl());
             return;
         }
+        m_fromCache = out.value(QLatin1String("cached")).toBool();
         m_pendingName = out.value(QLatin1String("title")).toString();
         m_pendingSize = 0;
         m_position = 0;
         emit positionChanged();
         setPaused(true);
-        // loadfile with named arguments, so the audio URL (commas and all) goes in as one option value, unparsed.
-        QByteArray v = video.toEncoded(), a = audio.toEncoded();
-        char name[] = "name", urlKey[] = "url", flags[] = "flags", options[] = "options", audioFile[] = "audio-file";
-        char loadfile[] = "loadfile", replace[] = "replace";
-        mpv_node audioNode{};
-        audioNode.format = MPV_FORMAT_STRING;
-        audioNode.u.string = a.data();
-        char *optionKeys[] = {audioFile};
-        mpv_node_list optionList{audio.isEmpty() ? 0 : 1, &audioNode, optionKeys};
-        mpv_node args[4]{};
-        char *argKeys[] = {name, urlKey, flags, options};
-        for (mpv_node &n : args)
-            n.format = MPV_FORMAT_STRING;
-        args[0].u.string = loadfile;
-        args[1].u.string = v.data();
-        args[2].u.string = replace;
-        args[3].format = MPV_FORMAT_NODE_MAP;
-        args[3].u.list = &optionList;
-        mpv_node_list argList{4, args, argKeys};
-        mpv_node cmd{};
-        cmd.format = MPV_FORMAT_NODE_MAP;
-        cmd.u.list = &argList;
-        mpv_command_node_async(m_mpv.get(), 0, &cmd); // copies everything before returning
+        m_streams.clear();
+        for (const QJsonValue &q : out.value(QLatin1String("qualities")).toArray()) {
+            const QJsonObject o = q.toObject();
+            const QUrl qv(o.value(QLatin1String("video")).toString()), qa(o.value(QLatin1String("audio")).toString());
+            const int height = o.value(QLatin1String("height")).toInt();
+            if (height > 0 && streamUrl(qv) && (qa.isEmpty() || streamUrl(qa)))
+                m_streams.append({height, qv.toEncoded(), qa.toEncoded()});
+        }
+        m_quality = out.value(QLatin1String("height")).toInt();
+        emit qualitiesChanged();
+        m_switching = false;
+        openStream(video.toEncoded(), audio.toEncoded(), -1);
     });
     // A lookup takes about a second; one that hangs (no network) ends in finished() with no output.
     QTimer::singleShot(20000, proc, [proc] { proc->kill(); });
-    proc->start(BareRuntime::binary(dir), {dir + QStringLiteral("/resolve.mjs"), id});
+    QStringList args{script, id, state};
+    if (fresh)
+        args.append(QStringLiteral("--fresh"));
+    proc->start(BareRuntime::binary(dir), args);
+}
+
+QVariantList MpvPlayer::qualities() const
+{
+    QVariantList out;
+    for (const Stream &s : m_streams)
+        out.append(s.height);
+    return out;
+}
+
+void MpvPlayer::setQuality(int height)
+{
+    if (height == m_quality || !m_loaded || m_videoId.isEmpty())
+        return;
+    for (const Stream &s : std::as_const(m_streams)) {
+        if (s.height != height)
+            continue;
+        m_quality = height;
+        emit qualitiesChanged();
+        m_switching = true;
+        openStream(s.video, s.audio, m_position); // pause is mpv's own setting: it carries over as it is
+        return;
+    }
+}
+
+// loadfile with named arguments, so the audio URL (commas and all) goes in as one option value, unparsed.
+void MpvPlayer::openStream(const QByteArray &video, const QByteArray &audio, double start)
+{
+    QByteArray v = video, a = audio, at = QByteArray::number(start, 'f', 3);
+    char name[] = "name", urlKey[] = "url", flags[] = "flags", options[] = "options", audioFile[] = "audio-file";
+    char startKey[] = "start", loadfile[] = "loadfile", replace[] = "replace";
+    mpv_node optionValues[2]{};
+    char *optionKeys[2]{};
+    int count = 0;
+    if (!a.isEmpty()) {
+        optionKeys[count] = audioFile;
+        optionValues[count].format = MPV_FORMAT_STRING;
+        optionValues[count++].u.string = a.data();
+    }
+    if (start >= 0) {
+        optionKeys[count] = startKey;
+        optionValues[count].format = MPV_FORMAT_STRING;
+        optionValues[count++].u.string = at.data();
+    }
+    mpv_node_list optionList{count, optionValues, optionKeys};
+    mpv_node args[4]{};
+    char *argKeys[] = {name, urlKey, flags, options};
+    for (mpv_node &arg : args)
+        arg.format = MPV_FORMAT_STRING;
+    args[0].u.string = loadfile;
+    args[1].u.string = v.data();
+    args[2].u.string = replace;
+    args[3].format = MPV_FORMAT_NODE_MAP;
+    args[3].u.list = &optionList;
+    mpv_node_list argList{4, args, argKeys};
+    mpv_node cmd{};
+    cmd.format = MPV_FORMAT_NODE_MAP;
+    cmd.u.list = &argList;
+    mpv_command_node_async(m_mpv.get(), 0, &cmd); // copies everything before returning
 }
 
 void MpvPlayer::stopResolving()
@@ -294,13 +384,14 @@ void MpvPlayer::stopResolving()
     }
 }
 
-void MpvPlayer::setError(const QString &error)
+void MpvPlayer::setError(const QString &error, const QUrl &page)
 {
     if (!error.isEmpty())
         setOpening(false);
-    if (error == m_error)
+    if (error == m_error && page == m_errorPage)
         return;
     m_error = error;
+    m_errorPage = page;
     emit errorChanged();
 }
 
@@ -461,6 +552,10 @@ void MpvPlayer::onEvents()
             break;
         }
         case MPV_EVENT_FILE_LOADED:
+            if (m_switching) { // the same video at another quality: nothing changed for anyone but us
+                m_switching = false;
+                break;
+            }
             m_loaded = true;
             m_fileName = m_pendingName;
             m_fileSize = m_pendingSize;
@@ -474,9 +569,19 @@ void MpvPlayer::onEvents()
             break;
         case MPV_EVENT_END_FILE: {
             auto *end = static_cast<mpv_event_end_file *>(e->data);
+            // Kept streams that won't open (their URLs are tied to the IP that asked: the network changed): ask again,
+            // fresh, once, instead of failing. Still opening, so to anyone watching it's one slow open.
+            if (end->reason == MPV_END_FILE_REASON_ERROR && m_opening && m_fromCache && !m_retried && !m_switching) {
+                m_retried = true;
+                resolve(m_pendingVideoId, true);
+                break;
+            }
             if (end->reason == MPV_END_FILE_REASON_ERROR) {
+                m_switching = false; // a quality that won't open: the video is gone, as with any failure
                 setError(tr("Couldn't play %1: %2").arg(m_pendingName, QString::fromUtf8(mpv_error_string(end->error))));
             }
+            if (m_switching && end->reason == MPV_END_FILE_REASON_STOP)
+                break; // setQuality replacing the stream: still loaded, as far as anyone can tell
             if (end->reason != MPV_END_FILE_REASON_REDIRECT && m_loaded) { // replaced or failed: nothing is open now
                 m_loaded = false;
                 emit loadedChanged();

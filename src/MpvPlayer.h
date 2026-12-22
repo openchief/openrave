@@ -21,11 +21,16 @@ class MpvPlayer : public QQuickFramebufferObject
     Q_PROPERTY(qint64 fileSize READ fileSize NOTIFY loadedChanged)
     Q_PROPERTY(QString videoId READ videoId NOTIFY loadedChanged) // the web video open (loadVideo); empty for a file
     Q_PROPERTY(bool opening READ opening NOTIFY openingChanged) // loadVideo: from the lookup until it plays or fails
+    // A web video's resolutions (heights, highest first) and the one playing: each viewer's own, never the room's.
+    Q_PROPERTY(QVariantList qualities READ qualities NOTIFY qualitiesChanged)
+    Q_PROPERTY(int quality READ quality NOTIFY qualitiesChanged)
     Q_PROPERTY(bool paused READ paused NOTIFY pausedChanged)
     Q_PROPERTY(double position READ position NOTIFY positionChanged) // seconds
     Q_PROPERTY(double duration READ duration NOTIFY durationChanged)
     Q_PROPERTY(bool buffering READ buffering NOTIFY bufferingChanged) // waiting for data (network files, slow disks)
     Q_PROPERTY(QString error READ error NOTIFY errorChanged) // why the last file didn't open; empty otherwise
+    // With a web video's error: its page on the site, to open there instead (e.g. the site asked for a bot check).
+    Q_PROPERTY(QUrl errorPage READ errorPage NOTIFY errorChanged)
     // Local to each viewer, not synced: volume, and which audio and subtitle track plays.
     Q_PROPERTY(double volume READ volume WRITE setVolume NOTIFY volumeChanged) // 0-100
     Q_PROPERTY(bool muted READ muted WRITE setMuted NOTIFY volumeChanged)
@@ -48,12 +53,18 @@ public:
     qint64 fileSize() const { return m_fileSize; }
     QString videoId() const { return m_videoId; }
     bool opening() const { return m_opening; }
+    QVariantList qualities() const;
+    int quality() const { return m_quality; }
+    // Reopen the web video at another height, where it was and as it was (playing or paused). The room never sees
+    // it: the video stays loaded throughout, so nothing is sent and nobody else changes.
+    Q_INVOKABLE void setQuality(int height);
     QString pendingVideoId() const { return m_pendingVideoId; } // being looked up or opened, or the last that failed
     bool paused() const { return m_paused; }
     double position() const { return m_position; }
     double duration() const { return m_duration; }
     bool buffering() const { return m_buffering; }
     QString error() const { return m_error; }
+    QUrl errorPage() const { return m_errorPage; }
     double volume() const { return m_volume; }
     bool muted() const { return m_muted; }
     QVariantList tracks() const { return m_tracks; }
@@ -86,6 +97,7 @@ signals:
     void bufferingChanged();
     void errorChanged();
     void openingChanged();
+    void qualitiesChanged();
     void volumeChanged();
     void tracksChanged();
     void aspectChanged();
@@ -96,8 +108,10 @@ private:
     void onEvents();
     void applyCrop();
     void stopResolving();
-    void setError(const QString &error);
+    void setError(const QString &error, const QUrl &page = {});
+    void resolve(const QString &id, bool fresh); // run p2p/resolve.mjs; fresh: not from its kept results
     void setOpening(bool opening);
+    void openStream(const QByteArray &video, const QByteArray &audio, double start); // start < 0: from the beginning
     void command(std::initializer_list<const char *> args);
     void setString(const char *name, const QByteArray &value); // set an mpv property without waiting for it
 
@@ -112,6 +126,13 @@ private:
     QString m_videoId;
     QString m_pendingVideoId;
     bool m_opening = false;
+    struct Stream { int height; QByteArray video, audio; };
+    QList<Stream> m_streams; // loadVideo's resolutions, highest first; empty for a file
+    int m_quality = 0;
+    bool m_switching = false; // setQuality reopening: the old stream's end isn't the video closing
+    bool m_fromCache = false; // this video's streams came from the resolver's kept results
+    bool m_retried = false; // and they failed once already, so it was asked again (fresh)
+    QUrl m_errorPage;
     bool m_paused = true;
     double m_position = 0;
     double m_duration = 0;

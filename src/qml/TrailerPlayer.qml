@@ -62,17 +62,28 @@ Popup {
                     Component.onCompleted: player.loadVideo(popup.videoId)
                 }
 
-                Label {
+                ColumnLayout {
                     anchors.centerIn: parent
-                    width: Math.min(implicitWidth, parent.width - 64)
-                    visible: text !== ""
-                    text: player.error !== "" ? player.error
-                          : !player.loaded ? qsTr("Loading the trailer…")
-                          : player.buffering ? qsTr("Buffering…") : ""
-                    color: player.error !== "" ? Theme.textPrimary : Theme.gray300
-                    wrapMode: Text.Wrap
-                    horizontalAlignment: Text.AlignHCenter
-                    textFormat: Text.PlainText
+                    width: Math.min(statusLabel.implicitWidth, parent.width - 64)
+                    spacing: 16
+                    Label {
+                        id: statusLabel
+                        Layout.fillWidth: true
+                        visible: text !== ""
+                        text: player.error !== "" ? player.error
+                              : !player.loaded ? qsTr("Loading the trailer…")
+                              : player.buffering ? qsTr("Buffering…") : ""
+                        color: player.error !== "" ? Theme.textPrimary : Theme.gray300
+                        wrapMode: Text.Wrap
+                        horizontalAlignment: Text.AlignHCenter
+                        textFormat: Text.PlainText
+                    }
+                    FlatButton { // couldn't play it here: watch it on the site instead
+                        Layout.alignment: Qt.AlignHCenter
+                        visible: player.errorPage.toString() !== ""
+                        text: qsTr("Open on the site")
+                        onClicked: { Qt.openUrlExternally(player.errorPage); popup.close() }
+                    }
                 }
 
                 Rectangle {

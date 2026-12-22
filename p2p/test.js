@@ -67,6 +67,15 @@ function streamPick () {
   const muxed = playlist.pick('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000\nhttps://v.test/one\n', 6000000)
   assert(muxed.video === 'https://v.test/one' && muxed.audio === null, 'muxed variant')
   assert(playlist.pick('#EXTM3U\n', 6000000) === null, 'empty playlist')
+  assert(best.height === 1080, 'height of the pick')
+  // One per resolution, highest first, each with its own audio group.
+  const all = playlist.variants(master)
+  assert(JSON.stringify(all.map((v) => v.height)) === '[2160,1080,240]', 'heights: ' + JSON.stringify(all))
+  assert(all[1].video === 'https://v.test/1080' && all[1].audio === 'https://a.test/234', '1080p entry')
+  assert(all[2].audio === 'https://a.test/233/met/1,/mm/31,29', '240p keeps its own audio group')
+  const twoCodecs = '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2000,RESOLUTION=1920x1080\nhttps://v.test/vp9\n' +
+    '#EXT-X-STREAM-INF:BANDWIDTH=4000,RESOLUTION=1920x1080\nhttps://v.test/avc\n'
+  assert(playlist.variants(twoCodecs).length === 1 && playlist.variants(twoCodecs)[0].video === 'https://v.test/avc', 'one per height, the richer one')
   console.log('stream pick: ok')
 }
 

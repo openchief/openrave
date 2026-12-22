@@ -169,6 +169,12 @@ FocusScope {
             textFormat: Text.PlainText
             horizontalAlignment: Text.AlignHCenter
         }
+        FlatButton { // a web video we couldn't play: watch it on the site instead
+            Layout.alignment: Qt.AlignHCenter
+            visible: player.errorPage.toString() !== ""
+            text: qsTr("Open on the site")
+            onClicked: Qt.openUrlExternally(player.errorPage)
+        }
     }
 
     // A plain white icon over the video (no outline ring, unlike IconButton).
@@ -337,6 +343,38 @@ FocusScope {
                             text: r === 1 ? qsTr("Normal") : r + "×",
                             checked: sync.rate === r,
                             run: () => sync.setRate(r)
+                        }))
+                    }
+                }
+                // A web video's quality: this viewer's own, never sent to the room (MpvPlayer::setQuality).
+                ToolButton {
+                    id: qualityButton
+                    visible: player.qualities.length > 1
+                    implicitHeight: 40
+                    text: player.quality + "p"
+                    hoverEnabled: true
+                    Accessible.name: qsTr("Video quality")
+                    ToolTip.visible: hovered
+                    ToolTip.text: Accessible.name
+                    ToolTip.delay: 500
+                    contentItem: Label {
+                        text: qualityButton.text
+                        color: "white"
+                        font.weight: Font.DemiBold
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                    background: Rectangle {
+                        radius: Theme.radiusButton
+                        color: qualityButton.hovered || qualityList.visible ? Qt.rgba(1, 1, 1, 0.12) : "transparent"
+                    }
+                    onClicked: qualityList.open()
+                    PickList {
+                        id: qualityList
+                        choices: player.qualities.map((h) => ({
+                            text: h >= 2160 ? qsTr("%1p (4K)").arg(h) : h >= 1440 ? qsTr("%1p (2K)").arg(h) : h + "p",
+                            checked: player.quality === h,
+                            run: () => player.setQuality(h)
                         }))
                     }
                 }

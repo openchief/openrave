@@ -16,6 +16,7 @@
   "dependencies": {
     "b4a": "^1.9.1",
     "bare-fetch": "^3.5.0",
+    "bare-fs": "^4.10.0",
     "bare-process": "^4.5.1",
     "hypercore-crypto": "^3.7.0",
     "hyperswarm": "^4.17.2",

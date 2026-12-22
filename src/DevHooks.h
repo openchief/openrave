@@ -125,6 +125,7 @@ inline void run(QQmlApplicationEngine &engine)
                     else if (name == QLatin1String("rate")) sync->setRate(arg);
                     else if (name == QLatin1String("sync")) sync->syncToHost();
                     else if (name == QLatin1String("video")) sync->openVideo(text);
+                    else if (name == QLatin1String("quality")) sync->player()->setQuality(text.toInt());
                     else if (name == QLatin1String("aspect")) sync->player()->setAspect(text);
                     else if (name == QLatin1String("crop")) sync->player()->setCrop(text);
                 });
