@@ -7,9 +7,10 @@
 //              {type:'kick', id} | {type:'handover', id} | {type:'end'}   host only (idea.md §6.6)
 //              {type:'send', data} | {type:'leave'}
 //              {type:'media', playing, position, rate, file, waiting}   host only: the playback state, sent on every
-//                                                    change and every ~2 s (idea.md §8)
-//              {type:'control', action, position, rate}  a member asks the host to play/pause/seek/change speed
-//                                                    (media 'all' only)
+//                                                    change and every ~2 s (idea.md §8); file {name, size, video?}
+//                                                    where video is a web video's 11-character ID
+//              {type:'control', action, position, rate, video}  a member asks the host to play/pause/seek/change
+//                                                    speed, or to open a web video by its 11-character ID (media 'all' only)
 //              {type:'ready', state}                 ours: 'none' (no file), 'ready' or 'buffering'
 // core -> app: {type:'created', code, topic} | {type:'joined', code, topic}
 //              {type:'room', me, host, invite, media}   our key, the host's key and the options; on every change
@@ -17,7 +18,7 @@
 //              {type:'join-request', id, name} | {type:'join-closed', id}  (answered elsewhere, or the guest gave up)
 //              {type:'peer', id, name} | {type:'peer-left', id, name} | {type:'message', from, name, data} | {type:'error', message}
 //              {type:'media', playing, position, rate, file, waiting, at}   from the host; at is in our clock (ms)
-//              {type:'control', from, action, position}   to the host only | {type:'ready', id, state}
+//              {type:'control', from, action, position | rate | video}   to the host only | {type:'ready', id, state}
 //
 // Wire (first line on every connection): {auth, name, chain} from room members, {invite:1, name} from a guest with a
 // code. Then between members: {data} (chat), {chain} (the signed room state, roomstate.js), {rekey} (host, after a kick),
@@ -54,12 +55,13 @@ const MEDIA_BURST = 20 // playback states the host may send per window (one per 
 const CONTROL_BURST = 10 // control requests and ready changes one member may send per window
 const PING_INTERVAL = 2000 // clock pings to every member link
 const PING_SAMPLES = 8 // the offset comes from the lowest-RTT of the last few pings
-const CONTROLS = ['play', 'pause', 'seek', 'rate']
+const CONTROLS = ['play', 'pause', 'seek', 'rate', 'video']
 const READY = ['none', 'ready', 'buffering']
 const DENY_GRACE = 15000 // guest: after a decline, how long the other members still have to let us in
 const AUTH_NS = b4a.from('openrave/room-auth/v1')
 const ROOM_KEY_NS = b4a.from('openrave/room-key/v1')
 const HEX64 = /^[0-9a-f]{64}$/
+const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/
 const HEX128 = /^[0-9a-f]{128}$/
 const REKEY_NS = b4a.from('openrave/rekey/v1')
 
@@ -368,6 +370,11 @@ function cleanMedia (m) {
   const f = file && typeof file === 'object' && typeof file.name === 'string' && Number.isSafeInteger(file.size) && file.size >= 0
     ? { name: file.name.slice(0, 255), size: file.size }
     : null
+  // A web video's ID (MpvPlayer::loadVideo): exactly the 11-character form, or the whole file entry goes.
+  if (f && file.video !== undefined) {
+    if (typeof file.video !== 'string' || !VIDEO_ID.test(file.video)) return null
+    f.video = file.video
+  }
   const w = Array.isArray(waiting) ? waiting.filter((x) => typeof x === 'string' && HEX64.test(x)).slice(0, roomstate.MAX_MEMBERS) : []
   return { playing, position, rate, file: f, waiting: w }
 }
@@ -375,6 +382,7 @@ function cleanMedia (m) {
 function cleanControl (c) {
   if (!c || !CONTROLS.includes(c.action)) return null
   if (c.action === 'rate') return Number.isFinite(c.rate) && c.rate >= 0.25 && c.rate <= 4 ? { action: 'rate', rate: c.rate } : null
+  if (c.action === 'video') return typeof c.video === 'string' && VIDEO_ID.test(c.video) ? { action: 'video', video: c.video } : null
   if (c.action !== 'seek') return { action: c.action }
   return Number.isFinite(c.position) && c.position >= 0 ? { action: 'seek', position: c.position } : null
 }

@@ -8,6 +8,7 @@ const Hyperswarm = require('hyperswarm')
 const process = require('process')
 const invite = require('./invite.js')
 const roomstate = require('./roomstate.js')
+const playlist = require('./playlist.js')
 const sodium = require('sodium-universal')
 
 // seed: the identity the app would read from node_priv_key.json; the same seed rejoins as the same member.
@@ -42,6 +43,32 @@ const timer = setTimeout(() => { console.error('FAIL: timed out'); process.exit(
 const assert = (ok, what) => { if (!ok) throw new Error(what) }
 const throws = (fn) => { try { fn(); return false } catch { return true } }
 const count = (side, type) => side.events.filter((m) => m.type === type).length
+
+// Stream pick (resolve.mjs): the best variant under the cap with its own audio group; commas inside quoted URIs.
+function streamPick () {
+  const master = [
+    '#EXTM3U',
+    '#EXT-X-MEDIA:URI="https://a.test/233/met/1,/mm/31,29",TYPE=AUDIO,GROUP-ID="233",NAME="Default",DEFAULT=YES',
+    '#EXT-X-MEDIA:URI="https://a.test/234-other",TYPE=AUDIO,GROUP-ID="234",NAME="Other",DEFAULT=NO',
+    '#EXT-X-MEDIA:URI="https://a.test/234",TYPE=AUDIO,GROUP-ID="234",NAME="Default",DEFAULT=YES',
+    '#EXT-X-MEDIA:URI="https://a.test/vtt",TYPE=SUBTITLES,GROUP-ID="vtt",DEFAULT=NO',
+    '#EXT-X-STREAM-INF:BANDWIDTH=277210,CODECS="avc1.4D4015,mp4a.40.5",RESOLUTION=426x240,AUDIO="233",SUBTITLES="vtt"',
+    'https://v.test/240',
+    '#EXT-X-STREAM-INF:BANDWIDTH=5742285,CODECS="vp09.00.40.08,mp4a.40.2",RESOLUTION=1920x1080,AUDIO="234"',
+    'https://v.test/1080',
+    '#EXT-X-STREAM-INF:BANDWIDTH=19117677,CODECS="vp09.00.50.08,mp4a.40.2",RESOLUTION=3840x2160,AUDIO="234"',
+    'https://v.test/2160',
+    ''
+  ].join('\n')
+  const best = playlist.pick(master, 6000000)
+  assert(best.video === 'https://v.test/1080' && best.audio === 'https://a.test/234', 'cap or audio group: ' + JSON.stringify(best))
+  const low = playlist.pick(master, 100000)
+  assert(low.video === 'https://v.test/240' && low.audio === 'https://a.test/233/met/1,/mm/31,29', 'fallback or quoted URI: ' + JSON.stringify(low))
+  const muxed = playlist.pick('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000\nhttps://v.test/one\n', 6000000)
+  assert(muxed.video === 'https://v.test/one' && muxed.audio === null, 'muxed variant')
+  assert(playlist.pick('#EXTM3U\n', 6000000) === null, 'empty playlist')
+  console.log('stream pick: ok')
+}
 
 // Room ledger: only the host signs, options are fixed, and forks resolve the same way on every side.
 function ledger () {
@@ -247,13 +274,15 @@ async function playback () {
   assert((await m.next('error')).message.includes('only the host sends'), 'a member sent the playback state')
   h.send({ type: 'media', playing: 'yes', position: 1, rate: 1 })
   assert((await h.next('error')).message.includes('bad playback state'), 'bad state accepted')
+  h.send({ type: 'media', playing: false, position: 0, rate: 1, file: { name: 'x', size: 0, video: 'https://a.test/watch?v=d9MyW72ELq0' } })
+  assert((await h.next('error')).message.includes('bad playback state'), 'a link went out as a video ID')
 
   await new Promise((resolve) => setTimeout(resolve, 3000)) // a few clock pings
   const got = m.next('media')
   const sentAt = Date.now()
-  h.send({ type: 'media', playing: true, position: 12.5, rate: 1, file: { name: 'film.mkv', size: 1234 }, waiting: [mId, 'junk'] })
+  h.send({ type: 'media', playing: true, position: 12.5, rate: 1, file: { name: 'film.mkv', size: 1234, video: 'd9MyW72ELq0' }, waiting: [mId, 'junk'] })
   const st = await got
-  assert(st.playing && st.position === 12.5 && st.file.name === 'film.mkv' && st.file.size === 1234, 'state lost: ' + JSON.stringify(st))
+  assert(st.playing && st.position === 12.5 && st.file.name === 'film.mkv' && st.file.size === 1234 && st.file.video === 'd9MyW72ELq0', 'state lost: ' + JSON.stringify(st))
   assert(st.waiting.length === 1 && st.waiting[0] === mId, 'waiting list not cleaned')
   // Same machine, same clock: the offset must come out near zero.
   assert(Math.abs(st.at - sentAt) < 500, 'clock offset off by ' + (st.at - sentAt) + ' ms')
@@ -287,6 +316,12 @@ async function playback () {
   assert((await all.m.next('error')).message.includes('bad playback request'), 'speed out of range accepted')
   all.m.send({ type: 'control', action: 'rate', rate: 1.5 })
   assert((await sped).rate === 1.5, 'speed request not passed to the host')
+  const opened = all.h.next('control')
+  all.m.send({ type: 'control', action: 'video', video: 'https://a.test/watch?v=d9MyW72ELq0' }) // a link, not an ID
+  assert((await all.m.next('error')).message.includes('bad playback request'), 'a link went out as a video request')
+  all.m.send({ type: 'control', action: 'video', video: 'd9MyW72ELq0' })
+  const v = await opened
+  assert(v.action === 'video' && v.video === 'd9MyW72ELq0' && v.from === all.mId, 'video request not passed: ' + JSON.stringify(v))
   console.log('members can ask the host to seek in a media-all room')
   all.h.kill()
   all.m.kill()
@@ -304,6 +339,7 @@ async function playback () {
 }
 
 async function main () {
+  streamPick()
   ledger()
   if (process.argv.includes('--offline')) { // quick run: ledger checks only, no DHT
     console.log('PASS (offline)')

@@ -13,6 +13,7 @@ FocusScope {
     property bool roomOpen: false
     property bool mini: false // a small window over the library: just the picture, the window handles the clicks
     readonly property alias loaded: player.loaded
+    readonly property alias film: player // for the window: muting the film under a trailer
     signal toggleFullscreen()
     signal toggleRoom()
     // The window's header shows over the video only while the controls do.
@@ -55,6 +56,36 @@ FocusScope {
         title: qsTr("Open a video")
         nameFilters: [qsTr("Videos (*.mkv *.mp4 *.m4v *.mov *.avi *.webm *.ts)"), qsTr("All files (*)")]
         onAccepted: player.load(selectedFile)
+    }
+    // The folder button: a file from this computer, or a web video link. With a say over the room, a link changes the
+    // video for everyone (SyncController::openVideo); a file only ever opens here, since everyone needs their own copy.
+    ThemedDialog {
+        id: openDialog
+        readonly property bool inRoom: view.bridge.state === "inRoom"
+        width: Math.min(440, view.width - 32)
+        title: qsTr("Open a video")
+        onOpened: { form.clear(); form.focusLink() }
+
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 20
+            Label {
+                Layout.fillWidth: true
+                visible: openDialog.inRoom
+                text: view.bridge.freePlay && !view.bridge.isHost ? qsTr("Everyone plays at their own pace here, so this opens just for you.")
+                      : sync.canControl ? qsTr("A link changes the video for everyone in the room. A file opens just for you: everyone needs their own copy.")
+                      : qsTr("The host chooses what the room watches, so this opens just for you.")
+                color: Theme.textSecondary
+                wrapMode: Text.Wrap
+            }
+            OpenVideoForm {
+                id: form
+                Layout.fillWidth: true
+                busy: player.opening
+                onChooseFile: { openDialog.close(); fileDialog.open() }
+                onOpenLink: (text) => { openDialog.close(); sync.openVideo(text) }
+            }
+        }
     }
     FileDialog {
         id: subtitleDialog
@@ -112,20 +143,22 @@ FocusScope {
         }
         Label {
             Layout.fillWidth: true
-            text: sync.hostFile !== ""
-                  ? qsTr("The host is playing %1 (%2). Open your copy to watch along.").arg(sync.hostFile).arg(view.size(sync.hostFileSize))
-                  : qsTr("Open a video from this computer. In a room, everyone opens their own copy and playback stays in step.")
+            text: player.opening ? qsTr("Opening the video…")
+                  : sync.hostVideo !== "" ? qsTr("The host is playing %1.").arg(sync.hostFile)
+                  : sync.hostFile !== ""
+                    ? qsTr("The host is playing %1 (%2). Open your copy to watch along.").arg(sync.hostFile).arg(view.size(sync.hostFileSize))
+                    : qsTr("Open a video from this computer, or paste a video link. In a room, everyone watches in step: a link opens for everyone, a file needs everyone's own copy.")
             color: Theme.textTertiary
             wrapMode: Text.Wrap
             textFormat: Text.PlainText // the file name comes from the host
             horizontalAlignment: Text.AlignHCenter
         }
-        FlatButton {
-            Layout.alignment: Qt.AlignHCenter
+        OpenVideoForm {
+            Layout.fillWidth: true
             Layout.topMargin: 8
-            accent: true
-            text: qsTr("Open video")
-            onClicked: fileDialog.open()
+            busy: player.opening
+            onChooseFile: fileDialog.open()
+            onOpenLink: (text) => sync.openVideo(text)
         }
         Label {
             Layout.fillWidth: true
@@ -139,27 +172,6 @@ FocusScope {
     }
 
     // A plain white icon over the video (no outline ring, unlike IconButton).
-    component BarButton: ToolButton {
-        id: b
-        property string tip
-        implicitWidth: 40
-        implicitHeight: 40
-        padding: 0
-        display: AbstractButton.IconOnly
-        icon.width: 22
-        icon.height: 22
-        icon.color: !enabled ? Theme.textTertiary : checked ? Theme.accent : "white"
-        hoverEnabled: true
-        Accessible.name: tip
-        ToolTip.visible: hovered && tip !== ""
-        ToolTip.text: tip
-        ToolTip.delay: 500
-        background: Rectangle {
-            radius: width / 2
-            color: b.down ? Qt.rgba(1, 1, 1, 0.25) : b.hovered || b.visualFocus ? Qt.rgba(1, 1, 1, 0.12) : "transparent"
-        }
-    }
-
     // A short list that opens above its button: speed, audio and subtitle tracks.
     component PickList: Popup {
         id: pick
@@ -230,7 +242,9 @@ FocusScope {
                 Layout.fillWidth: true
                 Layout.leftMargin: 8
                 visible: text !== ""
-                text: sync.waitingFor.length > 0 ? qsTr("Waiting for %1").arg(sync.waitingFor.join(", "))
+                text: player.opening ? qsTr("Opening the video…")
+                      : player.error !== "" ? player.error // e.g. a link that didn't open, while the last video plays on
+                      : sync.waitingFor.length > 0 ? qsTr("Waiting for %1").arg(sync.waitingFor.join(", "))
                       : sync.hostFile !== "" && sync.hostFileSize !== player.fileSize
                         ? qsTr("Your file isn't the same size as the host's (%1, %2): it may be a different version.").arg(sync.hostFile).arg(view.size(sync.hostFileSize))
                       : sync.localPause ? qsTr("Paused just for you. Press play to catch up with the room.")
@@ -277,36 +291,15 @@ FocusScope {
                     color: "white"
                     font.features: { "tnum": 1 } // digits don't jiggle as they change
                 }
-                Slider {
+                SeekBar {
                     id: seekBar
                     Layout.fillWidth: true
                     Layout.leftMargin: 8
                     Layout.rightMargin: 8
                     enabled: sync.canControl && player.duration > 0
-                    from: 0
-                    to: Math.max(player.duration, 1)
-                    // Follows the player, except while being dragged; the seek happens on release.
-                    Binding on value { value: player.position; when: !seekBar.pressed }
-                    onPressedChanged: if (!pressed) sync.seek(value)
-                    Accessible.name: qsTr("Position")
-                    background: Rectangle {
-                        x: seekBar.leftPadding
-                        y: seekBar.topPadding + seekBar.availableHeight / 2 - height / 2
-                        width: seekBar.availableWidth
-                        height: seekBar.hovered || seekBar.pressed ? 6 : 4
-                        radius: height / 2
-                        color: Qt.rgba(1, 1, 1, 0.25)
-                        Rectangle { width: seekBar.visualPosition * parent.width; height: parent.height; radius: parent.radius; color: Theme.accent }
-                    }
-                    handle: Rectangle {
-                        x: seekBar.leftPadding + seekBar.visualPosition * (seekBar.availableWidth - width)
-                        y: seekBar.topPadding + seekBar.availableHeight / 2 - height / 2
-                        implicitWidth: 14
-                        implicitHeight: 14
-                        radius: 7
-                        color: "white"
-                        visible: seekBar.enabled && (seekBar.hovered || seekBar.pressed || seekBar.visualFocus)
-                    }
+                    playhead: player.position
+                    duration: player.duration
+                    onSeek: (seconds) => sync.seek(seconds)
                 }
                 Label {
                     Layout.rightMargin: 4
@@ -406,37 +399,15 @@ FocusScope {
                     tip: player.muted ? qsTr("Unmute (M)") : qsTr("Mute (M)")
                     onClicked: player.muted = !player.muted
                 }
-                Slider {
-                    id: volumeBar
+                VolumeBar {
                     visible: view.width > 700
                     Layout.preferredWidth: 90
-                    from: 0
-                    to: 100
-                    Binding on value { value: player.muted ? 0 : player.volume; when: !volumeBar.pressed }
-                    onMoved: { player.volume = value; if (player.muted && value > 0) player.muted = false }
-                    Accessible.name: qsTr("Volume")
-                    background: Rectangle {
-                        x: volumeBar.leftPadding
-                        y: volumeBar.topPadding + volumeBar.availableHeight / 2 - height / 2
-                        width: volumeBar.availableWidth
-                        height: 4
-                        radius: 2
-                        color: Qt.rgba(1, 1, 1, 0.25)
-                        Rectangle { width: volumeBar.visualPosition * parent.width; height: parent.height; radius: 2; color: "white" }
-                    }
-                    handle: Rectangle {
-                        x: volumeBar.leftPadding + volumeBar.visualPosition * (volumeBar.availableWidth - width)
-                        y: volumeBar.topPadding + volumeBar.availableHeight / 2 - height / 2
-                        implicitWidth: 12
-                        implicitHeight: 12
-                        radius: 6
-                        color: "white"
-                    }
+                    target: player
                 }
                 BarButton {
                     icon.source: "icons/folder-open.svg"
                     tip: qsTr("Open video")
-                    onClicked: fileDialog.open()
+                    onClicked: openDialog.open()
                 }
                 BarButton {
                     icon.source: "icons/chat-circle-text.svg" // Phosphor "chat-circle-text"

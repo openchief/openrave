@@ -59,7 +59,7 @@ ApplicationWindow {
     }
     Shortcut {
         sequence: "Esc"
-        enabled: !approveDialog.visible
+        enabled: !approveDialog.visible && !trailer.visible // the trailer closes itself on Esc
         onActivated: window.back()
     }
 
@@ -170,6 +170,7 @@ ApplicationWindow {
                     sidePadding: 2 * window.margin
                     topInset: window.headerHeight
                     onOpenSettings: window.showSettings = true
+                    onPlayTrailer: (videoId, title) => trailer.play(videoId, title)
                 }
 
                 SettingsPage {
@@ -424,6 +425,16 @@ ApplicationWindow {
                 onClicked: window.roomOpen = !window.roomOpen
             }
         }
+    }
+
+    // A trailer plays in its own player, outside the room. The film keeps going (in a room it's the room's clock),
+    // muted for us alone while the trailer is up.
+    TrailerPlayer {
+        id: trailer
+        objectName: "trailer" // DevHooks: OPENRAVE_TRAILER
+        property bool filmWasMuted: false
+        onAboutToShow: { filmWasMuted = playerView.film.muted; playerView.film.muted = true }
+        onClosed: playerView.film.muted = filmWasMuted
     }
 
     // Join requests wait in a queue: the dialog never changes under the user's click, and the

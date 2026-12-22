@@ -1,7 +1,9 @@
 #include "P2PBridge.h"
 #include "AppHome.h"
+#include "BareRuntime.h"
 #include "NodeKey.h"
 #include "PeerName.h"
+#include "VideoLink.h"
 
 #include <algorithm>
 #include <utility>
@@ -15,45 +17,6 @@
 namespace {
 
 constexpr qint64 MaxUnterminatedOutput = 4 * 1024 * 1024; // the sidecar caps its own lines far below this
-
-// Where p2p/index.js lives: shipped inside the app by `cmake --install`, else the source tree (dev builds).
-QString p2pDir()
-{
-#ifdef OPENRAVE_DEV_OVERRIDES
-    // Opt-in dev override (cmake -DOPENRAVE_DEV_OVERRIDES=ON): normal builds never take the code they run from the
-    // environment, debug or not.
-    if (const QString env = qEnvironmentVariable("OPENRAVE_P2P_DIR"); !env.isEmpty())
-        return env;
-#endif
-#ifdef Q_OS_MACOS
-    const QString bundled = QCoreApplication::applicationDirPath() + QStringLiteral("/../Resources/p2p");
-#else
-    const QString bundled = QCoreApplication::applicationDirPath() + QStringLiteral("/p2p");
-#endif
-#ifndef NDEBUG
-    if (!QFileInfo::exists(bundled + QStringLiteral("/index.js")))
-        return QStringLiteral(OPENRAVE_P2P_DIR); // dev builds run it from the source tree
-#endif
-    return QDir(bundled).absolutePath(); // release builds never run code from outside the app
-}
-
-// The native Bare binary npm installed for this platform (node_modules/.bin/bare is a Node wrapper).
-QString bareBinary(const QString &dir)
-{
-#ifdef OPENRAVE_DEV_OVERRIDES
-    if (const QString env = qEnvironmentVariable("OPENRAVE_BARE"); !env.isEmpty())
-        return env;
-#endif
-    const QDir modules(dir + QStringLiteral("/node_modules"));
-    for (const QString &pkg : modules.entryList({QStringLiteral("bare-runtime-*")}, QDir::Dirs)) {
-        for (const char *name : {"bare", "bare.exe"}) {
-            const QFileInfo bin(modules.filePath(pkg + QStringLiteral("/bin/") + QLatin1String(name)));
-            if (bin.isExecutable())
-                return bin.absoluteFilePath();
-        }
-    }
-    return {};
-}
 
 } // namespace
 
@@ -127,8 +90,8 @@ P2PBridge::P2PBridge(QObject *parent)
 
 void P2PBridge::startSidecar()
 {
-    const QString dir = p2pDir();
-    const QString bare = bareBinary(dir);
+    const QString dir = BareRuntime::scriptsDir();
+    const QString bare = BareRuntime::binary(dir);
     if (bare.isEmpty()) {
         // Deferred so QML has connected its handlers by the time this fires.
         QTimer::singleShot(0, this, [this, dir] {
@@ -230,6 +193,11 @@ void P2PBridge::sendMedia(const QJsonObject &state)
 void P2PBridge::control(const QString &action, double value)
 {
     send({{"type", "control"}, {"action", action}, {action == "rate" ? "rate" : "position", value}});
+}
+
+void P2PBridge::controlVideo(const QString &videoId)
+{
+    send({{"type", "control"}, {"action", "video"}, {"video", videoId}});
 }
 
 void P2PBridge::setReady(const QString &state)
@@ -335,6 +303,11 @@ void P2PBridge::handle(const QJsonObject &msg)
         emit mediaReceived(state);
     } else if (type == "control") {
         const QString action = msg.value("action").toString();
+        if (action == QLatin1String("video")) {
+            if (const QString id = msg.value("video").toString(); VideoLink::isId(id)) // the sidecar checked it too
+                emit videoRequested(msg.value("from").toString(), id);
+            return;
+        }
         emit controlRequested(msg.value("from").toString(), action, msg.value(action == "rate" ? "rate" : "position").toDouble());
     } else if (type == "ready") {
         emit peerReady(msg.value("id").toString(), msg.value("state").toString());

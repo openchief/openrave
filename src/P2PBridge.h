@@ -55,6 +55,7 @@ public:
     // Playback (idea.md §8), used by SyncController. Host: the room's state. Member: a request to the host.
     void sendMedia(const QJsonObject &state);
     void control(const QString &action, double value = 0); // value: position for seek, speed for rate
+    void controlVideo(const QString &videoId); // ask the host to open this web video for the room
     void setReady(const QString &state); // "none" (no file), "ready" or "buffering"
 
 signals:
@@ -73,6 +74,7 @@ signals:
     // From the host: {playing, position, rate, at, file: {name, size} | null, waiting: [ids]}; at is our clock, in ms
     void mediaReceived(const QJsonObject &state);
     void controlRequested(const QString &from, const QString &action, double value); // we're host; as control()
+    void videoRequested(const QString &from, const QString &videoId); // we're host; as controlVideo(), ID checked
     void peerReady(const QString &id, const QString &state);
 
 private:

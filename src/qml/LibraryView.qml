@@ -12,6 +12,7 @@ Item {
     property real sidePadding: 48
     property real topInset: 72 // the header's height
     signal openSettings()
+    signal playTrailer(string videoId, string title)
 
     readonly property bool overHero: stack.currentItem !== null && stack.currentItem.hasHero === true
                                      && stack.currentItem.contentY - stack.currentItem.originY < 40
@@ -99,7 +100,11 @@ Item {
     }
     Component {
         id: titlePage
-        TitlePage { sidePadding: library.sidePadding; onOpen: (type, id) => library.openTitle(type, id) }
+        TitlePage {
+            sidePadding: library.sidePadding
+            onOpen: (type, id) => library.openTitle(type, id)
+            onPlayTrailer: (videoId, title) => library.playTrailer(videoId, title)
+        }
     }
     Component {
         id: searchPage

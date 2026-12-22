@@ -17,6 +17,7 @@ Flickable {
     readonly property bool hasHero: true
     signal open(string mediaType, int tmdbId)
     signal back()
+    signal playTrailer(string videoId, string title)
 
     contentHeight: column.implicitHeight
     boundsBehavior: Flickable.StopAtBounds
@@ -40,6 +41,14 @@ Flickable {
         const n = details.number_of_seasons ?? 0
         return n === 1 ? qsTr("1 season") : qsTr("%1 seasons").arg(n)
     }
+    // The video ID of the best trailer TMDB lists: an official English trailer first, then any trailer, then a
+    // teaser. Only IDs in the 11-character form the resolver takes (p2p/resolve.mjs); other hosts use other forms.
+    readonly property string trailer: {
+        const videos = (details?.videos?.results ?? []).filter((v) => /^[A-Za-z0-9_-]{11}$/.test(v.key ?? ""))
+        const rank = (v) => (v.type === "Trailer" ? 0 : v.type === "Teaser" ? 4 : 8) + (v.official ? 0 : 2) + (v.iso_639_1 === "en" ? 0 : 1)
+        const best = videos.filter((v) => v.type === "Trailer" || v.type === "Teaser").sort((a, b) => rank(a) - rank(b))[0]
+        return best?.key ?? ""
+    }
     readonly property string people: {
         if (!details) return ""
         if (mediaType === "tv")
@@ -48,7 +57,7 @@ Flickable {
     }
 
     Component.onCompleted: TmdbClient.get(mediaType + "/" + tmdbId, {
-        append_to_response: mediaType === "movie" ? "credits,images,release_dates" : "credits,images,content_ratings",
+        append_to_response: mediaType === "movie" ? "credits,images,release_dates,videos" : "credits,images,content_ratings,videos",
         include_image_language: "en,null"
     }, 168, (data, error) => {
         if (!data) { page.error = error; return }
@@ -177,6 +186,14 @@ Flickable {
                     wrapMode: Text.Wrap
                     textFormat: Text.PlainText
                     lineHeight: 1.15
+                }
+                FlatButton {
+                    visible: page.trailer !== ""
+                    Layout.topMargin: 4
+                    accent: true
+                    text: qsTr("Watch trailer")
+                    icon.source: "icons/play.svg" // Phosphor "play-fill"
+                    onClicked: page.playTrailer(page.trailer, page.name)
                 }
                 Label {
                     Layout.fillWidth: true

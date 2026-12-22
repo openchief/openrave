@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QPointer>
+#include <QProcess>
 #include <QQuickFramebufferObject>
 #include <QUrl>
 #include <QtQml/qqmlregistration.h>
@@ -17,6 +19,8 @@ class MpvPlayer : public QQuickFramebufferObject
     Q_PROPERTY(bool loaded READ loaded NOTIFY loadedChanged) // a file is open and playable
     Q_PROPERTY(QString fileName READ fileName NOTIFY loadedChanged)
     Q_PROPERTY(qint64 fileSize READ fileSize NOTIFY loadedChanged)
+    Q_PROPERTY(QString videoId READ videoId NOTIFY loadedChanged) // the web video open (loadVideo); empty for a file
+    Q_PROPERTY(bool opening READ opening NOTIFY openingChanged) // loadVideo: from the lookup until it plays or fails
     Q_PROPERTY(bool paused READ paused NOTIFY pausedChanged)
     Q_PROPERTY(double position READ position NOTIFY positionChanged) // seconds
     Q_PROPERTY(double duration READ duration NOTIFY durationChanged)
@@ -40,6 +44,9 @@ public:
     bool loaded() const { return m_loaded; }
     QString fileName() const { return m_fileName; }
     qint64 fileSize() const { return m_fileSize; }
+    QString videoId() const { return m_videoId; }
+    bool opening() const { return m_opening; }
+    QString pendingVideoId() const { return m_pendingVideoId; } // being looked up or opened, or the last that failed
     bool paused() const { return m_paused; }
     double position() const { return m_position; }
     double duration() const { return m_duration; }
@@ -59,6 +66,10 @@ public:
 
     // Opens paused at the start, so nothing plays until the room says so.
     Q_INVOKABLE void load(const QUrl &file);
+    // A web video by its 11-character ID, or a pasted link with one in it (VideoLink.h): p2p/resolve.mjs finds its
+    // stream in a separate process, then it opens like load(). Only the ID goes on, so nothing outside the app chooses
+    // what mpv fetches. Errors land in `error`.
+    Q_INVOKABLE void loadVideo(const QString &linkOrId);
     Q_INVOKABLE void setPaused(bool paused);
     Q_INVOKABLE void seek(double seconds);
     void setSpeed(double speed);
@@ -70,6 +81,7 @@ signals:
     void durationChanged();
     void bufferingChanged();
     void errorChanged();
+    void openingChanged();
     void volumeChanged();
     void tracksChanged();
     void aspectChanged();
@@ -78,6 +90,9 @@ signals:
 private:
     void onEvents();
     void applyCrop();
+    void stopResolving();
+    void setError(const QString &error);
+    void setOpening(bool opening);
     void command(std::initializer_list<const char *> args);
     void setString(const char *name, const QByteArray &value); // set an mpv property without waiting for it
 
@@ -89,6 +104,9 @@ private:
     qint64 m_fileSize = 0;
     QString m_pendingName; // the file being opened, until mpv says it loaded
     qint64 m_pendingSize = 0;
+    QString m_videoId;
+    QString m_pendingVideoId;
+    bool m_opening = false;
     bool m_paused = true;
     double m_position = 0;
     double m_duration = 0;
@@ -102,4 +120,5 @@ private:
     QString m_crop;
     qint64 m_videoWidth = 0; // the video's size in pixels, for the crop rectangle
     qint64 m_videoHeight = 0;
+    QPointer<QProcess> m_resolver; // loadVideo's lookup while it runs
 };

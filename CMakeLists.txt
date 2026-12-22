@@ -34,7 +34,12 @@ qt_add_qml_module(openrave
         src/qml/RoundImage.qml
         src/qml/EmptyState.qml
         src/qml/TmdbAttribution.qml
-    SOURCES src/P2PBridge.h src/P2PBridge.cpp src/AppHome.h src/NodeKey.h
+        src/qml/BarButton.qml
+        src/qml/SeekBar.qml
+        src/qml/VolumeBar.qml
+        src/qml/OpenVideoForm.qml
+        src/qml/TrailerPlayer.qml
+    SOURCES src/P2PBridge.h src/P2PBridge.cpp src/AppHome.h src/NodeKey.h src/BareRuntime.h src/VideoLink.h
         src/MpvPlayer.h src/MpvPlayer.cpp src/SyncController.h src/SyncController.cpp src/Drift.h src/DevHooks.h
         src/TmdbClient.h src/TmdbClient.cpp src/ArtworkProvider.h src/ArtworkProvider.cpp
     RESOURCES src/qml/icons/door.svg src/qml/icons/gear.svg src/qml/icons/copy.svg src/qml/icons/check.svg
@@ -168,4 +173,10 @@ if(NOT ANDROID AND NOT IOS)
     target_include_directories(drift_test PRIVATE src)
     target_link_libraries(drift_test PRIVATE Qt6::Core)
     add_test(NAME drift COMMAND drift_test)
+
+    qt_add_executable(videolink_test tests/videolink_test.cpp)
+    set_target_properties(videolink_test PROPERTIES MACOSX_BUNDLE FALSE WIN32_EXECUTABLE FALSE)
+    target_include_directories(videolink_test PRIVATE src)
+    target_link_libraries(videolink_test PRIVATE Qt6::Core)
+    add_test(NAME videolink COMMAND videolink_test)
 endif()

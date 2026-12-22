@@ -1,0 +1,49 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+
+// Pick a file from this computer, or paste a web video link: the player's empty screen and its Open dialog.
+ColumnLayout {
+    id: form
+    property bool busy: false // a video is being opened: one at a time
+    signal chooseFile()
+    signal openLink(string text)
+
+    function focusLink() { linkField.forceActiveFocus() }
+    function clear() { linkField.clear() }
+
+    spacing: 0
+
+    FlatButton {
+        Layout.alignment: Qt.AlignHCenter
+        accent: true
+        text: qsTr("Open video")
+        onClicked: form.chooseFile()
+    }
+    Label {
+        Layout.alignment: Qt.AlignHCenter
+        Layout.topMargin: 12
+        Layout.bottomMargin: 12
+        text: qsTr("or")
+        color: Theme.textTertiary
+        font.pixelSize: Theme.fontSmall
+    }
+    RowLayout {
+        Layout.fillWidth: true
+        spacing: 12
+        UnderlineField {
+            id: linkField
+            Layout.fillWidth: true
+            placeholderText: qsTr("Paste a video link")
+            Accessible.name: qsTr("Video link")
+            inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoPredictiveText
+            onAccepted: if (linkButton.enabled) linkButton.clicked()
+        }
+        FlatButton {
+            id: linkButton
+            enabled: linkField.text.trim() !== "" && !form.busy
+            text: qsTr("Play")
+            onClicked: form.openLink(linkField.text)
+        }
+    }
+}

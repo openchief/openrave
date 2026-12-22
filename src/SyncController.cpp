@@ -1,5 +1,6 @@
 #include "SyncController.h"
 #include "Drift.h"
+#include "VideoLink.h"
 
 #include <QDateTime>
 #include <QJsonArray>
@@ -51,6 +52,7 @@ void SyncController::setBridge(P2PBridge *bridge)
         });
         connect(bridge, &P2PBridge::mediaReceived, this, &SyncController::onMedia);
         connect(bridge, &P2PBridge::controlRequested, this, &SyncController::onControl);
+        connect(bridge, &P2PBridge::videoRequested, this, &SyncController::onVideoRequest);
         connect(bridge, &P2PBridge::peerReady, this, [this](const QString &id, const QString &state) {
             m_ready.insert(id, state);
             if (leading())
@@ -218,6 +220,17 @@ void SyncController::setRate(double rate)
     }
 }
 
+void SyncController::openVideo(const QString &linkOrId)
+{
+    if (!m_player)
+        return;
+    const QString id = VideoLink::id(linkOrId);
+    if (!id.isEmpty() && inRoom() && !leading() && canControl())
+        m_bridge->controlVideo(id); // comes back with the host's state, which opens it here too
+    else
+        m_player->loadVideo(linkOrId); // also reports a link with no video in it
+}
+
 void SyncController::apply()
 {
     if (m_player) {
@@ -238,10 +251,13 @@ void SyncController::broadcast(bool force)
     QJsonArray waiting;
     for (const QString &id : waitingIds())
         waiting.append(id);
+    QJsonObject file{{"name", m_player->fileName()}, {"size", m_player->fileSize()}};
+    if (!m_player->videoId().isEmpty())
+        file.insert("video", m_player->videoId()); // a web video: members open it themselves (onMedia)
     QJsonObject state{
         {"playing", m_wantPlay && loaded && waiting.isEmpty()},
         {"rate", m_rate},
-        {"file", loaded ? QJsonValue(QJsonObject{{"name", m_player->fileName()}, {"size", m_player->fileSize()}}) : QJsonValue()},
+        {"file", loaded ? QJsonValue(file) : QJsonValue()},
         {"waiting", waiting},
     };
     if (!force && state == m_lastSent)
@@ -293,6 +309,7 @@ void SyncController::onRoomChanged()
         m_localPause = false;
     if (!inRoom()) {
         m_remote = {};
+        m_hostVideoSeen.clear();
         m_ready.clear();
         m_sentReady.clear(); // the next sidecar starts with "none"
     }
@@ -318,8 +335,22 @@ void SyncController::onMedia(const QJsonObject &state)
     if (inRoom() && m_bridge->isHost())
         return;
     m_remote = state; // in free play, kept for syncToHost and the host's file name; not followed
+    // The host started a web video: everyone can open the same stream, so do it for the member (a file needs their
+    // own copy). Only when it changes, so a free-play member's own pick isn't undone every 2 s, nor a failed one
+    // retried. The ID was checked by the sidecar (cleanMedia) and is checked again by loadVideo.
+    if (const QString video = hostVideo(); m_player && !video.isEmpty() && video != m_hostVideoSeen) {
+        m_hostVideoSeen = video;
+        if (video != m_player->videoId() && video != m_player->pendingVideoId())
+            m_player->loadVideo(video);
+    }
     follow();
     emit changed();
+}
+
+void SyncController::onVideoRequest(const QString &, const QString &videoId)
+{
+    if (leading() && m_player) // the sidecar only passes these to the host of a media-'all' room
+        m_player->loadVideo(videoId);
 }
 
 void SyncController::onControl(const QString &, const QString &action, double position) // position: speed for rate

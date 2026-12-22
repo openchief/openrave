@@ -2,13 +2,15 @@
 // Dev aids, compiled only with -DOPENRAVE_DEV_OVERRIDES=ON (never in normal builds). They let the app be checked and
 // driven without anyone clicking: screenshots, and two instances watching together (tests/watch_party.sh).
 //
-// OPENRAVE_GRAB=<file.png>      save the window after 3 s, then quit
+// OPENRAVE_GRAB=<file.png>      save the window after 3 s (or OPENRAVE_GRAB_MS), then quit
 // OPENRAVE_OPEN=<video>         open it once the first frame is drawn (and play it, outside a room with no script)
 // OPENRAVE_CREATE=<codefile>    create a room (OPENRAVE_MEDIA=host|all|free, default host), write its code to
 //                               the file, and allow every join request
 // OPENRAVE_JOIN=<codefile>      wait for the file, then join the room in it
 // OPENRAVE_SCRIPT=<steps>       e.g. "2:play,15:pause,20:seek=100,30:rate=1.5,32:aspect=4:3,45:quit": seconds after the first peer
 //                               connects (or after start, outside a room); steps go through SyncController like clicks
+// OPENRAVE_OPEN_VIDEO=<link>    open a web video link in the room's player (MpvPlayer::loadVideo), like OPENRAVE_OPEN
+// OPENRAVE_TRAILER=<video id>  open the trailer player on it (TrailerPlayer.qml), once the first frame is drawn
 // OPENRAVE_TRACE=1              mute, and print "trace <epoch ms> <position> <paused>" every 250 ms to stderr
 
 #include "MpvPlayer.h"
@@ -39,7 +41,8 @@ inline void run(QQmlApplicationEngine &engine)
     const auto env = [](const char *name) { return qEnvironmentVariable(name); };
 
     if (const QString grab = env("OPENRAVE_GRAB"); !grab.isEmpty()) {
-        QTimer::singleShot(3000, root, [root, grab] {
+        const int after = env("OPENRAVE_GRAB_MS").toInt();
+        QTimer::singleShot(after > 0 ? after : 3000, root, [root, grab] {
             auto *window = qobject_cast<QQuickWindow *>(root);
             QCoreApplication::exit(window && window->grabWindow().save(grab) ? 0 : 1);
         });
@@ -47,6 +50,16 @@ inline void run(QQmlApplicationEngine &engine)
 
     const QString createFile = env("OPENRAVE_CREATE"), joinFile = env("OPENRAVE_JOIN"), script = env("OPENRAVE_SCRIPT");
     const bool inRoom = !createFile.isEmpty() || !joinFile.isEmpty();
+
+    if (const QString id = env("OPENRAVE_TRAILER"); !id.isEmpty()) {
+        if (QObject *trailer = root->findChild<QObject *>(QStringLiteral("trailer")))
+            QTimer::singleShot(500, trailer, [trailer, id] {
+                QMetaObject::invokeMethod(trailer, "play", QVariant(id), QVariant(QStringLiteral("Trailer")));
+            });
+    }
+
+    if (const QString link = env("OPENRAVE_OPEN_VIDEO"); !link.isEmpty())
+        QTimer::singleShot(500, player, [player, link] { player->loadVideo(link); });
 
     if (const QString open = env("OPENRAVE_OPEN"); !open.isEmpty()) {
         // After the first frame: mpv's video output needs the player's renderer, made when it is first drawn.
@@ -94,6 +107,7 @@ inline void run(QQmlApplicationEngine &engine)
                     else if (name == QLatin1String("seek")) sync->seek(arg);
                     else if (name == QLatin1String("rate")) sync->setRate(arg);
                     else if (name == QLatin1String("sync")) sync->syncToHost();
+                    else if (name == QLatin1String("video")) sync->openVideo(text);
                     else if (name == QLatin1String("aspect")) sync->player()->setAspect(text);
                     else if (name == QLatin1String("crop")) sync->player()->setCrop(text);
                 });

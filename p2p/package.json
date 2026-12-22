@@ -15,10 +15,12 @@
   },
   "dependencies": {
     "b4a": "^1.9.1",
+    "bare-fetch": "^3.5.0",
     "bare-process": "^4.5.1",
     "hypercore-crypto": "^3.7.0",
     "hyperswarm": "^4.17.2",
-    "sodium-universal": "^5.0.1"
+    "sodium-universal": "^5.0.1",
+    "youtubei.js": "^18.3.0"
   },
   "devDependencies": {
     "bare": "^1.40.2",
