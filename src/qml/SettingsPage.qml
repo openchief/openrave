@@ -2,16 +2,18 @@ import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 
-// Settings. For now: the username peers see as "name (a1b2c3)".
+// Settings: the username peers see as "name (a1b2c3)", and the TMDB key (write-only: never shown back).
 ColumnLayout {
     id: page
     property string username
-    signal saved(string username)
+    property bool hasTmdbKey: false
+    signal saved(string username, string tmdbKey) // tmdbKey "" keeps the saved key
+    signal tmdbKeyRemoved()
     signal closed()
 
     spacing: 24
     property bool active: false // true while Settings is the open page (it can be hidden under the room on mobile)
-    onActiveChanged: if (active) nameField.text = username // a fresh open drops unsaved edits; hiding doesn't
+    onActiveChanged: if (active) { nameField.text = username; keyField.text = "" } // a fresh open drops unsaved edits; hiding doesn't
     Component.onCompleted: nameField.text = username // also when Settings is open from the start
 
     Label { text: qsTr("Settings"); color: Theme.textPrimary; font.pixelSize: Theme.fontTitle; font.weight: Font.DemiBold }
@@ -46,6 +48,39 @@ ColumnLayout {
         }
     }
 
+    ColumnLayout {
+        Layout.fillWidth: true
+        Layout.maximumWidth: 480
+        spacing: 8
+
+        Label { text: qsTr("TMDB API key"); color: Theme.textSecondary }
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 12
+            UnderlineField {
+                id: keyField
+                Layout.fillWidth: true
+                echoMode: TextInput.Password
+                inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
+                placeholderText: page.hasTmdbKey ? "••••••••••••••••" : qsTr("Paste your key or read access token")
+                onAccepted: if (saveButton.enabled) saveButton.clicked()
+            }
+            FlatButton {
+                visible: page.hasTmdbKey
+                text: qsTr("Remove")
+                onClicked: page.tmdbKeyRemoved()
+            }
+        }
+        Label {
+            Layout.fillWidth: true
+            text: page.hasTmdbKey ? qsTr("A key is saved. Type a new one to replace it.")
+                                  : qsTr("Used for movie and series info. Get one at themoviedb.org → Settings → API.")
+            color: Theme.textTertiary
+            font.pixelSize: Theme.fontSmall
+            wrapMode: Text.Wrap
+        }
+    }
+
     RowLayout {
         spacing: 12
         FlatButton { text: qsTr("Back"); onClicked: page.closed() }
@@ -53,8 +88,8 @@ ColumnLayout {
             id: saveButton
             accent: true
             text: qsTr("Save")
-            enabled: nameField.text.trim() !== page.username
-            onClicked: page.saved(nameField.text.trim())
+            enabled: nameField.text.trim() !== page.username || keyField.text.trim() !== ""
+            onClicked: page.saved(nameField.text.trim(), keyField.text.trim())
         }
     }
 

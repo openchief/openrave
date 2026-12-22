@@ -65,6 +65,7 @@ ApplicationWindow {
         id: settings
         location: window.configFile
         property string username: ""
+        property string tmdbKey: "" // only read by the TMDB client; Settings never shows it
     }
 
     color: Theme.page
@@ -154,10 +155,13 @@ ApplicationWindow {
                     active: window.showSettings
                     anchors { fill: parent; topMargin: overlaySlot.height + 24; leftMargin: window.margin; rightMargin: window.margin }
                     username: settings.username
-                    onSaved: (name) => {
+                    hasTmdbKey: settings.tmdbKey !== ""
+                    onSaved: (name, key) => {
                         settings.username = name
+                        if (key !== "") settings.tmdbKey = key
                         window.showSettings = false
                     }
+                    onTmdbKeyRemoved: settings.tmdbKey = ""
                     onClosed: window.showSettings = false
                 }
 
