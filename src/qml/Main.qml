@@ -1,6 +1,7 @@
 import QtCore
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Controls.impl // IconImage
 import QtQuick.Layouts
 import OpenRave
 
@@ -31,6 +32,22 @@ ApplicationWindow {
     }
     property bool showSettings: false
     property bool roomOpen: false
+    // The library is the main view. The player is full size while showPlayer; otherwise, once a video is open, it
+    // keeps playing in a small window over the library (until closed; the theatre button brings it back).
+    property string section: "discover"
+    property bool showPlayer: false
+    property bool miniClosed: false
+    property point miniPos: Qt.point(-1, -1) // where the small player was dragged; (-1, -1) is the bottom right
+    readonly property string playerMode: showPlayer && !showSettings ? "full" : playerView.loaded && !miniClosed ? "mini" : "hidden"
+    readonly property bool headerInDock: mobile && roomOpen // the stage is hidden then
+
+    function openSection(key) {
+        showPlayer = false
+        showSettings = false
+        searchField.clear()
+        if (section === key) library.reset() // back to the section's own page, e.g. from a title page
+        else section = key
+    }
     // Phones, and desktop windows too narrow for a side dock: the room takes the full width.
     readonly property bool mobile: Qt.platform.os === "android" || Qt.platform.os === "ios" || width < 700
 
@@ -46,11 +63,14 @@ ApplicationWindow {
         onActivated: window.back()
     }
 
-    // Esc / Android Back: leave full screen, close the full-width room, then Settings; only then may Back leave the app.
+    // Esc / Android Back: leave full screen, close the full-width room, Settings, the full player, a title page; only
+    // then may Back leave the app.
     function back() {
         if (window.fullscreen) { window.fullscreen = false; return true }
         if (window.mobile && window.roomOpen) { window.roomOpen = false; return true }
         if (window.showSettings) { window.showSettings = false; return true }
+        if (window.showPlayer) { window.showPlayer = false; return true }
+        if (library.back()) return true
         if (window.roomOpen) { window.roomOpen = false; return true }
         return false
     }
@@ -67,6 +87,7 @@ ApplicationWindow {
         property string username: ""
         property string tmdbKey: "" // only read by the TMDB client; Settings never shows it
     }
+    Binding { target: TmdbClient; property: "token"; value: settings.tmdbKey }
 
     color: Theme.page
     font.family: Theme.fontFamily
@@ -114,8 +135,8 @@ ApplicationWindow {
         onCountChanged: if (count > limit) Qt.callLater(() => { if (count > limit) remove(0, count - limit) })
     }
 
-    // The video fills the left edge to edge; the room docks on the right (drag the line to resize). The header sits
-    // above the room while it's open, otherwise over the top of the video, fading out with the player's controls.
+    // The stage (library, Settings, player) on the left; the room docks on the right (drag the line to resize). The
+    // header sits over the top of the stage, fading out with the full player's controls.
     Rectangle {
         id: appSurface
         color: Theme.surface
@@ -132,28 +153,29 @@ ApplicationWindow {
                 containmentMask: Item { x: -6; width: 13; height: split.height } // easier to grab than 1px
             }
 
-            Item {
+            Rectangle {
                 id: stage
-                visible: !(window.mobile && window.roomOpen)
+                visible: !window.headerInDock
+                color: Theme.page
                 SplitView.fillWidth: visible
                 SplitView.minimumWidth: 240
 
-                // Kept alive under Settings (hidden, not destroyed), so playback and sync carry on.
-                PlayerView {
-                    id: playerView
+                LibraryView {
+                    id: library
                     anchors.fill: parent
-                    visible: !window.showSettings
-                    bridge: p2p
-                    fullscreen: window.fullscreen
-                    roomOpen: window.roomOpen
-                    onToggleFullscreen: window.fullscreen = !window.fullscreen
-                    onToggleRoom: window.roomOpen = !window.roomOpen
+                    visible: window.playerMode !== "full" && !window.showSettings
+                    section: window.section
+                    searchText: searchField.text
+                    hasKey: settings.tmdbKey !== ""
+                    sidePadding: 2 * window.margin
+                    topInset: window.headerHeight
+                    onOpenSettings: window.showSettings = true
                 }
 
                 SettingsPage {
                     visible: window.showSettings
                     active: window.showSettings
-                    anchors { fill: parent; topMargin: overlaySlot.height + 24; leftMargin: window.margin; rightMargin: window.margin }
+                    anchors { fill: parent; topMargin: overlaySlot.height + 24; leftMargin: 2 * window.margin; rightMargin: 2 * window.margin }
                     username: settings.username
                     hasTmdbKey: settings.tmdbKey !== ""
                     onSaved: (name, key) => {
@@ -165,22 +187,87 @@ ApplicationWindow {
                     onClosed: window.showSettings = false
                 }
 
-                // The header's place while the room is closed, with a fade so it reads over the picture.
+                // One player, full size or small. Never visible: false: mpv's video output needs it drawn once, so a
+                // hidden player is only see-through (and takes no clicks).
+                Item {
+                    id: playerFrame
+                    readonly property bool full: window.playerMode === "full"
+                    readonly property real miniWidth: Math.max(240, Math.min(400, stage.width * 0.3))
+                    z: 1
+                    width: full ? stage.width : miniWidth
+                    height: full ? stage.height : miniWidth * 9 / 16
+                    x: full ? 0 : window.miniPos.x < 0 ? stage.width - width - window.margin
+                                                       : Math.max(0, Math.min(window.miniPos.x, stage.width - width))
+                    y: full ? 0 : window.miniPos.y < 0 ? stage.height - height - window.margin
+                                                       : Math.max(window.headerHeight, Math.min(window.miniPos.y, stage.height - height))
+                    opacity: window.playerMode === "hidden" ? 0 : 1
+                    enabled: window.playerMode !== "hidden"
+
+                    PlayerView {
+                        id: playerView
+                        anchors.fill: parent
+                        mini: !playerFrame.full
+                        bridge: p2p
+                        fullscreen: window.fullscreen
+                        roomOpen: window.roomOpen
+                        onToggleFullscreen: window.fullscreen = !window.fullscreen
+                        onToggleRoom: window.roomOpen = !window.roomOpen
+                        onLoadedChanged: if (loaded) window.miniClosed = false // a new video shows again
+                    }
+
+                    // Small player: drag to move, click for the full player, × to close (playback carries on).
+                    Item {
+                        anchors.fill: parent
+                        visible: window.playerMode === "mini"
+                        HoverHandler { id: miniHover; cursorShape: Qt.PointingHandCursor }
+                        TapHandler { onTapped: window.showPlayer = true }
+                        DragHandler {
+                            target: null
+                            property point start
+                            onActiveChanged: if (active) start = Qt.point(playerFrame.x, playerFrame.y)
+                            onTranslationChanged: if (active) window.miniPos = Qt.point(start.x + translation.x, start.y + translation.y)
+                        }
+                        Rectangle {
+                            anchors.fill: parent
+                            color: "transparent"
+                            border.width: 1
+                            border.color: miniHover.hovered ? Theme.focusRing : Theme.divider
+                        }
+                    }
+                    IconButton {
+                        visible: window.playerMode === "mini" && miniHover.hovered
+                        anchors { top: parent.top; right: parent.right; margins: 8 }
+                        icon.source: "icons/x.svg" // Phosphor "x"
+                        Accessible.name: qsTr("Close player")
+                        ToolTip.visible: hovered
+                        ToolTip.text: qsTr("Close (keeps playing; the player button brings it back)")
+                        onClicked: window.miniClosed = true
+                    }
+                }
+
+                // The header's place: see-through over a page's hero or the video, solid over everything else.
                 Item {
                     id: overlaySlot
+                    z: 2
                     anchors { left: parent.left; right: parent.right; top: parent.top }
                     height: window.headerHeight
-                    // Not in full screen: there it's just the film and its controls (the bar has a room button).
-                    opacity: window.showSettings || (playerView.chromeVisible && !window.fullscreen) ? 1 : 0
+                    // Over the full player it comes and goes with the controls; never in full screen.
+                    opacity: window.playerMode !== "full" || (playerView.chromeVisible && !window.fullscreen) ? 1 : 0
                     visible: opacity > 0
                     Behavior on opacity { NumberAnimation { duration: Theme.duration } }
                     Rectangle {
                         anchors.fill: parent
-                        visible: !window.showSettings && !window.roomOpen // only while the header is over the video
+                        visible: window.playerMode === "full"
                         gradient: Gradient {
                             GradientStop { position: 0; color: Qt.rgba(0, 0, 0, 0.7) }
                             GradientStop { position: 1; color: "transparent" }
                         }
+                    }
+                    Rectangle {
+                        anchors.fill: parent
+                        color: Theme.page
+                        opacity: window.playerMode !== "full" && (window.showSettings || !library.overHero) ? 0.96 : 0
+                        Behavior on opacity { NumberAnimation { duration: Theme.duration } }
                     }
                 }
             }
@@ -194,8 +281,8 @@ ApplicationWindow {
                 SplitView.minimumWidth: window.mobile ? 0 : 280
                 SplitView.maximumWidth: window.mobile ? Number.POSITIVE_INFINITY : split.width * 0.6
 
-                Item { id: dockSlot; Layout.fillWidth: true; Layout.preferredHeight: window.headerHeight }
-                Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; Layout.leftMargin: window.margin; Layout.rightMargin: window.margin; color: Theme.divider }
+                Item { id: dockSlot; Layout.fillWidth: true; Layout.preferredHeight: window.headerInDock ? window.headerHeight : window.margin }
+                Rectangle { visible: window.headerInDock; Layout.fillWidth: true; Layout.preferredHeight: 1; Layout.leftMargin: window.margin; Layout.rightMargin: window.margin; color: Theme.divider }
                 RoomPanel {
                     id: roomPanel
                     Layout.fillWidth: true
@@ -209,11 +296,11 @@ ApplicationWindow {
             }
         }
 
-        // One header, moved between the two places above.
+        // One header, over the stage, or above the room when the room fills the window.
         RowLayout {
             id: header
-            parent: window.roomOpen ? dockSlot : overlaySlot
-            anchors { fill: parent; leftMargin: window.margin; rightMargin: window.margin }
+            parent: window.headerInDock ? dockSlot : overlaySlot
+            anchors { fill: parent; leftMargin: window.headerInDock ? window.margin : 2 * window.margin; rightMargin: window.margin }
             spacing: 16
 
             RowLayout {
@@ -223,7 +310,49 @@ ApplicationWindow {
                     sourceSize: Qt.size(28, 28)
                     Accessible.ignored: true // the name next to it says it
                 }
-                Label { text: "OpenRave"; color: Theme.textPrimary; font.weight: Font.DemiBold; font.pixelSize: 16 }
+                Label {
+                    visible: header.width > 900
+                    text: "OpenRave"
+                    color: Theme.textPrimary
+                    font.weight: Font.DemiBold
+                    font.pixelSize: 16
+                }
+            }
+
+            // The library's sections.
+            Row {
+                visible: !window.headerInDock
+                Layout.leftMargin: 12
+                spacing: 4
+                Repeater {
+                    model: [["discover", qsTr("Discover")], ["movies", qsTr("Movies")], ["series", qsTr("Series")],
+                            ["available", qsTr("Available")], ["requests", qsTr("Requests")]]
+                    delegate: AbstractButton {
+                        id: tab
+                        required property var modelData
+                        readonly property bool current: window.section === modelData[0] && window.playerMode !== "full"
+                                                        && !window.showSettings && searchField.text.trim() === ""
+                        text: modelData[1]
+                        hoverEnabled: true
+                        topPadding: 8
+                        bottomPadding: 8
+                        leftPadding: 14
+                        rightPadding: 14
+                        Accessible.role: Accessible.PageTab
+                        Accessible.selected: current
+                        background: Rectangle {
+                            radius: Theme.radiusButton
+                            color: tab.current ? Theme.control : tab.hovered ? Qt.rgba(1, 1, 1, 0.08) : "transparent"
+                            Behavior on color { ColorAnimation { duration: Theme.duration } }
+                        }
+                        contentItem: Label {
+                            text: tab.text
+                            color: tab.current || tab.hovered ? Theme.textPrimary : Theme.gray300
+                            font.weight: Font.DemiBold
+                        }
+                        onClicked: window.openSection(modelData[0])
+                    }
+                }
             }
 
             Item { Layout.fillWidth: true }
@@ -232,6 +361,39 @@ ApplicationWindow {
                 visible: p2p.state === "inRoom"
                 text: qsTr("%n peer(s) connected", "", p2p.peerCount)
                 color: Theme.gray300
+            }
+
+            UnderlineField {
+                id: searchField
+                visible: !window.headerInDock
+                Layout.preferredWidth: 240
+                Layout.minimumWidth: 120
+                Layout.fillWidth: false
+                leftPadding: 28
+                placeholderText: qsTr("Search movies and series")
+                Accessible.name: qsTr("Search")
+                onTextEdited: { window.showPlayer = false; window.showSettings = false }
+                IconImage {
+                    anchors.verticalCenter: parent.verticalCenter
+                    source: "icons/magnifying-glass.svg" // Phosphor "magnifying-glass"
+                    sourceSize: Qt.size(18, 18)
+                    color: Theme.gray300
+                }
+            }
+
+            IconButton {
+                large: true
+                icon.source: "icons/monitor-play.svg" // Phosphor "monitor-play": the theatre
+                Accessible.name: qsTr("Player")
+                ToolTip.visible: hovered
+                ToolTip.text: window.playerMode === "full" ? qsTr("Back to the library") : qsTr("Player")
+                checkable: true
+                checked: window.playerMode === "full"
+                onClicked: {
+                    window.showSettings = false
+                    window.miniClosed = false
+                    window.showPlayer = window.playerMode !== "full"
+                }
             }
 
             IconButton {

@@ -11,6 +11,8 @@ FocusScope {
     required property P2PBridge bridge
     property bool fullscreen: false
     property bool roomOpen: false
+    property bool mini: false // a small window over the library: just the picture, the window handles the clicks
+    readonly property alias loaded: player.loaded
     signal toggleFullscreen()
     signal toggleRoom()
     // The window's header shows over the video only while the controls do.
@@ -70,6 +72,7 @@ FocusScope {
 
     MouseArea {
         anchors.fill: parent
+        enabled: !view.mini
         hoverEnabled: true
         cursorShape: view.controlsShown ? Qt.ArrowCursor : Qt.BlankCursor
         onPositionChanged: view.wake()
@@ -95,7 +98,7 @@ FocusScope {
 
     // No file yet: say what to do, and what the host is playing if we're in a room.
     ColumnLayout {
-        visible: !player.loaded
+        visible: !player.loaded && !view.mini
         anchors.centerIn: parent
         width: Math.min(parent.width - 48, 440)
         spacing: 12
@@ -204,7 +207,7 @@ FocusScope {
         id: bar
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
         height: barColumn.implicitHeight + 48
-        visible: player.loaded && opacity > 0
+        visible: player.loaded && opacity > 0 && !view.mini
         opacity: view.controlsShown ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: Theme.duration } }
         HoverHandler { id: barHover }

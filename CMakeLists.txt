@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.21)
 project(openrave VERSION 0.0.1 LANGUAGES CXX)
 
-find_package(Qt6 6.8 REQUIRED COMPONENTS Quick Svg OpenGL)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Quick Svg OpenGL Network)
 
 # libmpv plays the video inside the window (MpvPlayer). macOS: brew install mpv; Debian/Ubuntu: libmpv-dev.
 find_path(MPV_INCLUDE_DIR mpv/render_gl.h REQUIRED)
@@ -24,8 +24,18 @@ qt_add_qml_module(openrave
         src/qml/SettingsPage.qml
         src/qml/RoomPanel.qml
         src/qml/PlayerView.qml
+        src/qml/LibraryView.qml
+        src/qml/BrowsePage.qml
+        src/qml/TitlePage.qml
+        src/qml/SearchPage.qml
+        src/qml/HeroCarousel.qml
+        src/qml/MediaRow.qml
+        src/qml/MediaCard.qml
+        src/qml/RoundImage.qml
+        src/qml/EmptyState.qml
     SOURCES src/P2PBridge.h src/P2PBridge.cpp src/AppHome.h src/NodeKey.h
         src/MpvPlayer.h src/MpvPlayer.cpp src/SyncController.h src/SyncController.cpp src/Drift.h src/DevHooks.h
+        src/TmdbClient.h src/TmdbClient.cpp src/ArtworkProvider.h src/ArtworkProvider.cpp
     RESOURCES src/qml/icons/door.svg src/qml/icons/gear.svg src/qml/icons/copy.svg src/qml/icons/check.svg
         src/qml/icons/user-switch.svg src/qml/icons/user-circle-minus.svg src/qml/icons/dots-three-vertical.svg src/qml/logo.svg src/qml/tmdb-logo.svg
         src/qml/icons/chat-circle-text.svg
@@ -33,6 +43,9 @@ qt_add_qml_module(openrave
         src/qml/icons/arrow-counter-clockwise.svg src/qml/icons/rewind.svg src/qml/icons/fast-forward.svg src/qml/icons/frame-corners.svg src/qml/icons/crop.svg src/qml/icons/subtitles.svg
         src/qml/icons/translate.svg src/qml/icons/speaker-high.svg src/qml/icons/speaker-x.svg
         src/qml/icons/corners-out.svg src/qml/icons/corners-in.svg
+        src/qml/icons/trend-up.svg src/qml/icons/info.svg src/qml/icons/magnifying-glass.svg src/qml/icons/monitor-play.svg
+        src/qml/icons/x.svg src/qml/icons/caret-left.svg src/qml/icons/caret-right.svg src/qml/icons/arrow-left.svg
+        src/qml/icons/star-fill.svg
 )
 
 # Be Vietnam Pro (SIL OFL 1.1), the UI font; registered at startup in main.cpp.
@@ -58,7 +71,7 @@ set_target_properties(openrave PROPERTIES
 )
 
 # Svg: the QML icons are SVG; linking it also makes the deploy tools ship the SVG image plugin.
-target_link_libraries(openrave PRIVATE Qt6::Quick Qt6::Svg Qt6::OpenGL ${MPV_LIBRARY})
+target_link_libraries(openrave PRIVATE Qt6::Quick Qt6::Svg Qt6::OpenGL Qt6::Network ${MPV_LIBRARY})
 target_include_directories(openrave PRIVATE ${MPV_INCLUDE_DIR})
 
 # The generated QML type registration includes P2PBridge.h by name.

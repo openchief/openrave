@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Controls.impl // IconImage
 
 // Flat button (.flat-button): gray, 6px corners. `accent` makes it the mint primary action.
 Button {
@@ -16,13 +17,27 @@ Button {
     font.weight: accent ? Font.DemiBold : Font.Normal
     opacity: enabled ? 1 : 0.4
 
-    contentItem: Text {
-        text: control.text
-        font: control.font
-        color: control.accent ? Theme.onAccent : Theme.textSecondary
-        horizontalAlignment: Text.AlignHCenter
-        verticalAlignment: Text.AlignVCenter
-        elide: Text.ElideRight
+    contentItem: Item { // centred, also in full-width buttons
+        implicitWidth: content.implicitWidth
+        implicitHeight: content.implicitHeight
+        Row {
+            id: content
+            anchors.centerIn: parent
+            spacing: 8
+            IconImage {
+                visible: control.icon.source.toString() !== ""
+                anchors.verticalCenter: parent.verticalCenter
+                source: control.icon.source
+                sourceSize: Qt.size(18, 18)
+                color: control.accent ? Theme.onAccent : Theme.textSecondary
+            }
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: control.text
+                font: control.font
+                color: control.accent ? Theme.onAccent : Theme.textSecondary
+            }
+        }
     }
 
     background: Rectangle {

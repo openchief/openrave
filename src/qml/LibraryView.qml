@@ -1,0 +1,135 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import OpenRave
+
+// The media library (idea.md §7b): Discover, Movies, Series, Available and Requests, search, and title pages on top.
+// Pages scroll under the window's header; it stays see-through while a page's hero is at the top.
+Item {
+    id: library
+    required property string section // discover | movies | series | available | requests
+    property string searchText: ""
+    property bool hasKey: false
+    property real sidePadding: 48
+    property real topInset: 72 // the header's height
+    signal openSettings()
+
+    readonly property bool overHero: stack.currentItem !== null && stack.currentItem.hasHero === true
+                                     && stack.currentItem.contentY - stack.currentItem.originY < 40
+    readonly property bool canGoBack: stack.depth > 1
+
+    function openTitle(mediaType, tmdbId) {
+        stack.push(titlePage, { mediaType: mediaType, tmdbId: tmdbId })
+    }
+    function back() {
+        if (stack.depth <= 1) return false
+        stack.pop()
+        return true
+    }
+    // The section's page, or search results while there's a search.
+    function reset() {
+        if (!hasKey) { stack.clear(); stack.push(noKeyPage); return }
+        const text = searchText.trim()
+        if (text !== "") { stack.clear(); stack.push(searchPage, { query: text }); return }
+        const page = sections[section]
+        stack.clear()
+        stack.push(page.component, page.props)
+    }
+    onSectionChanged: reset()
+    onHasKeyChanged: reset()
+    onSearchTextChanged: searchDelay.restart()
+    Component.onCompleted: reset()
+    Timer { id: searchDelay; interval: 400; onTriggered: library.reset() } // search once typing pauses
+
+    // TMDB genre ids are fixed; the names are ours, so they can be translated.
+    readonly property var sections: ({
+        discover: { component: browsePage, props: {
+            hero: { path: "trending/all/week", mediaType: "", rankLabel: qsTr("in trending this week") },
+            rows: [
+                { title: qsTr("Trending today"), path: "trending/all/day" },
+                { title: qsTr("Popular movies"), path: "movie/popular", mediaType: "movie" },
+                { title: qsTr("Popular series"), path: "tv/popular", mediaType: "tv" },
+                { title: qsTr("Coming soon"), path: "movie/upcoming", mediaType: "movie" },
+                { title: qsTr("Top rated movies"), path: "movie/top_rated", mediaType: "movie" },
+                { title: qsTr("Top rated series"), path: "tv/top_rated", mediaType: "tv" },
+                { title: qsTr("On the air this week"), path: "tv/on_the_air", mediaType: "tv" },
+            ] } },
+        movies: { component: browsePage, props: {
+            hero: { path: "movie/popular", mediaType: "movie", rankLabel: qsTr("in popular movies") },
+            rows: [
+                { title: qsTr("In cinemas"), path: "movie/now_playing", mediaType: "movie" },
+                { title: qsTr("Coming soon"), path: "movie/upcoming", mediaType: "movie" },
+                { title: qsTr("Top rated"), path: "movie/top_rated", mediaType: "movie" },
+            ].concat([[28, qsTr("Action")], [35, qsTr("Comedy")], [18, qsTr("Drama")], [878, qsTr("Science fiction")],
+                      [53, qsTr("Thriller")], [27, qsTr("Horror")], [10749, qsTr("Romance")], [16, qsTr("Animation")],
+                      [99, qsTr("Documentary")]].map(([id, title]) => ({
+                title: title, path: "discover/movie", mediaType: "movie",
+                query: { with_genres: id, sort_by: "popularity.desc" } }))) } },
+        series: { component: browsePage, props: {
+            hero: { path: "tv/popular", mediaType: "tv", rankLabel: qsTr("in popular series") },
+            rows: [
+                { title: qsTr("On the air this week"), path: "tv/on_the_air", mediaType: "tv" },
+                { title: qsTr("Top rated"), path: "tv/top_rated", mediaType: "tv" },
+                { title: qsTr("Anime"), path: "discover/tv", mediaType: "tv",
+                  query: { with_genres: 16, with_original_language: "ja", sort_by: "popularity.desc" } },
+            ].concat([[18, qsTr("Drama")], [35, qsTr("Comedy")], [80, qsTr("Crime")], [10765, qsTr("Sci-fi and fantasy")],
+                      [10759, qsTr("Action and adventure")], [9648, qsTr("Mystery")], [99, qsTr("Documentary")]].map(([id, title]) => ({
+                title: title, path: "discover/tv", mediaType: "tv",
+                query: { with_genres: id, sort_by: "popularity.desc" } }))) } },
+        available: { component: messagePage, props: {
+            title: qsTr("Nothing available yet"),
+            text: qsTr("Movies and episodes you link to files on this computer show up here, ready to play or watch together.") } },
+        requests: { component: messagePage, props: {
+            title: qsTr("No requests yet"),
+            text: qsTr("Your watchlist and what people in your room ask to watch show up here.") } },
+    })
+
+    StackView {
+        id: stack
+        anchors.fill: parent
+        // Cross-fades: pages here aren't a path you walk sideways.
+        pushEnter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.duration } }
+        pushExit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Theme.duration } }
+        popEnter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.duration } }
+        popExit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Theme.duration } }
+    }
+
+    Component {
+        id: browsePage
+        BrowsePage { sidePadding: library.sidePadding; onOpen: (type, id) => library.openTitle(type, id) }
+    }
+    Component {
+        id: titlePage
+        TitlePage { sidePadding: library.sidePadding; onOpen: (type, id) => library.openTitle(type, id) }
+    }
+    Component {
+        id: searchPage
+        SearchPage { sidePadding: library.sidePadding; topInset: library.topInset; onOpen: (type, id) => library.openTitle(type, id) }
+    }
+    Component {
+        id: messagePage
+        EmptyState { readonly property bool hasHero: false }
+    }
+    Component {
+        id: noKeyPage
+        EmptyState {
+            readonly property bool hasHero: false
+            title: qsTr("Connect to TMDB")
+            text: qsTr("Movie and series information comes from TMDB. Add your API key or read access token in Settings to start browsing.")
+            action: qsTr("Open Settings")
+            onTriggered: library.openSettings()
+        }
+    }
+
+    // Back from a title page (Esc does the same).
+    IconButton {
+        visible: library.canGoBack
+        x: library.sidePadding
+        y: library.topInset + 8
+        large: true
+        icon.source: "icons/arrow-left.svg" // Phosphor "arrow-left"
+        Accessible.name: qsTr("Back")
+        ToolTip.visible: hovered
+        ToolTip.text: qsTr("Back (Esc)")
+        onClicked: library.back()
+    }
+}

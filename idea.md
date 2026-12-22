@@ -320,9 +320,13 @@ files, and keep a watchlist and room requests. It shows what exists and what you
 (Phase 2), and only when you approve a request.
 
 ### Layout
-- **Left sidebar:** Discover, Movies, Series, Available, Requests. A search field in the top bar searches everything.
-- **Discover:** rows of posters (trending, popular movies, popular series, upcoming, top rated), like Seerr's home.
-- **Movies / Series:** a poster grid with sort (popular, top rated, newest) and genre filter, loading more on scroll.
+- **Top bar:** Discover, Movies, Series, Available, Requests as tabs; a search field that searches everything; the
+  player, Settings and room buttons. It's see-through over a page's hero and turns solid as the page scrolls.
+- **Discover:** a full-width hero that cycles through this week's trending titles (backdrop, the title's logo, "#N in
+  trending this week", facts, overview, More info), then rows of wide backdrop cards: trending today, popular movies
+  and series, coming soon, top rated, on the air.
+- **Movies / Series:** the same layout: a hero of the most popular, then rows (in cinemas, coming soon, top rated, and
+  one per genre; Series also has Anime).
 - **Title page:** backdrop, poster, year, runtime, genres, rating, overview, cast (people photos), and for series the
   seasons and episodes. Actions: **Play** (if you have it), **Link file**, **Add to watchlist**, **Request** (in a room).
 - **Available:** every title you've linked to a file that's still on disk (missing files show as Missing).
