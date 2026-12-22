@@ -165,6 +165,22 @@ Item {
         }
     }
 
+    // Previous / next on hover, wrapping around (hovering also holds the timer, so a click isn't overtaken).
+    NavArrow {
+        anchors { left: parent.left; leftMargin: 16; verticalCenter: parent.verticalCenter }
+        shown: hover.hovered && hero.items.length > 1
+        icon.source: "icons/caret-left.svg" // Phosphor "caret-left"
+        Accessible.name: qsTr("Previous")
+        onClicked: hero.current = (hero.current - 1 + hero.items.length) % hero.items.length
+    }
+    NavArrow {
+        anchors { right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter }
+        shown: hover.hovered && hero.items.length > 1
+        icon.source: "icons/caret-right.svg" // Phosphor "caret-right"
+        Accessible.name: qsTr("Next")
+        onClicked: hero.current = (hero.current + 1) % hero.items.length
+    }
+
     // Which one is showing; click to jump.
     Row {
         anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: hero.height * 0.06 }

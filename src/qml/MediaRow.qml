@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Controls.Basic
-import QtQuick.Controls.impl // IconImage: a tinted SVG icon
 import QtQuick.Layouts
 import OpenRave
 
@@ -66,35 +65,18 @@ ColumnLayout {
             NumberAnimation { id: slide; target: list; property: "contentX"; duration: 450; easing.type: Easing.OutCubic }
         }
 
-        component Arrow: AbstractButton {
-            id: arrow
-            property bool shown: false
-            width: 44
-            height: 44
-            anchors.verticalCenter: parent.verticalCenter
-            hoverEnabled: true
-            opacity: shown && enabled ? 1 : 0
-            visible: opacity > 0
-            Behavior on opacity { NumberAnimation { duration: Theme.duration } }
-            z: 2
-            background: Rectangle {
-                radius: width / 2
-                color: arrow.hovered ? Theme.control : Qt.rgba(0, 0, 0, 0.7)
-                border.width: 1
-                border.color: Theme.gray500
-            }
-            contentItem: IconImage { source: arrow.icon.source; sourceSize: Qt.size(20, 20); color: Theme.textPrimary }
-        }
-        Arrow {
+        NavArrow {
             x: 8
+            anchors.verticalCenter: parent.verticalCenter
             shown: rowHover.hovered
             enabled: !list.atXBeginning
             icon.source: "icons/caret-left.svg" // Phosphor "caret-left"
             Accessible.name: qsTr("Previous")
             onClicked: list.page(-1)
         }
-        Arrow {
+        NavArrow {
             x: parent.width - width - 8
+            anchors.verticalCenter: parent.verticalCenter
             shown: rowHover.hovered
             enabled: !list.atXEnd
             icon.source: "icons/caret-right.svg" // Phosphor "caret-right"
