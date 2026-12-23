@@ -226,6 +226,30 @@ void MpvPlayer::load(const QUrl &file)
     command({"loadfile", p.constData(), "replace"});
 }
 
+void MpvPlayer::setCacheWhole(bool on)
+{
+    if (!on || m_cacheWhole)
+        return;
+    m_cacheWhole = true;
+    // mpv's demuxer cache, on disk, big enough for any trailer and kept behind the playhead too, read all the way
+    // ahead even while paused: one download, then seeking anywhere (back to the start) never touches the network.
+    // Its files are unlinked as soon as they're made, so nothing is left in the folder after a crash either.
+    const QString dir = QDir::tempPath() + QStringLiteral("/openrave-trailers");
+    QDir().mkpath(dir);
+    const QByteArray d = dir.toUtf8();
+    mpv_handle *mpv = m_mpv.get();
+    for (const auto &[name, value] : {std::pair<const char *, const char *>{"cache", "yes"},
+                                      {"cache-on-disk", "yes"},
+                                      {"demuxer-cache-dir", d.constData()},
+                                      {"demuxer-seekable-cache", "yes"},
+                                      {"demuxer-max-bytes", "1GiB"},
+                                      {"demuxer-max-back-bytes", "1GiB"},
+                                      {"demuxer-readahead-secs", "36000"}}) {
+        if (mpv_set_property_string(mpv, name, value) < 0)
+            qWarning("libmpv: couldn't set %s", name);
+    }
+}
+
 void MpvPlayer::loadExtensions()
 {
     if (!BuildFeatures::Extensions || !m_extensions)

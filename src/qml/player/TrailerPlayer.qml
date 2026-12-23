@@ -5,18 +5,25 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import OpenRave
 
-// A trailer over the whole window, in a player of its own. It has no SyncController and never touches the room:
-// what plays here is never sent to anyone, and the room's player keeps its film. The player exists only while
-// this is open, so closing stops the stream.
+// A trailer over the whole window. It has no SyncController and never touches the room: what plays here is never
+// sent to anyone, and the room's player keeps its film. Its player is either borrowed, a title page's background
+// trailer that already has this trailer cached (no second download; it goes back, paused, on close), or its own,
+// which exists only while this is open, so closing stops the stream.
 Popup {
     id: popup
     property string videoId
     property string title
+    property var borrowed: null // the title page's background player (TitlePage.qml), while it shows here
 
-    function play(id, name) {
+    function play(id, name, player) {
         videoId = id
         title = name
+        borrowed = player ?? null
         open()
+    }
+    onClosed: {
+        if (borrowed) borrowed.host = null // back to its page, paused
+        borrowed = null
     }
 
     parent: Overlay.overlay
@@ -54,12 +61,27 @@ Popup {
                     return Math.floor(s / 60) + ":" + (s % 60 < 10 ? "0" : "") + s % 60
                 }
 
-                MpvPlayer {
-                    id: player
+                // The player the controls below drive: the borrowed one, or our own.
+                readonly property var player: popup.borrowed ?? ownPlayer
+
+                Item { // the borrowed player sits here, under the controls
+                    id: slot
                     anchors.fill: parent
+                    Component.onCompleted: {
+                        const p = popup.borrowed
+                        if (!p) return
+                        p.host = slot
+                        p.seek(0) // from the start, out of its cache
+                        p.setPaused(false)
+                    }
+                }
+                MpvPlayer { // ours: left idle (nothing opened, no connection) while one is borrowed
+                    id: ownPlayer
+                    anchors.fill: parent
+                    visible: !popup.borrowed
                     // Opened paused like any file (MpvPlayer::load); a trailer starts by itself.
                     onLoadedChanged: if (loaded) setPaused(false)
-                    Component.onCompleted: player.loadVideo(popup.videoId)
+                    Component.onCompleted: if (!popup.borrowed) loadVideo(popup.videoId)
                 }
 
                 ColumnLayout {
@@ -70,19 +92,19 @@ Popup {
                         id: statusLabel
                         Layout.fillWidth: true
                         visible: text !== ""
-                        text: player.error !== "" ? player.error
-                              : !player.loaded ? qsTr("Loading the trailer…")
-                              : player.buffering ? qsTr("Buffering…") : ""
-                        color: player.error !== "" ? Theme.textPrimary : Theme.gray300
+                        text: view.player.error !== "" ? view.player.error
+                              : !view.player.loaded ? qsTr("Loading the trailer…")
+                              : view.player.buffering ? qsTr("Buffering…") : ""
+                        color: view.player.error !== "" ? Theme.textPrimary : Theme.gray300
                         wrapMode: Text.Wrap
                         horizontalAlignment: Text.AlignHCenter
                         textFormat: Text.PlainText
                     }
                     FlatButton { // couldn't play it here: watch it on the site instead
                         Layout.alignment: Qt.AlignHCenter
-                        visible: player.errorPage.toString() !== ""
+                        visible: view.player.errorPage.toString() !== ""
                         text: qsTr("Open on the site")
-                        onClicked: { Qt.openUrlExternally(player.errorPage); popup.close() }
+                        onClicked: { Qt.openUrlExternally(view.player.errorPage); popup.close() }
                     }
                 }
 
@@ -122,14 +144,14 @@ Popup {
                         anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 16 }
                         spacing: 4
                         BarButton {
-                            enabled: player.loaded
-                            icon.source: player.paused ? "../../assets/icons/play.svg" : "../../assets/icons/pause.svg" // Phosphor "play-fill" / "pause-fill"
-                            tip: player.paused ? qsTr("Play (Space)") : qsTr("Pause (Space)")
-                            onClicked: player.setPaused(!player.paused)
+                            enabled: view.player.loaded
+                            icon.source: view.player.paused ? "../../assets/icons/play.svg" : "../../assets/icons/pause.svg" // Phosphor "play-fill" / "pause-fill"
+                            tip: view.player.paused ? qsTr("Play (Space)") : qsTr("Pause (Space)")
+                            onClicked: view.player.setPaused(!view.player.paused)
                         }
                         Label {
                             Layout.leftMargin: 8
-                            text: view.time(seekBar.pressed ? seekBar.value : player.position)
+                            text: view.time(seekBar.pressed ? seekBar.value : view.player.position)
                             color: "white"
                             font.features: { "tnum": 1 }
                         }
@@ -138,26 +160,26 @@ Popup {
                             Layout.fillWidth: true
                             Layout.leftMargin: 8
                             Layout.rightMargin: 8
-                            enabled: player.duration > 0
-                            playhead: player.position
-                            duration: player.duration
-                            onSeek: (seconds) => player.seek(seconds)
+                            enabled: view.player.duration > 0
+                            playhead: view.player.position
+                            duration: view.player.duration
+                            onSeek: (seconds) => view.player.seek(seconds)
                         }
                         Label {
                             Layout.rightMargin: 4
-                            text: "-" + view.time(player.duration - (seekBar.pressed ? seekBar.value : player.position))
+                            text: "-" + view.time(view.player.duration - (seekBar.pressed ? seekBar.value : view.player.position))
                             color: Theme.gray300
                             font.features: { "tnum": 1 }
                         }
                         BarButton {
-                            icon.source: player.muted || player.volume === 0 ? "../../assets/icons/speaker-x.svg" : "../../assets/icons/speaker-high.svg" // Phosphor "speaker-x" / "speaker-high"
-                            tip: player.muted ? qsTr("Unmute (M)") : qsTr("Mute (M)")
-                            onClicked: player.muted = !player.muted
+                            icon.source: view.player.muted || view.player.volume === 0 ? "../../assets/icons/speaker-x.svg" : "../../assets/icons/speaker-high.svg" // Phosphor "speaker-x" / "speaker-high"
+                            tip: view.player.muted ? qsTr("Unmute (M)") : qsTr("Mute (M)")
+                            onClicked: view.player.muted = !view.player.muted
                         }
                         VolumeBar {
                             Layout.preferredWidth: 90
                             Layout.rightMargin: 8
-                            target: player
+                            target: view.player
                         }
                     }
                 }

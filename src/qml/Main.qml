@@ -190,7 +190,7 @@ ApplicationWindow {
                     sidePadding: 2 * window.margin
                     topInset: window.headerHeight
                     onOpenSettings: window.showSettings = true
-                    onPlayTrailer: (videoId, title) => trailer.play(videoId, title)
+                    onPlayTrailer: (videoId, title, player) => trailer.play(videoId, title, player)
                     backgroundTrailers: window.backgroundTrailers
                     webVideo: window.webVideo
                 }

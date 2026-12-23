@@ -13,7 +13,7 @@ Item {
     property real sidePadding: 48
     property real topInset: 72 // the header's height
     signal openSettings()
-    signal playTrailer(string videoId, string title)
+    signal playTrailer(string videoId, string title, var player)
     property bool backgroundTrailers: true // Settings: trailers behind title pages' backdrops
     property bool webVideo: false // Settings: video links and trailers at all
 
@@ -123,7 +123,7 @@ Item {
             objectName: "titlePage" // DevHooks: OPENRAVE_SCROLL
             sidePadding: library.sidePadding
             onOpen: (type, id) => library.openTitle(type, id)
-            onPlayTrailer: (videoId, title) => library.playTrailer(videoId, title)
+            onPlayTrailer: (videoId, title, player) => library.playTrailer(videoId, title, player)
             backgroundTrailers: library.backgroundTrailers
             webVideo: library.webVideo
         }

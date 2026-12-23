@@ -47,6 +47,9 @@ class MpvPlayer : public QQuickFramebufferObject
     // Include those that control playback. Off while we're a room member without control (PlayerView); mpv can't
     // unload a running script, so one loaded before stays until restart.
     Q_PROPERTY(bool playbackExtensions MEMBER m_playbackExtensions)
+    // Keep the whole video once it's read, on disk in a temp folder (gone when the player is): a title page's background
+    // trailer, so Watch trailer can play the same one from it instead of downloading it again. Set before opening.
+    Q_PROPERTY(bool cacheWhole READ cacheWhole WRITE setCacheWhole)
 
 public:
     explicit MpvPlayer(QQuickItem *parent = nullptr);
@@ -80,6 +83,8 @@ public:
     void setCrop(const QString &crop);
     bool fill() const { return m_fill; }
     void setFill(bool fill);
+    bool cacheWhole() const { return m_cacheWhole; }
+    void setCacheWhole(bool on);
     void setVolume(double volume);
     void setMuted(bool muted);
     Q_INVOKABLE void setTrack(const QString &type, int id); // type "audio" or "sub"; id 0 turns it off
@@ -146,6 +151,7 @@ private:
     bool m_extensions = false;
     bool m_playbackExtensions = true;
     QSet<QString> m_loadedScripts; // mpv keeps every script it loaded for the player's life
+    bool m_cacheWhole = false;
     bool m_retried = false; // and they failed once already, so it was asked again (fresh)
     QUrl m_errorPage;
     bool m_paused = true;

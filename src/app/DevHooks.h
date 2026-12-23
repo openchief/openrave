@@ -15,6 +15,7 @@
 // OPENRAVE_TITLE=movie/<id>     open that title page in the library (tv/<id> for a series)
 // OPENRAVE_SCROLL=<s>[:<px>]    then scroll that title page down (400 px by default), that long after start
 // OPENRAVE_TRAILER=<video id>  open the trailer player on it (TrailerPlayer.qml), once the first frame is drawn
+// OPENRAVE_WATCH_TRAILER=<s>    press the open title page's Watch trailer that many seconds after start
 // OPENRAVE_TRACE=1              mute, and print "trace <epoch ms> <position> <paused>" every 250 ms to stderr
 
 #include "MpvPlayer.h"
@@ -73,10 +74,17 @@ inline void run(QQmlApplicationEngine &engine)
             });
     }
 
+    if (const QString after = env("OPENRAVE_WATCH_TRAILER"); !after.isEmpty()) {
+        QTimer::singleShot(after.toInt() * 1000, root, [root] {
+            if (QObject *page = root->findChild<QObject *>(QStringLiteral("titlePage")))
+                QMetaObject::invokeMethod(page, "watchTrailer");
+        });
+    }
+
     if (const QString id = env("OPENRAVE_TRAILER"); !id.isEmpty()) {
         if (QObject *trailer = root->findChild<QObject *>(QStringLiteral("trailer")))
             QTimer::singleShot(500, trailer, [trailer, id] {
-                QMetaObject::invokeMethod(trailer, "play", QVariant(id), QVariant(QStringLiteral("Trailer")));
+                QMetaObject::invokeMethod(trailer, "play", QVariant(id), QVariant(QStringLiteral("Trailer")), QVariant());
             });
     }
 
