@@ -39,15 +39,16 @@ NOTARY_PROFILE ?=
 #   web-video  video links and trailers
 #   library    the TMDB media library; without it the app opens to the player
 #   iptv, available, requests   the library's sections of those names (need library)
+#   extensions mpv scripts and video sources from ~/.openrave/extensions, each turned on in Settings (ships Bare)
 # rooms (p2p/) and web-video (resolver/) run on the Bare runtime; with neither, the app has no Bare inside.
 # make build asks with a checkbox menu (scripts/choose_features.py) when FEATURES isn't given and it runs in a
 # terminal; otherwise it builds with none. make test defaults to all of them.
-KNOWN_FEATURES := rooms web-video library iptv available requests
+KNOWN_FEATURES := rooms web-video library iptv available requests extensions
 $(if $(filter-out $(KNOWN_FEATURES),$(FEATURES)),$(error unknown FEATURES: $(filter-out $(KNOWN_FEATURES),$(FEATURES)) (known: $(KNOWN_FEATURES))))
 # -DOPENRAVE_<NAME>=ON|OFF for every known feature, ON for those in $(1); web-video -> OPENRAVE_WEB_VIDEO
 feature_flags = $(foreach f,$(KNOWN_FEATURES),-DOPENRAVE_$(shell echo $(f) | tr a-z- A-Z_)=$(if $(filter $(f),$(1)),ON,OFF))
 # Each Bare package must be installed before a build with its feature: $(call need_npm,<target>,<features>)
-need_npm = $(foreach p,$(if $(filter rooms,$(2)),p2p) $(if $(filter web-video,$(2)),resolver),test -d $(p)/node_modules || { echo "make $(1): run 'npm ci --prefix $(p)' first"; exit 1; };) true
+need_npm = $(foreach p,$(if $(filter rooms,$(2)),p2p) $(if $(filter web-video,$(2)),resolver),test -d $(p)/node_modules || { echo "make $(1): run 'npm ci --prefix $(p)' first"; exit 1; };) $(if $(filter extensions,$(2)),{ test -d p2p/node_modules || test -d resolver/node_modules || { echo "make $(1): extensions need the Bare runtime: run 'npm ci --prefix p2p' (or resolver) first"; exit 1; }; };) true
 TEST_FEATURES := $(if $(filter undefined,$(origin FEATURES)),$(KNOWN_FEATURES),$(FEATURES))
 
 .PHONY: help build test mobile clean

@@ -53,6 +53,7 @@ Some parts of OpenRave are optional and **left out unless you name them**:
 | `iptv` | `-DOPENRAVE_IPTV=ON` | The library's IPTV section (needs `library`) |
 | `available` | `-DOPENRAVE_AVAILABLE=ON` | The library's Available section (needs `library`) |
 | `requests` | `-DOPENRAVE_REQUESTS=ON` | The library's Requests section (needs `library`) |
+| `extensions` | `-DOPENRAVE_EXTENSIONS=ON` | Extensions from `~/.openrave/extensions`, each turned on in Settings (see the README) |
 
 `rooms` and `web-video` run on the Bare runtime, each from its own package (`p2p/` and `resolver/`, each with its own
 `npm ci`). A build ships only the packages of its features, and the runtime once; with neither, the app has no Bare

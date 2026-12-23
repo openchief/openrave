@@ -85,7 +85,7 @@ FocusScope {
                 id: form
                 Layout.fillWidth: true
                 busy: player.opening
-                linkEnabled: view.webVideo
+                linkEnabled: view.webVideo || Extensions.hasSources
                 onChooseFile: { openDialog.close(); fileDialog.open() }
                 onOpenLink: (text) => { openDialog.close(); sync.openVideo(text) }
             }
@@ -103,6 +103,10 @@ FocusScope {
     MpvPlayer {
         id: player
         anchors.fill: parent // always visible: mpv needs our renderer to exist before a file opens
+        extensions: Features.extensions
+        // Extensions that seek or pause would fight the room's clock: not for a member without control.
+        playbackExtensions: view.bridge.state !== "inRoom" || sync.canControl || view.bridge.freePlay
+        Component.onCompleted: if (Features.extensions) Extensions.player = player // for UI extensions
     }
 
     MouseArea {
@@ -165,7 +169,7 @@ FocusScope {
             Layout.fillWidth: true
             Layout.topMargin: 8
             busy: player.opening
-            linkEnabled: view.webVideo
+            linkEnabled: view.webVideo || Extensions.hasSources
             onChooseFile: fileDialog.open()
             onOpenLink: (text) => sync.openVideo(text)
         }
@@ -456,6 +460,28 @@ FocusScope {
                     icon.source: "icons/folder-open.svg"
                     tip: qsTr("Open video")
                     onClicked: openDialog.open()
+                }
+                // UI extensions' buttons (ExtensionLoader.qml): each opens its own QML in a popup above it.
+                Repeater {
+                    model: Extensions.list.filter((e) => e.enabled && e.error === "" && e.ui.button !== "")
+                    delegate: BarButton {
+                        id: extButton
+                        required property var modelData
+                        icon.source: modelData.ui.icon
+                        tip: modelData.ui.tip
+                        checked: extPopup.visible
+                        onClicked: extPopup.visible ? extPopup.close() : extPopup.open()
+                        Popup {
+                            id: extPopup
+                            x: parent.width - width
+                            y: -height - 8
+                            padding: 12
+                            onOpened: view.popupsOpen++
+                            onClosed: { view.popupsOpen--; view.wake() }
+                            background: Rectangle { color: Theme.surface; radius: Theme.radiusTile; border.width: 1; border.color: Theme.divider }
+                            contentItem: ExtensionLoader { ext: extButton.modelData; file: extButton.modelData.ui.button }
+                        }
+                    }
                 }
                 BarButton {
                     visible: Features.rooms

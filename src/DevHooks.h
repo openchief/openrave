@@ -10,6 +10,7 @@
 // OPENRAVE_SCRIPT=<steps>       e.g. "2:play,15:pause,20:seek=100,30:rate=1.5,32:aspect=4:3,45:quit": seconds after the first peer
 //                               connects (or after start, outside a room); steps go through SyncController like clicks
 // OPENRAVE_OPEN_VIDEO=<link>    open a web video link in the room's player (MpvPlayer::loadVideo), like OPENRAVE_OPEN
+// OPENRAVE_OPEN_LINK=<link>     open a link the way the link field does (SyncController::openVideo): extensions' sources
 // OPENRAVE_SECTION=<name>       start on that nav section (discover, movies, series, iptv, available, requests)
 // OPENRAVE_TITLE=movie/<id>     open that title page in the library (tv/<id> for a series)
 // OPENRAVE_SCROLL=<s>[:<px>]    then scroll that title page down (400 px by default), that long after start
@@ -81,6 +82,9 @@ inline void run(QQmlApplicationEngine &engine)
 
     if (const QString link = env("OPENRAVE_OPEN_VIDEO"); !link.isEmpty())
         QTimer::singleShot(500, player, [player, link] { player->loadVideo(link); });
+
+    if (const QString link = env("OPENRAVE_OPEN_LINK"); !link.isEmpty())
+        QTimer::singleShot(500, sync, [sync, link] { sync->openVideo(link); });
 
     if (const QString open = env("OPENRAVE_OPEN"); !open.isEmpty()) {
         // After the first frame: mpv's video output needs the player's renderer, made when it is first drawn.

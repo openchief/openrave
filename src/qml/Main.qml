@@ -356,6 +356,8 @@ ApplicationWindow {
                     model: [["discover", qsTr("Discover")], ["movies", qsTr("Movies")], ["series", qsTr("Series")],
                             ["iptv", qsTr("IPTV")], ["available", qsTr("Available")], ["requests", qsTr("Requests")]]
                            .filter(s => Features[s[0]] ?? true) // iptv/available/requests are build features
+                           .concat(Extensions.list.filter((e) => e.enabled && e.error === "" && e.ui.section !== "")
+                                                  .map((e) => ["ext:" + e.id, e.ui.sectionTitle])) // UI extensions' tabs
                     delegate: AbstractButton {
                         id: tab
                         required property var modelData

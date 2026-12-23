@@ -1,6 +1,7 @@
 #include "MpvPlayer.h"
 #include "AppHome.h"
 #include "BareRuntime.h"
+#include "Extensions.h"
 #include "Features.h"
 #include "VideoLink.h"
 
@@ -221,7 +222,21 @@ void MpvPlayer::load(const QUrl &file)
     emit positionChanged();
     setPaused(true);
     const QByteArray p = path.toUtf8();
+    loadExtensions();
     command({"loadfile", p.constData(), "replace"});
+}
+
+void MpvPlayer::loadExtensions()
+{
+    if (!BuildFeatures::Extensions || !m_extensions)
+        return;
+    for (const QString &script : Extensions::instance()->mpvScripts(m_playbackExtensions)) {
+        if (m_loadedScripts.contains(script))
+            continue;
+        m_loadedScripts.insert(script); // once only, even if it fails: mpv logs why
+        const QByteArray s = script.toUtf8();
+        command({"load-script", s.constData()});
+    }
 }
 
 void MpvPlayer::loadVideo(const QString &linkOrId)
@@ -265,15 +280,40 @@ void MpvPlayer::resolve(const QString &id, bool fresh)
     const QString state = AppHome::path() + QStringLiteral("/video");
     if (!AppHome::ensure() || !QDir().mkpath(state))
         qWarning("resolve: can't create %s; nothing will be kept", qPrintable(state));
+    QStringList args{script, id, state};
+    if (fresh)
+        args.append(QStringLiteral("--fresh"));
+    runLookup(BareRuntime::binary(dir), dir, args, true);
+}
+
+bool MpvPlayer::loadFromExtension(const QString &link)
+{
+    const Extensions::Source source = Extensions::instance()->sourceFor(QUrl(link.trimmed()));
+    if (source.script.isEmpty())
+        return false;
+    stopResolving();
+    setError({});
+    m_pendingVideoId.clear(); // never a room's video: nothing to share
+    m_retried = false;
+    setOpening(true);
+    if (!AppHome::ensure() || !QDir().mkpath(source.stateDir))
+        qWarning("extension %s: can't create %s", qPrintable(source.id), qPrintable(source.stateDir));
+    runLookup(BareRuntime::binary(source.folder), source.folder, {source.script, link.trimmed(), source.stateDir}, false);
+    return true;
+}
+
+void MpvPlayer::runLookup(const QString &bare, const QString &workDir, const QStringList &args, bool builtIn)
+{
     auto *proc = new QProcess(this);
     m_resolver = proc;
-    connect(proc, &QProcess::errorOccurred, this, [this, proc](QProcess::ProcessError error) {
+    connect(proc, &QProcess::errorOccurred, this, [this, proc, builtIn](QProcess::ProcessError error) {
         if (error != QProcess::FailedToStart || m_resolver != proc)
             return; // other errors also end in finished()
         stopResolving();
-        setError(tr("Couldn't start the video lookup (run npm ci --prefix resolver)."));
+        setError(builtIn ? tr("Couldn't start the video lookup (run npm ci --prefix resolver).")
+                         : tr("Couldn't start the extension: the Bare runtime is missing from this build."));
     });
-    connect(proc, &QProcess::finished, this, [this, proc] {
+    connect(proc, &QProcess::finished, this, [this, proc, builtIn] {
         if (m_resolver != proc)
             return; // replaced or cancelled
         m_resolver = nullptr;
@@ -288,13 +328,13 @@ void MpvPlayer::resolve(const QString &id, bool fresh)
             if (const QByteArray err = proc->readAllStandardError().trimmed(); !err.isEmpty())
                 qWarning().noquote() << "resolve:" << err;
             const QUrl page(out.value(QLatin1String("page")).toString());
-            const QString why = out.value(QLatin1String("blocked")).toBool()
+            const QString why = builtIn && out.value(QLatin1String("blocked")).toBool()
                 ? tr("The video site wants to check you're not a bot, so it won't play here for now. It usually passes in a few hours.")
                 : tr("Couldn't play this video: %1").arg(out.value(QLatin1String("error")).toString(tr("the lookup failed")));
-            setError(why, page.scheme() == QLatin1String("https") ? page : QUrl());
+            setError(why, builtIn && page.scheme() == QLatin1String("https") ? page : QUrl());
             return;
         }
-        m_fromCache = out.value(QLatin1String("cached")).toBool();
+        m_fromCache = builtIn && out.value(QLatin1String("cached")).toBool(); // the retry below asks the resolver again
         m_pendingName = out.value(QLatin1String("title")).toString();
         m_pendingSize = 0;
         m_position = 0;
@@ -315,10 +355,8 @@ void MpvPlayer::resolve(const QString &id, bool fresh)
     });
     // A lookup takes about a second; one that hangs (no network) ends in finished() with no output.
     QTimer::singleShot(20000, proc, [proc] { proc->kill(); });
-    QStringList args{script, id, state};
-    if (fresh)
-        args.append(QStringLiteral("--fresh"));
-    proc->start(BareRuntime::binary(dir), args);
+    proc->setWorkingDirectory(workDir);
+    proc->start(bare, args);
 }
 
 QVariantList MpvPlayer::qualities() const
@@ -331,7 +369,7 @@ QVariantList MpvPlayer::qualities() const
 
 void MpvPlayer::setQuality(int height)
 {
-    if (height == m_quality || !m_loaded || m_videoId.isEmpty())
+    if (height == m_quality || !m_loaded || m_streams.isEmpty()) // a stream with qualities: the resolver's or a source's
         return;
     for (const Stream &s : std::as_const(m_streams)) {
         if (s.height != height)
@@ -347,6 +385,7 @@ void MpvPlayer::setQuality(int height)
 // loadfile with named arguments, so the audio URL (commas and all) goes in as one option value, unparsed.
 void MpvPlayer::openStream(const QByteArray &video, const QByteArray &audio, double start)
 {
+    loadExtensions();
     QByteArray v = video, a = audio, at = QByteArray::number(start, 'f', 3);
     char name[] = "name", urlKey[] = "url", flags[] = "flags", options[] = "options", audioFile[] = "audio-file";
     char startKey[] = "start", loadfile[] = "loadfile", replace[] = "replace";

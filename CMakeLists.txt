@@ -17,7 +17,8 @@ option(OPENRAVE_LIBRARY "Media library: TMDB movies and series; off, the app ope
 option(OPENRAVE_IPTV "The library's IPTV section" OFF)
 option(OPENRAVE_AVAILABLE "The library's Available section" OFF)
 option(OPENRAVE_REQUESTS "The library's Requests section" OFF)
-set(OPENRAVE_FEATURES ROOMS WEB_VIDEO LIBRARY IPTV AVAILABLE REQUESTS)
+option(OPENRAVE_EXTENSIONS "Extensions from <OpenRave home>/extensions, each turned on in Settings: mpv scripts and video sources (ships the Bare runtime)" OFF)
+set(OPENRAVE_FEATURES ROOMS WEB_VIDEO LIBRARY IPTV AVAILABLE REQUESTS EXTENSIONS)
 
 qt_add_executable(openrave src/main.cpp)
 
@@ -52,9 +53,11 @@ qt_add_qml_module(openrave
         src/qml/NavArrow.qml
         src/qml/SettingSwitch.qml
         src/qml/TrailerPlayer.qml
+        src/qml/ExtensionLoader.qml
     SOURCES src/Features.h src/P2PBridge.h src/P2PBridge.cpp src/AppHome.h src/NodeKey.h src/BareRuntime.h src/VideoLink.h
         src/MpvPlayer.h src/MpvPlayer.cpp src/SyncController.h src/SyncController.cpp src/Drift.h src/DevHooks.h
         src/TmdbClient.h src/TmdbClient.cpp src/ArtworkProvider.h src/ArtworkProvider.cpp
+        src/ExtensionManifest.h src/Extensions.h src/Extensions.cpp
     RESOURCES src/qml/icons/door.svg src/qml/icons/gear.svg src/qml/icons/copy.svg src/qml/icons/check.svg
         src/qml/icons/user-switch.svg src/qml/icons/user-circle-minus.svg src/qml/icons/dots-three-vertical.svg src/qml/logo.svg src/qml/tmdb-logo.svg
         src/qml/icons/chat-circle-text.svg
@@ -147,7 +150,7 @@ install(TARGETS openrave
 # Ship the Bare packages of this build's features, each with its node_modules: p2p/ for rooms, resolver/ for web
 # videos (P2PBridge and MpvPlayer look there first). Only this platform's native prebuilds go in, and no test files.
 # The Bare runtime both need goes in once, in bare/, so it's left out of the packages themselves.
-if(NOT ANDROID AND (OPENRAVE_ROOMS OR OPENRAVE_WEB_VIDEO))
+if(NOT ANDROID AND (OPENRAVE_ROOMS OR OPENRAVE_WEB_VIDEO OR OPENRAVE_EXTENSIONS))
     if(APPLE)
         set(BARE_HOME openrave.app/Contents/Resources)
         set(BARE_FOREIGN android-* ios-* linux-* win32-*)
@@ -173,13 +176,15 @@ if(NOT ANDROID AND (OPENRAVE_ROOMS OR OPENRAVE_WEB_VIDEO))
     foreach(package IN LISTS bare_packages)
         install(DIRECTORY ${package}/ DESTINATION ${BARE_HOME}/${package} USE_SOURCE_PERMISSIONS ${BARE_EXCLUDES})
     endforeach()
-    # npm installs only this platform's runtime; both packages have the same one, so take the first package's.
-    list(GET bare_packages 0 first_package)
-    file(GLOB bare_runtime LIST_DIRECTORIES true ${CMAKE_SOURCE_DIR}/${first_package}/node_modules/bare-runtime-*)
+    # npm installs only this platform's runtime, the same in both packages: take it from whichever is installed (a
+    # build with only extensions still needs one of them installed, for extensions' sources).
+    file(GLOB bare_runtime LIST_DIRECTORIES true ${CMAKE_SOURCE_DIR}/p2p/node_modules/bare-runtime-*
+        ${CMAKE_SOURCE_DIR}/resolver/node_modules/bare-runtime-*)
     if(bare_runtime)
+        list(GET bare_runtime 0 bare_runtime)
         install(DIRECTORY ${bare_runtime} DESTINATION ${BARE_HOME}/bare USE_SOURCE_PERMISSIONS)
     else()
-        message(WARNING "No Bare runtime in ${first_package}/node_modules: run npm ci --prefix ${first_package} before installing")
+        message(WARNING "No Bare runtime: run npm ci --prefix p2p (or resolver) before installing")
     endif()
 endif()
 
@@ -218,6 +223,12 @@ if(NOT ANDROID AND NOT IOS)
     target_include_directories(videolink_test PRIVATE src)
     target_link_libraries(videolink_test PRIVATE Qt6::Core)
     add_test(NAME videolink COMMAND videolink_test)
+
+    qt_add_executable(extensions_test tests/extensions_test.cpp)
+    set_target_properties(extensions_test PROPERTIES MACOSX_BUNDLE FALSE WIN32_EXECUTABLE FALSE)
+    target_include_directories(extensions_test PRIVATE src)
+    target_link_libraries(extensions_test PRIVATE Qt6::Core)
+    add_test(NAME extensions COMMAND extensions_test)
 
     # The build's feature menu (scripts/choose_features.py), where Python is around.
     find_package(Python3 COMPONENTS Interpreter QUIET)

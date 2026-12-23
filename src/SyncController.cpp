@@ -235,6 +235,9 @@ void SyncController::openVideo(const QString &linkOrId)
     if (!m_player)
         return;
     const QString id = VideoLink::id(linkOrId);
+    // Not one for the built-in lookup: maybe an extension's source plays it, just here (never shared with the room).
+    if ((id.isEmpty() || !m_webVideo) && m_player->loadFromExtension(linkOrId))
+        return;
     if (!id.isEmpty() && inRoom() && !leading() && canControl())
         m_bridge->controlVideo(id); // comes back with the host's state, which opens it here too
     else

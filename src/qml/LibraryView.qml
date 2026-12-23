@@ -31,6 +31,15 @@ Item {
     }
     // The section's page, or search results while there's a search.
     function reset() {
+        if (section.startsWith("ext:")) { // a UI extension's tab: its own page, no TMDB key needed
+            const ext = Extensions.list.find((e) => "ext:" + e.id === section)
+            stack.clear()
+            if (ext && ext.enabled && ext.error === "" && ext.ui.section !== "")
+                stack.push(extensionPage, { ext: ext })
+            else
+                stack.push(messagePage, { title: qsTr("This extension is off"), text: qsTr("Turn it on in Settings to see its page.") })
+            return
+        }
         if (!hasKey && !sections[section].noKey) { stack.clear(); stack.push(noKeyPage); return }
         const text = searchText.trim()
         if (text !== "") { stack.clear(); stack.push(searchPage, { query: text }); return }
@@ -39,6 +48,10 @@ Item {
         stack.push(page.component, page.props)
     }
     onSectionChanged: reset()
+    Connections { // an extension's tab that's open when it's turned off or changes
+        target: Extensions
+        function onChanged() { if (library.section.startsWith("ext:")) library.reset() }
+    }
     onHasKeyChanged: reset()
     onSearchTextChanged: searchDelay.restart()
     Component.onCompleted: reset()
@@ -118,6 +131,18 @@ Item {
     Component {
         id: searchPage
         SearchPage { sidePadding: library.sidePadding; topInset: library.topInset; onOpen: (type, id) => library.openTitle(type, id) }
+    }
+    Component {
+        id: extensionPage
+        Item {
+            readonly property bool hasHero: false
+            required property var ext
+            ExtensionLoader {
+                anchors { fill: parent; topMargin: library.topInset; leftMargin: library.sidePadding; rightMargin: library.sidePadding }
+                ext: parent.ext
+                file: parent.ext.ui.section
+            }
+        }
     }
     Component {
         id: messagePage

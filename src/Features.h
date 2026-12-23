@@ -37,6 +37,11 @@ constexpr bool Requests = true;
 #else
 constexpr bool Requests = false;
 #endif
+#ifdef OPENRAVE_EXTENSIONS
+constexpr bool Extensions = true;
+#else
+constexpr bool Extensions = false;
+#endif
 } // namespace BuildFeatures
 
 // The same to QML, as the Features singleton. The section flags are named like the library's section keys (Main.qml).
@@ -51,6 +56,7 @@ class Features : public QObject
     Q_PROPERTY(bool iptv READ iptv CONSTANT)
     Q_PROPERTY(bool available READ available CONSTANT)
     Q_PROPERTY(bool requests READ requests CONSTANT)
+    Q_PROPERTY(bool extensions READ extensions CONSTANT)
 
 public:
     using QObject::QObject;
@@ -60,4 +66,5 @@ public:
     bool iptv() const { return BuildFeatures::Library && BuildFeatures::Iptv; } // sections of the library
     bool available() const { return BuildFeatures::Library && BuildFeatures::Available; }
     bool requests() const { return BuildFeatures::Library && BuildFeatures::Requests; }
+    bool extensions() const { return BuildFeatures::Extensions; }
 };

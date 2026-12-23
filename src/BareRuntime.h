@@ -6,8 +6,8 @@
 #include <QString>
 
 // Finding the Bare runtime and the packages it runs, each its own folder with its own node_modules: p2p/ (rooms,
-// P2PBridge) and resolver/ (web videos, MpvPlayer::loadVideo). A build ships only the folders of its features, and
-// the runtime once, in bare/ (CMakeLists.txt).
+// P2PBridge) and resolver/ (web videos, MpvPlayer::loadVideo); also extensions' sources (MpvPlayer::loadFromExtension).
+// A build ships only the folders of its features, and the runtime once, in bare/ (CMakeLists.txt).
 namespace BareRuntime {
 
 // Where the app keeps what `cmake --install` put next to it.
@@ -39,14 +39,19 @@ inline QString scriptsDir(const QString &name)
 }
 
 // The native Bare binary: the app's one copy in bare/, else the one npm installed in the package (dev builds;
-// node_modules/.bin/bare is a Node wrapper, not this).
+// node_modules/.bin/bare is a Node wrapper, not this). dir: the package or extension folder being run.
 inline QString binary(const QString &dir)
 {
 #ifdef OPENRAVE_DEV_OVERRIDES
     if (const QString env = qEnvironmentVariable("OPENRAVE_BARE"); !env.isEmpty())
         return env;
 #endif
-    for (const QString &where : {appDir() + QStringLiteral("/bare"), dir + QStringLiteral("/node_modules")}) {
+    QStringList places{appDir() + QStringLiteral("/bare"), dir + QStringLiteral("/node_modules")};
+#ifndef NDEBUG
+    // Dev builds: an extension's folder has no runtime of its own; use the one npm put in the source tree.
+    places << QStringLiteral(OPENRAVE_SOURCE_DIR "/p2p/node_modules") << QStringLiteral(OPENRAVE_SOURCE_DIR "/resolver/node_modules");
+#endif
+    for (const QString &where : places) {
         const QDir modules(where);
         for (const QString &pkg : modules.entryList({QStringLiteral("bare-runtime-*")}, QDir::Dirs)) {
             for (const char *name : {"bare", "bare.exe"}) {

@@ -73,6 +73,53 @@ open the video on the site instead.
 To stay a light, steady visitor, the app keeps each lookup for three hours and reuses one session, in
 `~/.openrave/video`.
 
+## Extensions
+
+Built with the `extensions` feature, OpenRave loads extensions from `~/.openrave/extensions`. Each one is a folder
+with an `extension.json`; Settings lists them, each with its own switch, and a new one stays off until you turn it on.
+An extension can carry [mpv scripts](https://mpv.io/manual/master/#lua-scripting) (`.lua` or `.js`), which run inside
+the player (subtitles, audio and picture tweaks, skipping, stats); a **video source**, which plays links from the
+sites it names; and **UI** in QML: a control-bar button with its own popup, a panel in Settings, a library tab.
+
+```
+~/.openrave/extensions/skip-intro/
+  extension.json   { "name": "Skip intro", "description": "Jumps past openings", "version": "1.0",
+                     "mpv": ["skip-intro.lua"], "controlsPlayback": true }
+  skip-intro.lua
+```
+
+- Scripts load as the next video opens. mpv can't unload a running script, so one you turn off stays until you
+  restart.
+- `controlsPlayback: true` marks scripts that seek, pause or change speed. They aren't loaded for videos you open as a
+  room member without control, where they'd fight the room's sync (a script loaded before you joined stays until
+  restart).
+- A video source is a Bare script, run as `source.mjs <link> <state dir>` for https links on its `hosts` (and their
+  subdomains), that prints one JSON line: `{ "title", "video", "audio"?, "height"?, "qualities"? }` (https stream URLs,
+  `audio` and `qualities` as in `resolver/resolve.mjs`) or `{ "error" }`. Paste a link in the player's link field and
+  the first turned-on source for its host plays it. It plays only for you: rooms never share it. Its state dir,
+  `~/.openrave/extension-data/<folder>`, is its own to keep sessions or caches in. The `extensions` feature ships the
+  Bare runtime for this.
+
+  ```
+  { "name": "My source", "source": { "script": "source.mjs", "hosts": ["example.com"] } }
+  ```
+- UI is QML loaded into the app, with these keys (any of them):
+
+  ```
+  "ui": { "button":   { "qml": "Panel.qml", "icon": "icon.svg", "tip": "My tool" },
+          "settings": "Settings.qml",
+          "section":  { "title": "Radio", "qml": "Page.qml" } }
+  ```
+
+  The button sits in the player's control bar and opens `Panel.qml` above it; `Settings.qml` shows under the
+  extension's switch; `section` adds a library tab (with the `library` feature). A root item that declares
+  `property var extension` gets `{ id, name, folder, dataDir }`; with `import OpenRave` it can use `Extensions.player`
+  (position, paused, seek...) and `Theme`. UI loads and unloads as you flip its switch, no restart needed.
+- Every file an extension names must be inside its own folder. Extensions run code in your player, and UI extensions run
+  with the whole app's rights (files, network, your rooms): add only those you trust.
+- Lua scripts need mpv's LuaJIT, which a build signed with the hardened runtime (`CODESIGN_ID`, `HARDENED=1`) blocks on
+  macOS; JavaScript scripts work in every build.
+
 ## Tests
 
 See [docs/build.md](docs/build.md#tests). The `watch_party.sh` room tests (`host`, `free`, `video`, `request`) run two

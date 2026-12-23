@@ -16,6 +16,7 @@ DESCRIPTIONS = {
     "iptv": "The library's IPTV section",
     "available": "The library's Available section",
     "requests": "The library's Requests section",
+    "extensions": "Add-ons from ~/.openrave/extensions (mpv scripts, video sources; adds the Bare runtime)",
 }
 PARENT = {"iptv": "library", "available": "library", "requests": "library"}  # a section needs its library
 

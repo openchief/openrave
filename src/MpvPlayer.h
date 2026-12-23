@@ -3,6 +3,7 @@
 #include <QPointer>
 #include <QProcess>
 #include <QQuickFramebufferObject>
+#include <QSet>
 #include <QUrl>
 #include <QtQml/qqmlregistration.h>
 #include <memory>
@@ -41,6 +42,11 @@ class MpvPlayer : public QQuickFramebufferObject
     Q_PROPERTY(QString crop READ crop WRITE setCrop NOTIFY cropChanged)
     // Fill the item, cutting off what overflows (like an Image's PreserveAspectCrop), instead of showing it all.
     Q_PROPERTY(bool fill READ fill WRITE setFill NOTIFY fillChanged)
+    // Run the turned-on extensions' mpv scripts (Extensions.h), loaded as each video opens: the main player only.
+    Q_PROPERTY(bool extensions MEMBER m_extensions)
+    // Include those that control playback. Off while we're a room member without control (PlayerView); mpv can't
+    // unload a running script, so one loaded before stays until restart.
+    Q_PROPERTY(bool playbackExtensions MEMBER m_playbackExtensions)
 
 public:
     explicit MpvPlayer(QQuickItem *parent = nullptr);
@@ -85,6 +91,8 @@ public:
     // stream in a separate process, then it opens like load(). Only the ID goes on, so nothing outside the app chooses
     // what mpv fetches. Errors land in `error`.
     Q_INVOKABLE void loadVideo(const QString &linkOrId);
+    // A link a turned-on extension's source plays (Extensions.h): just here, never shared with a room. False if none.
+    bool loadFromExtension(const QString &link);
     Q_INVOKABLE void setPaused(bool paused);
     Q_INVOKABLE void seek(double seconds);
     void setSpeed(double speed);
@@ -110,9 +118,13 @@ private:
     void stopResolving();
     void setError(const QString &error, const QUrl &page = {});
     void resolve(const QString &id, bool fresh); // run resolver/resolve.mjs; fresh: not from its kept results
+    // Run a Bare lookup (the resolver, or an extension's source) and open the stream it prints. builtIn: the resolver,
+    // whose answers can come from its cache and may say the site is blocking us.
+    void runLookup(const QString &bare, const QString &workDir, const QStringList &args, bool builtIn);
     void setOpening(bool opening);
     void openStream(const QByteArray &video, const QByteArray &audio, double start); // start < 0: from the beginning
     void command(std::initializer_list<const char *> args);
+    void loadExtensions(); // before each open: scripts newly allowed or turned on since the last one
     void setString(const char *name, const QByteArray &value); // set an mpv property without waiting for it
 
     // Declared before m_mpv, so it outlives it: mpv's threads reach this item only through the link (MpvPlayer.cpp).
@@ -131,6 +143,9 @@ private:
     int m_quality = 0;
     bool m_switching = false; // setQuality reopening: the old stream's end isn't the video closing
     bool m_fromCache = false; // this video's streams came from the resolver's kept results
+    bool m_extensions = false;
+    bool m_playbackExtensions = true;
+    QSet<QString> m_loadedScripts; // mpv keeps every script it loaded for the player's life
     bool m_retried = false; // and they failed once already, so it was asked again (fresh)
     QUrl m_errorPage;
     bool m_paused = true;
