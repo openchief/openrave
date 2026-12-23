@@ -74,6 +74,7 @@ Item {
     }
     // The section's page, or search results while there's a search.
     function reset() {
+        appliedSearch = searchText.trim()
         if (section.startsWith("ext:")) { // a UI extension's tab: its own page, no TMDB key needed
             const ext = Extensions.list.find((e) => "ext:" + e.id === section)
             stack.clear()
@@ -99,19 +100,22 @@ Item {
         stack.clear()
         stack.push(page.component, page.props)
     }
-    onSectionChanged: reset()
+    // Section, category and search can change together (a tab clears the search): one reset for all of them.
+    onSectionChanged: Qt.callLater(reset)
     Connections { // an extension's tab that's open when it's turned off or changes
         target: Extensions
         function onChanged() { if (library.section.startsWith("ext:")) library.reset() }
     }
-    onHasKeyChanged: { reset(); loadGenres() }
-    onCategoryChanged: reset()
+    onHasKeyChanged: { Qt.callLater(reset); loadGenres() }
+    onCategoryChanged: Qt.callLater(reset)
     // A genre picked before TMDB's genre names came in: build its rows again, now with the name in them.
     onMovieGenresChanged: if (section === "movies" && category !== "" && searchText.trim() === "") reset()
     onTvGenresChanged: if (section === "series" && category !== "" && searchText.trim() === "") reset()
     onSearchTextChanged: searchDelay.restart()
     Component.onCompleted: { reset(); loadGenres() }
-    Timer { id: searchDelay; interval: 400; onTriggered: library.reset() } // search once typing pauses
+    // Search once typing pauses, and only if the search itself changed (not a tab's clearing, nor a trailing space).
+    property string appliedSearch: ""
+    Timer { id: searchDelay; interval: 400; onTriggered: if (library.searchText.trim() !== library.appliedSearch) library.reset() }
 
     // TMDB genre ids are fixed; the names are ours, so they can be translated.
     readonly property var sections: ({

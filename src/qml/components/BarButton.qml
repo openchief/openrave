@@ -14,6 +14,7 @@ ToolButton {
     icon.height: 22
     icon.color: !enabled ? Theme.textTertiary : checked ? Theme.accent : "white"
     hoverEnabled: true
+    focusPolicy: Qt.TabFocus // a click leaves the keys with the player: Space plays and pauses, not this button again
     Accessible.name: tip
     ToolTip.visible: hovered && tip !== ""
     ToolTip.text: tip

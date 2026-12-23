@@ -25,15 +25,17 @@ Flickable {
     readonly property var series: Favorites.items.filter((f) => f.kind === "tv").map(asTitle)
     readonly property var channels: Features.iptv ? Favorites.items.filter((f) => f.kind === "channel") : []
 
-    // Channel id → the TMDB series named exactly like it (null: none). Searched once per channel, kept a week by TMDB's cache.
+    // Channel id → the TMDB series named exactly like it. Searched once per channel (kept a week by TMDB's cache);
+    // set only for a match, so the hero list changes only when there's a picture to show.
     property var matches: ({})
+    property var asked: ({}) // channels searched already; not bound to anything
     function plain(s) { return (s ?? "").toLowerCase().replace(/[^a-z0-9À-￿]+/g, "") }
     function matchChannels() {
         for (const c of channels) {
-            if (c.id in matches) continue
+            if (asked[c.id]) continue
+            asked[c.id] = true
             const id = c.id, name = c.name ?? ""
             const set = (value) => { const m = Object.assign({}, page.matches); m[id] = value; page.matches = m }
-            set(null) // asked; until an answer, the colour
             if (plain(name) === "") continue
             TmdbClient.get("search/tv", { query: name }, 168, (data) => {
                 const top = data?.results?.[0]
@@ -70,7 +72,7 @@ Flickable {
         }
 
         EmptyState {
-            visible: Favorites.items.length === 0
+            visible: page.heroItems.length + page.movies.length + page.series.length + page.channels.length === 0
             Layout.fillWidth: true
             Layout.preferredHeight: page.height
             title: qsTr("No favourites yet")

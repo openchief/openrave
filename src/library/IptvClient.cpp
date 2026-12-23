@@ -205,7 +205,7 @@ bool IptvClient::shown(const IptvChannel &c, bool all) const
 
 QVariantMap IptvClient::tile(const IptvChannel &c) const
 {
-    return {{"id", c.id}, {"name", c.name}, {"altName", c.altName}, {"feeds", c.feeds}, {"flag", c.flag},
+    return {{"id", c.id}, {"name", c.name}, {"altName", c.altName}, {"flag", c.flag},
             {"countryName", c.countryName}};
 }
 
@@ -368,7 +368,7 @@ void IptvClient::pump()
             if (!s.referrer.isEmpty())
                 request.setRawHeader("Referer", s.referrer.toUtf8().replace('\r', "").replace('\n', ""));
             if (!s.userAgent.isEmpty())
-                request.setHeader(QNetworkRequest::UserAgentHeader, s.userAgent);
+                request.setHeader(QNetworkRequest::UserAgentHeader, QString(s.userAgent).remove(QLatin1Char('\r')).remove(QLatin1Char('\n')));
             QNetworkReply *reply = m_net.get(request);
             auto done = std::make_shared<bool>(false);
             const QString url = s.url;
@@ -409,8 +409,10 @@ void IptvClient::saveChecks()
 {
     m_saveQueued = false;
     QJsonArray out;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
     for (auto it = m_checks.cbegin(); it != m_checks.cend(); ++it)
-        out.append(QJsonObject{{"url", it.key()}, {"online", it->online}, {"at", double(it->at)}});
+        if (now - it->at < CheckMs) // expired ones are never read back: the file stays as small as what's current
+            out.append(QJsonObject{{"url", it.key()}, {"online", it->online}, {"at", double(it->at)}});
     QSaveFile f(file(QStringLiteral("checks")));
     if (f.open(QIODevice::WriteOnly) && f.write(QJsonDocument(out).toJson(QJsonDocument::Compact)) >= 0)
         f.commit();

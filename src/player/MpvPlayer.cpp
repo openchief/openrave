@@ -214,7 +214,6 @@ void MpvPlayer::load(const QUrl &file)
     setLive(false);
     setOpening(true); // until its first frame
     m_pendingChannel.clear();
-    m_switching = false;
     if (!m_streams.isEmpty()) {
         m_streams.clear();
         m_quality = 0;
@@ -256,7 +255,6 @@ void MpvPlayer::setCacheWhole(bool on)
 void MpvPlayer::stop()
 {
     stopResolving();
-    QObject::disconnect(m_waitForChannels); // a channel still waiting for the channel list
     setOpening(false);
     setError({});
     m_pendingVideoId.clear();
@@ -308,7 +306,6 @@ void MpvPlayer::loadVideo(const QString &linkOrId)
     m_pendingVideoId = id;
     setLive(false);
     m_pendingChannel.clear();
-    m_retried = false;
     setOpening(true);
     resolve(id, false);
 }
@@ -356,9 +353,6 @@ void MpvPlayer::loadChannelStream(const QString &url, const QString &referrer, c
     m_pendingChannel.clear();
     m_pendingName = title;
     m_pendingSize = 0;
-    m_retried = false;
-    m_fromCache = false;
-    m_switching = false;
     if (!m_streams.isEmpty()) {
         m_streams.clear();
         m_quality = 0;
@@ -415,7 +409,6 @@ bool MpvPlayer::loadFromExtension(const QString &link)
     m_pendingVideoId.clear(); // never a room's video: nothing to share
     setLive(false);
     m_pendingChannel.clear();
-    m_retried = false;
     setOpening(true);
     if (!AppHome::ensure() || !QDir().mkpath(source.stateDir))
         qWarning("extension %s: can't create %s", qPrintable(source.id), qPrintable(source.stateDir));
@@ -556,6 +549,12 @@ void MpvPlayer::stopResolving()
         proc->kill();
         proc->deleteLater();
     }
+    // The last open's loose ends, so none of them acts on this one: a channel waiting for the channel list (it would
+    // replace whatever opens now), a cached stream's one retry, a quality switch in flight.
+    QObject::disconnect(m_waitForChannels);
+    m_retried = false;
+    m_fromCache = false;
+    m_switching = false;
 }
 
 void MpvPlayer::setError(const QString &error, const QUrl &page)

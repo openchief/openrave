@@ -35,7 +35,6 @@ QtObject {
     readonly property int fontBody: 14
     readonly property int fontSmall: 12
     readonly property int fontTitle: 24 // h2: 1.5rem
-    readonly property int fontDisplay: 32
 
     // Shape and motion
     readonly property int radiusButton: 6

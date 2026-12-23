@@ -20,7 +20,6 @@ class Extensions : public QObject
     // [{ id, name, description, version, kinds, hosts, controlsPlayback, enabled, error, folder, dataDir,
     //    ui: { button, icon, tip, settings, section, sectionTitle } (file URLs; "" if not given) }], by name
     Q_PROPERTY(QVariantList list READ list NOTIFY changed)
-    Q_PROPERTY(bool hasSources READ hasSources NOTIFY changed) // a turned-on extension plays links: the link field shows
     Q_PROPERTY(QUrl folder READ folder CONSTANT)
     // The main player (PlayerView sets it), for UI extensions: Extensions.player.paused, .seek(s)...
     Q_PROPERTY(QObject *player MEMBER m_player NOTIFY playerChanged)
@@ -40,7 +39,6 @@ public:
     // The turned-on extension whose source plays this link (ExtensionManifest::takes); script empty if none.
     struct Source { QString id, script, folder, stateDir; };
     Source sourceFor(const QUrl &link) const;
-    bool hasSources() const;
 
 signals:
     void changed();

@@ -92,6 +92,11 @@ QQuickImageResponse *ArtworkProvider::requestImageResponse(const QString &id, co
     return response;
 }
 
+ArtworkProvider::~ArtworkProvider()
+{
+    QThreadPool::globalInstance()->waitForDone(); // nothing left that could reach m_net once it's gone
+}
+
 // From <dir>/<name> if it's there, else downloaded from url and saved there (only if it's a real picture).
 void ArtworkProvider::fetch(QQuickImageResponse *r, const QString &dir, const QString &name, const QUrl &url, const QSize &requestedSize,
                             bool quiet)
@@ -111,14 +116,24 @@ void ArtworkProvider::fetch(QQuickImageResponse *r, const QString &dir, const QS
         }
         // Not on disk yet: download on the main thread (where m_net lives), then decode and save off it.
         QMetaObject::invokeMethod(&m_net, [this, response, file, dir, url, requestedSize, quiet, name] {
+            if (quiet && m_gone.contains(name)) { // a dead logo: a tile scrolled back into view doesn't ask again
+                response->finish({}, {});
+                return;
+            }
             QNetworkRequest request(url);
             if (quiet) // a channel logo, from any broadcaster's host: some fail over HTTP/2, as the stream checks found
                 request.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
             QNetworkReply *reply = m_net.get(request);
-            QObject::connect(reply, &QNetworkReply::finished, reply, [reply, response, file, dir, requestedSize, quiet, name] {
+            QObject::connect(reply, &QNetworkReply::downloadProgress, reply, [reply](qint64 received) {
+                if (received > 16 * 1024 * 1024) // no picture here is this big: don't hold whatever a host sends
+                    reply->abort();
+            });
+            QObject::connect(reply, &QNetworkReply::finished, reply, [this, reply, response, file, dir, requestedSize, quiet, name] {
                 reply->deleteLater();
                 const QByteArray bytes = reply->readAll();
                 const bool ok = reply->error() == QNetworkReply::NoError;
+                if (quiet && !ok)
+                    m_gone.insert(name);
                 const QString error = reply->errorString();
                 QThreadPool::globalInstance()->start([response, bytes, ok, error, file, dir, requestedSize, quiet, name] {
                     const QImage image = ok ? decode(bytes, requestedSize) : QImage();

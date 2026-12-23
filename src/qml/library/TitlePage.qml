@@ -41,7 +41,6 @@ Flickable {
     onContentYChanged: if (contentY - originY > 40) scrolledAway = true
     readonly property bool hasHero: true
     signal open(string mediaType, int tmdbId)
-    signal back()
     signal playTrailer(string videoId, string title, var player) // player: the background one to reuse, or null
     function watchTrailer() { // the Watch trailer button (and DevHooks: OPENRAVE_WATCH_TRAILER)
         if (trailer === "") return

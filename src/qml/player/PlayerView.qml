@@ -180,8 +180,8 @@ FocusScope {
         if (!player.loaded) return
         switch (event.key) {
         case Qt.Key_Space: case Qt.Key_K: view.togglePlay(); break
-        case Qt.Key_Left: if (sync.canControl) view.skip(-10); break
-        case Qt.Key_Right: if (sync.canControl) view.skip(10); break
+        case Qt.Key_Left: if (sync.canControl && !view.live) view.skip(-10); break // live TV: no skipping, as on screen
+        case Qt.Key_Right: if (sync.canControl && !view.live) view.skip(10); break
         case Qt.Key_Up: player.volume = player.volume + 5; break
         case Qt.Key_Down: player.volume = player.volume - 5; break
         case Qt.Key_M: player.muted = !player.muted; break
@@ -210,7 +210,10 @@ FocusScope {
     readonly property bool empty: shown && !mini && !player.loaded && !player.opening && player.error === ""
     onEmptyChanged: if (empty && !errorDialog.visible) openDialog.open()
     onMiniChanged: if (mini) openDialog.close() // left the full player: the dialog goes with it
-    onShownChanged: if (!shown) { openDialog.close(); errorDialog.close() }
+    onShownChanged: {
+        if (!shown) { openDialog.close(); errorDialog.close() }
+        else if (player.error !== "") errorDialog.open() // it failed while hidden (e.g. the room's video): say so now
+    }
     Component.onCompleted: if (empty) Qt.callLater(openDialog.open)
 
     // Something couldn't be opened: say so in a dialog, not over the picture (the last video may still be playing).
@@ -439,6 +442,7 @@ FocusScope {
 
                 // Speed is the room's; the others are this viewer's own.
                 ToolButton {
+                    focusPolicy: Qt.TabFocus // as BarButton: Space stays play/pause
                     id: speedButton
                     visible: !view.live // live TV runs at its own pace
                     enabled: sync.canControl
@@ -472,6 +476,7 @@ FocusScope {
                 }
                 // A web video's quality: this viewer's own, never sent to the room (MpvPlayer::setQuality).
                 ToolButton {
+                    focusPolicy: Qt.TabFocus // as BarButton: Space stays play/pause
                     id: qualityButton
                     visible: player.qualities.length > 1
                     implicitHeight: 40
@@ -504,6 +509,7 @@ FocusScope {
                 }
                 // An IPTV channel with more than one stream: switch between them (the default is the best working one).
                 ToolButton {
+                    focusPolicy: Qt.TabFocus // as BarButton: Space stays play/pause
                     id: streamButton
                     objectName: "streamButton" // DevHooks: OPENRAVE_STEPS click=streamButton
                     readonly property var choices: Features.iptv && player.channelId !== "" && IptvClient.revision >= 0

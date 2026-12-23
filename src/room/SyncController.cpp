@@ -374,6 +374,11 @@ void SyncController::onMedia(const QJsonObject &state)
     // The host started a web video: everyone can open the same stream, so do it for the member (a file needs their
     // own copy). Only when it changes, so a free-play member's own pick isn't undone every 2 s, nor a failed one
     // retried. The ID was checked by the sidecar (cleanMedia) and is checked again by loadVideo.
+    // The host moved off a video or channel: forget it, so coming back to the same one tunes us in again.
+    if (hostVideo().isEmpty())
+        m_hostVideoSeen.clear();
+    if (hostChannel().isEmpty())
+        m_hostChannelSeen.clear();
     if (const QString video = hostVideo(); m_webVideo && m_player && !video.isEmpty() && video != m_hostVideoSeen) {
         m_hostVideoSeen = video;
         if (video != m_player->videoId() && video != m_player->pendingVideoId())

@@ -13,7 +13,6 @@
 #include <QQuickWindow>
 #include <QSurfaceFormat>
 #include <clocale>
-#include <QTimer>
 #ifdef Q_OS_WIN
 #include <windows.h>
 #endif
@@ -39,7 +38,7 @@ int main(int argc, char *argv[])
             qWarning("could not load font %s", qPrintable(it.filePath()));
     }
 
-    // Everything we save lives in ~/.openrave (or $OPENRAVE_HOME): config.ini now, library.db later.
+    // Everything we save lives in ~/.openrave (or $OPENRAVE_HOME): settings, favourites, caches.
     if (!AppHome::ensure())
         qWarning("could not create %s; settings won't be saved", qPrintable(AppHome::path()));
 

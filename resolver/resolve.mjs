@@ -76,8 +76,9 @@ try {
   if (!/^[A-Za-z0-9_-]{11}$/.test(id)) throw new Error('not a video ID')
   if (!dir) throw new Error('no state directory')
 
-  const kept = fresh ? null : JSON.parse(read('result-' + id + '.json') ?? 'null')
-  if (kept && Date.now() - kept.at < KEEP_MS) {
+  let kept = null // a kept answer; a damaged file is just a miss (asked again, and written over)
+  try { kept = fresh ? null : JSON.parse(read('result-' + id + '.json') ?? 'null') } catch {}
+  if (kept && kept.result && Number.isFinite(kept.at) && Date.now() - kept.at < KEEP_MS) {
     out({ ...kept.result, cached: true })
   } else {
     // One user agent for good: a new one on every visit is what bots look like.

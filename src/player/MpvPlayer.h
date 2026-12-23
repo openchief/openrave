@@ -140,7 +140,7 @@ signals:
 private:
     void onEvents();
     void applyCrop();
-    void stopResolving();
+    void stopResolving(); // every open (and stop) starts here: drops what the last one left pending
     void setError(const QString &error, const QUrl &page = {});
     void resolve(const QString &id, bool fresh); // run resolver/resolve.mjs; fresh: not from its kept results
     // Run a Bare lookup (the resolver, or an extension's source) and open the stream it prints. builtIn: the resolver,

@@ -44,16 +44,16 @@ public:
     // Countries that have channels: [{ code, name, flag, count }] by name (count: channels with a stream).
     Q_INVOKABLE QVariantList countries() const;
     // A country's channels in rows by category, biggest first ("Other" for none): [{ id, name, channels: [{ id, name,
-    // altName, feeds }] }]. all false: only channels with a stream that isn't known to be dead.
+    // altName }] }]. all false: only channels with a stream that isn't known to be dead.
     Q_INVOKABLE QVariantList rows(const QString &country, bool all) const;
-    // Channels anywhere whose name or ID has this text: [{ id, name, altName, feeds, flag, countryName }], at most limit.
+    // Channels anywhere whose name or ID has this text: [{ id, name, altName, flag, countryName }], at most limit.
     Q_INVOKABLE QVariantList find(const QString &text, bool all, int limit = 150) const;
     // A channel's state from its checks (IptvCatalog::channelState): "online", "limited", "offline", "none" or "".
     Q_INVOKABLE QString stateOf(const QString &channelId) const;
     Q_INVOKABLE int bestStream(const QString &channelId) const; // the first working stream's index, else 0
     // A channel's streams, working ones first: [{ title, url, referrer, userAgent, quality, labels, state, index }]
     Q_INVOKABLE QVariantList streams(const QString &channelId) const;
-    // One channel as on a tile: { id, name, altName, feeds, flag, countryName }; empty if it isn't in the list.
+    // One channel as on a tile: { id, name, altName, flag, countryName }; empty if it isn't in the list.
     Q_INVOKABLE QVariantMap channel(const QString &channelId) const;
     // Check this channel's streams (a tile on screen asks): those not checked in the last few hours, a few at a time,
     // the latest asked first. Each check reads the start of the stream, never the video itself.

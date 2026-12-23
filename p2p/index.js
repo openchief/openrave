@@ -245,7 +245,10 @@ function onConnection (conn, info) {
   onLines(conn, (msg) => {
     if (state === 'member') {
       // The name comes from this link's first line, not the message, so a member can't post as someone else.
-      if ('data' in msg && allowed(conn, 'chat', CHAT_BURST)) emit({ type: 'message', from: id, name, data: msg.data })
+      if ('data' in msg && allowed(conn, 'chat', CHAT_BURST)) {
+        const d = msg.data // the app shows only chat text (P2PBridge, MaxChatLength): pass on just that, capped
+        if (d && d.type === 'chat' && typeof d.text === 'string') emit({ type: 'message', from: id, name, data: { type: 'chat', text: d.text.slice(0, 4000) } })
+      }
       if ('ping' in msg && Number.isFinite(msg.ping) && allowed(conn, 'ping', 2 * CHAT_WINDOW / PING_INTERVAL + 2)) send(conn, { pong: msg.ping, t: Date.now() })
       if ('pong' in msg) onPong(conn, msg)
       // Playback state counts only from the host's own link; nobody else can speak on it (Noise).
@@ -268,12 +271,12 @@ function onConnection (conn, info) {
         }
       }
       // Signatures are checked in adopt (roomstate.replay); a chain that fails can't come from an honest member.
-      if ('chain' in msg) {
+      if ('chain' in msg && allowed(conn, 'chain', CHAT_BURST)) { // each costs up to 256 signature checks
         const ok = adopt(msg.chain, conn)
         conn.synced = true // from now on, anything this member signs was signed while linked to us
         if (!ok) return misbehaved(conn, 'sent a forged room state')
       }
-      if ('rekey' in msg) onRekey(msg, conn)
+      if ('rekey' in msg && allowed(conn, 'rekey', 5)) onRekey(msg, conn)
       return
     }
     // Capped so a peer can't push huge strings through; members send theirs on the {auth} line.
@@ -473,7 +476,9 @@ function adopt (theirs, from) {
     const claimant = r.chain[i].by
     // A takeover of us: only a question while our own chain still says we're host (a rejoining ex-host has none).
     if (old === me && view && view.host === me) {
-      if (Date.now() - aloneAt < ALONE_WINDOW) break // we lost every link a moment ago: the claim is fair, step down
+      // We lost every link a moment ago and this claim comes on a fresh link (not one that has synced with us, so it
+      // was signed out of our sight): fair, step down. A link that has synced could see us; that falls through.
+      if (Date.now() - aloneAt < ALONE_WINDOW && !(from && from.synced)) break
       if (from && from.peerId === claimant && from.synced) { // signed while linked to us: it could see we're here
         misbehaved(from, 'claimed to be host while the host was there')
         return true
@@ -512,6 +517,7 @@ function answerTakeover (claimant) {
 }
 
 function changed (before) {
+  if (view.host !== me) lastMedia = null // not ours to send any more; a later term as host starts with its own
   emit({ type: 'room', me, host: view.host, invite: view.opts.invite, media: view.opts.media })
   if (view.banned.includes(me)) return emit({ type: 'closed', reason: 'kicked' })
   if (view.closed) return emit({ type: 'closed', reason: 'ended' })

@@ -9,9 +9,6 @@
 #include <algorithm>
 #include <utility>
 
-#include <QCoreApplication>
-#include <QDir>
-#include <QFileInfo>
 #include <QJsonDocument>
 #include <QRegularExpression>
 #include <QTimer>

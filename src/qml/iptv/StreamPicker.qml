@@ -10,14 +10,14 @@ ThemedDialog {
     property string channelId
     property string channel
     property var info: ({}) // the tile's channel: { id, name, countryName, flag }, kept with a favourite
-    property var streams: []
+    // Live, as checks come back (while open, so a closed picker isn't rebuilt on every check).
+    readonly property var streams: visible && channelId !== "" && IptvClient.revision >= 0 ? IptvClient.streams(channelId) : []
     signal pick(string channelId, int stream) // stream: its index in iptv-org's list
 
     function show(c) {
         info = c
         channelId = c.id
         channel = c.name
-        streams = IptvClient.streams(c.id)
         open()
     }
     function stateText(s) {

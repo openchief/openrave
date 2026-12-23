@@ -19,11 +19,17 @@ Item {
     signal play(string channelId) // a channel's Watch
 
     // English or language-free title logos; PNG first (the SVG ones don't all draw well).
+    // A new list: stay on the slide showing, if it's still there (Favourites' list changes as you star things).
+    property string currentKey: ""
+    onCurrentChanged: currentKey = items[current] ? items[current].media_type + "-" + items[current].id : ""
     onItemsChanged: {
-        current = 0
+        const kept = items.findIndex((it) => it.media_type + "-" + it.id === currentKey)
+        current = kept >= 0 ? kept : 0
+        currentKey = items[current] ? items[current].media_type + "-" + items[current].id : "" // also when current stayed but the list changed
         for (const it of items) {
             if (it.media_type === "channel") continue // its own logo, from iptv-org
             const key = it.media_type + "-" + it.id
+            if (key in logos) continue // asked already
             TmdbClient.get(it.media_type + "/" + it.id + "/images", { include_image_language: "en,null" }, 168, (data) => {
                 if (!data || !data.logos || data.logos.length === 0) return
                 const pick = data.logos.find((l) => l.file_path.endsWith(".png")) ?? data.logos[0]

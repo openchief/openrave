@@ -81,12 +81,17 @@ ApplicationWindow {
     onClosing: (close) => { if (Qt.platform.os === "android" && window.back()) close.accepted = false }
 
     // Keyboard users land in the room when it opens, and back on its button when it closes.
-    onRoomOpenChanged: roomOpen ? Qt.callLater(roomPanel.focusInput) : roomButton.forceActiveFocus()
+    // (Over the full player, its keys come back to it instead: Space, arrows.)
+    onRoomOpenChanged: roomOpen ? Qt.callLater(roomPanel.focusInput)
+                                : playerMode === "full" ? playerView.forceActiveFocus() : roomButton.forceActiveFocus()
     // Keys go where the eyes are: the full player takes them when it opens (Space, arrows), and the library's page
     // (e.g. the IPTV screen's tiles) gets them back when it closes.
+    // Only on leaving the full player: the small one coming or going leaves focus where it is (e.g. the search field).
+    property string lastPlayerMode: "hidden"
     onPlayerModeChanged: {
         if (playerMode === "full") playerView.forceActiveFocus()
-        else if (!showSettings && !roomOpen) Qt.callLater(library.focusPage)
+        else if (lastPlayerMode === "full" && !showSettings && !roomOpen) Qt.callLater(library.focusPage)
+        lastPlayerMode = playerMode
     }
 
     required property url configFile // <OpenRave home>/config.ini, set by main.cpp

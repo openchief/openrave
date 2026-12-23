@@ -104,14 +104,6 @@ Extensions::Source Extensions::sourceFor(const QUrl &link) const
     return {};
 }
 
-bool Extensions::hasSources() const
-{
-    const QSettings settings = config();
-    return std::any_of(m_found.begin(), m_found.end(), [&](const ExtensionManifest &m) {
-        return m.error.isEmpty() && !m.sourceScript.isEmpty() && settings.value(enabledKey(m.id), false).toBool();
-    });
-}
-
 QStringList Extensions::mpvScripts(bool withPlayback) const
 {
     const QSettings settings = config();
