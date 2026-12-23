@@ -48,29 +48,35 @@ FocusScope {
     }
     // Live TV (IPTV) and other streams with no length: no seek bar or skipping, a LIVE mark instead.
     readonly property bool live: player.loaded && (player.live || !(player.duration > 0))
-    // How far behind the live edge we are (after a pause: play goes on from there). A live stream's length grows as
-    // the edge moves, a segment at a time, and playback runs a few segments back from it: the largest gap over the
-    // first seconds of play is "live" (it wobbles by a segment as they arrive), and anything well past it is behind.
-    // Jumping to live seeks back to that gap, just for this player (a room shares only play and pause of live TV).
-    property real liveGap: -1 // measured
-    property real gapSeen: 0 // while measuring: the largest so far
-    property real gapFrom: -1 // the position measuring started at
-    readonly property real behindLive: live && liveGap >= 0 && player.duration > 0 ? Math.max(0, player.duration - player.position - liveGap) : 0
-    readonly property bool atLive: behindLive < 10
-    function goLive() { if (liveGap >= 0) player.seek(player.duration - liveGap) }
+    // How far behind the live edge we are: a live channel's edge moves on in real time, so exactly the time spent paused
+    // or buffering (a clock, not the stream's own reports, which move in whole segments of up to 10 s or more, or not at
+    // all on a plain TS stream). Play goes on from where it stopped; jumping to live catches up, just for this player
+    // (a room shares only play and pause of live TV).
+    property real behindLive: 0
+    readonly property bool atLive: behindLive < 3
+    property real stoppedSince: 0 // when this pause or stall began (ms); 0 while playing
+    readonly property bool stopped: live && (player.paused || player.buffering)
+    onStoppedChanged: {
+        if (stopped) stoppedSince = Date.now()
+        else if (stoppedSince > 0) { behindLive += (Date.now() - stoppedSince) / 1000; stoppedSince = 0 }
+    }
+    Timer { // while stopped, the mark counts up too
+        interval: 1000
+        repeat: true
+        running: view.stopped
+        onTriggered: if (view.stoppedSince > 0) { view.behindLive += (Date.now() - view.stoppedSince) / 1000; view.stoppedSince = Date.now() }
+    }
     Connections {
         target: player
-        function onLoadedChanged() { view.liveGap = -1; view.gapSeen = 0; view.gapFrom = -1 } // a new stream: measure again
-        function onPausedChanged() { if (view.liveGap < 0) { view.gapSeen = 0; view.gapFrom = -1 } } // paused while measuring
-        function onPositionChanged() {
-            if (view.liveGap >= 0 || !view.live || player.paused || !(player.position > 0) || !(player.duration > 0))
-                return
-            if (view.gapFrom < 0)
-                view.gapFrom = player.position
-            view.gapSeen = Math.max(view.gapSeen, player.duration - player.position)
-            if (player.position - view.gapFrom >= 8)
-                view.liveGap = view.gapSeen
-        }
+        function onLoadedChanged() { view.behindLive = 0; view.stoppedSince = view.stopped ? Date.now() : 0 } // a new stream starts live
+    }
+    function goLive() {
+        if (atLive) return
+        if (player.duration > 0) // a stream with a window to move in (HLS): forward by the time missed, as near the edge
+            player.seek(player.position + behindLive) // as a fresh start would be
+        else if (player.channelId !== "") // a plain stream: open it again, at the edge
+            player.loadChannel(player.channelId, player.channelStream)
+        behindLive = 0
     }
     function skip(seconds) { sync.seek(Math.min(Math.max(0, player.position + seconds), player.duration)) }
     function tracksOf(type) { return player.tracks.filter((t) => t.type === type) }
@@ -173,9 +179,16 @@ FocusScope {
         view.wake()
     }
 
+    // Something is opening: the OpenRave mark, with light running through it, until its first frame.
+    LoadingLogo {
+        anchors.centerIn: parent
+        size: view.mini ? 48 : 96
+        visible: player.opening
+    }
+
     // No file yet: say what to do, and what the host is playing if we're in a room.
     ColumnLayout {
-        visible: !player.loaded && !view.mini
+        visible: !player.loaded && !view.mini && !player.opening
         anchors.centerIn: parent
         width: Math.min(parent.width - 48, 440)
         spacing: 12
@@ -355,6 +368,7 @@ FocusScope {
                     // Red at the live edge; grey with how far behind after a pause, and then a click jumps to live.
                     AbstractButton {
                         id: liveButton
+                        objectName: "liveButton" // DevHooks: OPENRAVE_STEPS click=liveButton
                         enabled: !view.atLive
                         hoverEnabled: true
                         padding: 6
@@ -468,6 +482,45 @@ FocusScope {
                             text: h >= 2160 ? qsTr("%1p (4K)").arg(h) : h >= 1440 ? qsTr("%1p (2K)").arg(h) : h + "p",
                             checked: player.quality === h,
                             run: () => player.setQuality(h)
+                        }))
+                    }
+                }
+                // An IPTV channel with more than one stream: switch between them (the default is the best working one).
+                ToolButton {
+                    id: streamButton
+                    objectName: "streamButton" // DevHooks: OPENRAVE_STEPS click=streamButton
+                    readonly property var choices: Features.iptv && player.channelId !== "" && IptvClient.revision >= 0
+                                                   ? IptvClient.streams(player.channelId) : []
+                    function name(c) { return c.quality || qsTr("Stream %1").arg(c.index + 1) }
+                    // Where a stream comes from (its host's last two parts, e.g. akamaized.net): tells same-quality ones apart.
+                    function host(c) { return (c.url.split("/")[2] ?? "").split(":")[0].split(".").slice(-2).join(".") }
+                    visible: choices.length > 1
+                    implicitHeight: 40
+                    text: name(choices.find((c) => c.index === player.channelStream) ?? { index: player.channelStream })
+                    hoverEnabled: true
+                    Accessible.name: qsTr("Stream")
+                    ToolTip.visible: hovered && !streamList.visible
+                    ToolTip.text: qsTr("Stream: this channel has %1").arg(choices.length)
+                    ToolTip.delay: 500
+                    contentItem: Label {
+                        text: streamButton.text
+                        color: "white"
+                        font.weight: Font.DemiBold
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                    background: Rectangle {
+                        radius: Theme.radiusButton
+                        color: streamButton.hovered || streamList.visible ? Qt.rgba(1, 1, 1, 0.12) : "transparent"
+                    }
+                    onClicked: streamList.open()
+                    PickList {
+                        id: streamList
+                        choices: streamButton.choices.map((c) => ({
+                            text: [streamButton.name(c), c.state === "online" ? qsTr("Working") : c.state === "offline" ? qsTr("Not answering") : "",
+                                   streamButton.host(c)].concat(c.labels).filter((t) => t).join(" · "),
+                            checked: c.index === player.channelStream,
+                            run: () => view.playChannel(player.channelId, c.index) // for the room too, as picking the channel
                         }))
                     }
                 }

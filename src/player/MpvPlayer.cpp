@@ -212,7 +212,7 @@ void MpvPlayer::load(const QUrl &file)
     m_pendingSize = info.size();
     m_pendingVideoId.clear();
     setLive(false);
-    setOpening(false);
+    setOpening(true); // until its first frame
     m_pendingChannel.clear();
     m_switching = false;
     if (!m_streams.isEmpty()) {
@@ -253,6 +253,31 @@ void MpvPlayer::setCacheWhole(bool on)
     }
 }
 
+void MpvPlayer::stop()
+{
+    stopResolving();
+    QObject::disconnect(m_waitForChannels); // a channel still waiting for the channel list
+    setOpening(false);
+    setError({});
+    m_pendingVideoId.clear();
+    m_pendingChannel.clear();
+    m_videoId.clear();
+    m_channelId.clear();
+    setLive(false);
+    if (!m_streams.isEmpty()) {
+        m_streams.clear();
+        m_quality = 0;
+        emit qualitiesChanged();
+    }
+    command({"stop"}); // the stream is closed; loaded goes false when mpv says so (MPV_EVENT_END_FILE)
+}
+
+void MpvPlayer::stopCurrent()
+{
+    if (m_loaded) // the new one may take seconds to find (a lookup, a slow stream): nothing old plays meanwhile
+        command({"stop"});
+}
+
 void MpvPlayer::loadExtensions()
 {
     if (!BuildFeatures::Extensions || !m_extensions)
@@ -278,6 +303,7 @@ void MpvPlayer::loadVideo(const QString &linkOrId)
         return;
     }
     stopResolving();
+    stopCurrent();
     setError({});
     m_pendingVideoId = id;
     setLive(false);
@@ -323,6 +349,7 @@ void MpvPlayer::loadChannelStream(const QString &url, const QString &referrer, c
         return;
     }
     stopResolving(); // a web video still being looked up must not replace this channel when it arrives
+    stopCurrent();
     setError({});
     m_pendingVideoId.clear(); // not a web video: nothing for the room to open by ID
     setLive(true);
@@ -349,6 +376,7 @@ void MpvPlayer::loadChannelStream(const QString &url, const QString &referrer, c
 void MpvPlayer::loadChannel(const QString &channelId, int stream)
 {
     QObject::disconnect(m_waitForChannels);
+    stopCurrent();
     IptvClient *iptv = IptvClient::instance();
     if (iptv->status() != QLatin1String("ready")) { // e.g. a room's channel before we ever opened the IPTV tab
         if (iptv->status() == QLatin1String("error")) {
@@ -382,6 +410,7 @@ bool MpvPlayer::loadFromExtension(const QString &link)
     if (source.script.isEmpty())
         return false;
     stopResolving();
+    stopCurrent();
     setError({});
     m_pendingVideoId.clear(); // never a room's video: nothing to share
     setLive(false);

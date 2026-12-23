@@ -16,9 +16,12 @@
 // OPENRAVE_TITLE=movie/<id>     open that title page in the library (tv/<id> for a series)
 // OPENRAVE_SCROLL=<s>[:<px>]    then scroll that title page down (400 px by default), that long after start
 // OPENRAVE_TRAILER=<video id>  open the trailer player on it (TrailerPlayer.qml), once the first frame is drawn
-// OPENRAVE_PLAY_CHANNEL=<id>    play that IPTV channel's first stream (in a room: for the room, like the IPTV page),
+// OPENRAVE_PLAY_CHANNEL=<id>    play that IPTV channel's default stream (in a room: for the room, like the IPTV page),
 //                               OPENRAVE_PLAY_CHANNEL_MS after start (default 1000)
 // OPENRAVE_WATCH_TRAILER=<s>    press the open title page's Watch trailer that many seconds after start
+// OPENRAVE_STEPS=<steps>       e.g. "8:key=Right,9:key=Enter,20:key=Escape,21:shot=/tmp/a.png": seconds after start, a key
+//                               pressed on the window (Left Right Up Down Enter I Space; Escape runs back(), as the Esc shortcut
+//                               does), "player" (open the full player) or a screenshot; prints "step ..." lines, and one each time the player opens something
 // OPENRAVE_TRACE=1              mute, and print "trace <epoch ms> <position> <paused>" every 250 ms to stderr
 
 #include "IptvClient.h"
@@ -29,6 +32,8 @@
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QFile>
+#include <QKeyEvent>
+#include <QMouseEvent>
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
 #include <QTimer>
@@ -81,12 +86,20 @@ inline void run(QQmlApplicationEngine &engine)
     }
 
     if (const QString channel = env("OPENRAVE_PLAY_CHANNEL"); !channel.isEmpty()) {
-        // After OPENRAVE_SCRIPT's room has a peer, if there is one; otherwise once the window is up.
+        // Once the channel list is in (and OPENRAVE_PLAY_CHANNEL_MS has passed): its default stream, as Enter would.
         const int after = env("OPENRAVE_PLAY_CHANNEL_MS").isEmpty() ? 1000 : env("OPENRAVE_PLAY_CHANNEL_MS").toInt();
         QTimer::singleShot(after, root, [root, channel] {
-            if (QObject *view = root->findChild<QObject *>(QStringLiteral("playerView")))
-                QMetaObject::invokeMethod(view, "playChannel", QVariant(channel), QVariant(0));
-            root->setProperty("showPlayer", true);
+            IptvClient::instance()->load();
+            auto *poll = new QTimer(root);
+            QObject::connect(poll, &QTimer::timeout, root, [root, channel, poll] {
+                if (IptvClient::instance()->status() != QLatin1String("ready"))
+                    return;
+                poll->deleteLater();
+                if (QObject *view = root->findChild<QObject *>(QStringLiteral("playerView")))
+                    QMetaObject::invokeMethod(view, "playChannel", QVariant(channel), QVariant(IptvClient::instance()->bestStream(channel)));
+                root->setProperty("showPlayer", true);
+            });
+            poll->start(200);
         });
     }
 
@@ -174,6 +187,121 @@ inline void run(QQmlApplicationEngine &engine)
         } else {
             start();
         }
+    }
+
+    if (const QString steps = env("OPENRAVE_STEPS"); !steps.isEmpty()) {
+        auto *window = qobject_cast<QQuickWindow *>(root);
+        for (const QString &step : steps.split(QLatin1Char(','))) {
+            const int at = int(step.section(QLatin1Char(':'), 0, 0).toDouble() * 1000);
+            const QString what = step.section(QLatin1Char(':'), 1);
+            QTimer::singleShot(at, root, [root, window, what] {
+                const QString arg = what.section(QLatin1Char('='), 1);
+                if (what.startsWith(QLatin1String("drag="))) { // press in an item's middle, move 200 px left, release
+                    auto *item = root->findChild<QQuickItem *>(arg);
+                    auto *frame = root->findChild<QQuickItem *>(QStringLiteral("playerFrame"));
+                    if (!item || !window || !frame)
+                        return;
+                    const QPointF at = item->mapToScene(QPointF(item->width() / 2, item->height() / 2));
+                    const qreal before = frame->x();
+                    const auto send = [window](QEvent::Type type, QPointF p, Qt::MouseButton b, Qt::MouseButtons bs) {
+                        QMouseEvent e(type, p, p, window->mapToGlobal(p), b, bs, Qt::NoModifier);
+                        QCoreApplication::sendEvent(window, &e);
+                    };
+                    send(QEvent::MouseMove, at, Qt::NoButton, Qt::NoButton);
+                    send(QEvent::MouseButtonPress, at, Qt::LeftButton, Qt::LeftButton);
+                    for (int i = 1; i <= 10; ++i)
+                        send(QEvent::MouseMove, at - QPointF(20 * i, 0), Qt::NoButton, Qt::LeftButton);
+                    send(QEvent::MouseButtonRelease, at - QPointF(200, 0), Qt::LeftButton, Qt::NoButton);
+                    std::printf("step drag %s: player moved from x=%.0f to x=%.0f, player: %s\n", qPrintable(arg), before, frame->x(),
+                                qPrintable(root->property("playerMode").toString()));
+                } else if (what.startsWith(QLatin1String("click="))) { // the mouse over an item (hover first), then a click
+                    auto *item = root->findChild<QQuickItem *>(arg);
+                    if (!item || !window) {
+                        std::printf("step click %s: no such item\n", qPrintable(arg));
+                        std::fflush(stdout);
+                        return;
+                    }
+                    const QPointF at = item->mapToScene(QPointF(item->width() / 2, item->height() / 2));
+                    // Like a real pointer: first over what's around it (so hover-only items appear), then onto it.
+                    for (const QPointF &p : {at - QPointF(item->width(), -item->height()), at}) {
+                        QMouseEvent move(QEvent::MouseMove, p, p, window->mapToGlobal(p), Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+                        QCoreApplication::sendEvent(window, &move);
+                        QCoreApplication::processEvents();
+                    }
+                    const bool hovered = item->property("hovered").toBool();
+                    // At a hand's pace: press a moment after arriving, release a moment later.
+                    QTimer::singleShot(300, window, [root, window, item, at, hovered, arg] {
+                        QMouseEvent press(QEvent::MouseButtonPress, at, at, window->mapToGlobal(at), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+                        QCoreApplication::sendEvent(window, &press);
+                        const bool pressed = item->property("pressed").toBool();
+                        QObject *grabber = press.exclusiveGrabber(press.points().first());
+                        QString chain;
+                        for (auto *p = qobject_cast<QQuickItem *>(grabber); p; p = p->parentItem())
+                            chain += QString::fromLatin1(p->metaObject()->className()).section(QLatin1Char('_'), 0, 0)
+                                     + (p->objectName().isEmpty() ? QString() : QLatin1Char('#') + p->objectName()) + QStringLiteral(" < ");
+                        std::printf("step press grabbed by: %s %s\n", grabber ? grabber->metaObject()->className() : "nothing", qPrintable(chain));
+                        QTimer::singleShot(120, window, [root, window, item, at, hovered, pressed, arg] {
+                            QMouseEvent release(QEvent::MouseButtonRelease, at, at, window->mapToGlobal(at), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+                            QCoreApplication::sendEvent(window, &release);
+                            auto *player = root->findChild<MpvPlayer *>();
+                            std::printf("step click %s (visible %d, hovered %d, pressed %d) -> player: %s, room: %d\n", qPrintable(arg), item->isVisible(),
+                                        hovered, pressed, qPrintable(root->property("playerMode").toString()), root->property("roomOpen").toBool());
+                            QTimer::singleShot(1500, root, [root, player] { // once mpv has answered
+                                std::printf("step after: player %s, loaded %d, opening %d\n", qPrintable(root->property("playerMode").toString()),
+                                            player && player->loaded(), player && player->opening());
+                                std::fflush(stdout);
+                            });
+                            std::fflush(stdout);
+                        });
+                    });
+                } else if (what.startsWith(QLatin1String("stream="))) { // switch the open channel's stream, as its menu does
+                    auto *player = root->findChild<MpvPlayer *>();
+                    if (QObject *view = root->findChild<QObject *>(QStringLiteral("playerView")); view && player)
+                        QMetaObject::invokeMethod(view, "playChannel", QVariant(player->channelId()), QVariant(arg.toInt()));
+                    std::printf("step stream %s\n", qPrintable(arg));
+                } else if (what == QLatin1String("live") || what == QLatin1String("golive")) { // the LIVE mark's state; or click it
+                    auto *player = root->findChild<MpvPlayer *>();
+                    QObject *view = root->findChild<QObject *>(QStringLiteral("playerView"));
+                    if (!view || !player)
+                        return;
+                    if (what == QLatin1String("golive"))
+                        QMetaObject::invokeMethod(view, "goLive");
+                    std::printf("step %s: pos %.1f dur %.1f paused %d | stopped %.0f behind %.1f atLive %d\n", qPrintable(what), player->position(),
+                                player->duration(), player->paused(), view->property("stoppedSince").toDouble() > 0 ? 1.0 : 0.0,
+                                view->property("behindLive").toDouble(), view->property("atLive").toBool());
+                } else if (what == QLatin1String("player")) { // the full player, as picking something to watch opens it
+                    root->setProperty("showPlayer", true);
+                    std::printf("step player\n");
+                } else if (what.startsWith(QLatin1String("shot="))) {
+                    std::printf("step shot %s %s\n", qPrintable(arg), window && window->grabWindow().save(arg) ? "saved" : "failed");
+                } else if (arg == QLatin1String("Escape")) {
+                    QMetaObject::invokeMethod(root, "back");
+                    std::printf("step back\n");
+                } else {
+                    static const QHash<QString, int> keys{{"Left", Qt::Key_Left}, {"Right", Qt::Key_Right}, {"Up", Qt::Key_Up},
+                                                          {"Down", Qt::Key_Down}, {"Enter", Qt::Key_Return}, {"I", Qt::Key_I},
+                                                          {"Space", Qt::Key_Space}};
+                    const int key = keys.value(arg);
+                    QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier), release(QEvent::KeyRelease, key, Qt::NoModifier);
+                    QCoreApplication::sendEvent(window, &press);
+                    QCoreApplication::sendEvent(window, &release);
+                    QQuickItem *focus = window ? window->activeFocusItem() : nullptr;
+                    std::printf("step key %s (focus: %s, player: %s)\n", qPrintable(arg), focus ? focus->metaObject()->className() : "none",
+                                qPrintable(root->property("playerMode").toString()));
+                }
+                std::fflush(stdout);
+            });
+        }
+        QObject::connect(player, &MpvPlayer::loadedChanged, root, [player] {
+            if (player->loaded())
+                std::printf("step playing \"%s\" live=%d channel=%s\n", qPrintable(player->fileName()), player->live(), qPrintable(player->channelId()));
+            std::fflush(stdout);
+        });
+        QObject::connect(player, &MpvPlayer::errorChanged, root, [player] {
+            if (!player->error().isEmpty())
+                std::printf("step error %s\n", qPrintable(player->error()));
+            std::fflush(stdout);
+        });
     }
 
     if (env("OPENRAVE_TRACE") == QLatin1String("1")) {

@@ -52,6 +52,9 @@ class MpvPlayer : public QQuickFramebufferObject
     Q_PROPERTY(bool cacheWhole READ cacheWhole WRITE setCacheWhole)
     // Opened as live TV (loadChannelStream): a live stream's length is only its rewind window, so it says nothing.
     Q_PROPERTY(bool live READ live NOTIFY liveChanged)
+    // The IPTV channel open (loadChannel) and which of its streams: the player's Stream menu switches between them.
+    Q_PROPERTY(QString channelId READ channelId NOTIFY loadedChanged)
+    Q_PROPERTY(int channelStream READ channelStream NOTIFY loadedChanged)
 
 public:
     explicit MpvPlayer(QQuickItem *parent = nullptr);
@@ -110,6 +113,8 @@ public:
     int channelStream() const { return m_channelStream; }
     QString pendingChannel() const { return m_pendingChannel; } // being opened, or the last that failed
     Q_INVOKABLE void setPaused(bool paused);
+    // Close: stop what plays (or is still being looked up or opened) and let it go; mpv is left with nothing open.
+    Q_INVOKABLE void stop();
     Q_INVOKABLE void seek(double seconds);
     void setSpeed(double speed);
 
@@ -143,6 +148,7 @@ private:
                     const QByteArray &userAgent = {}); // start < 0: from the beginning
     void command(std::initializer_list<const char *> args);
     void loadExtensions(); // before each open: scripts newly allowed or turned on since the last one
+    void stopCurrent(); // a new choice: let go of what plays now, so the loading mark shows while the new one opens
     void setString(const char *name, const QByteArray &value); // set an mpv property without waiting for it
 
     // Declared before m_mpv, so it outlives it: mpv's threads reach this item only through the link (MpvPlayer.cpp).

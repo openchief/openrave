@@ -13,6 +13,7 @@
 #include <QNetworkReply>
 #include <QQmlEngine>
 #include <QSaveFile>
+#include <QSettings>
 #include <QThread>
 
 namespace {
@@ -38,8 +39,21 @@ QByteArray read(const QString &name)
 } // namespace
 
 IptvClient::IptvClient(QObject *parent)
-    : QAbstractListModel(parent)
+    : QObject(parent)
 {
+    // The last country picked, else the system's region (e.g. "IN" for India).
+    m_country = QSettings(AppHome::configFile(), QSettings::IniFormat).value(QStringLiteral("iptv/country")).toString();
+    if (m_country.isEmpty())
+        m_country = QLocale::territoryToCode(QLocale::system().territory());
+}
+
+void IptvClient::setCountry(const QString &code)
+{
+    if (code == m_country)
+        return;
+    m_country = code;
+    QSettings(AppHome::configFile(), QSettings::IniFormat).setValue(QStringLiteral("iptv/country"), code);
+    emit countryChanged();
 }
 
 IptvClient *IptvClient::instance()
@@ -125,113 +139,12 @@ void IptvClient::fetched()
             m_byId.clear();
             for (int i = 0; i < catalog->channels.size(); ++i)
                 m_byId.insert(catalog->channels[i].id, i);
-            rebuild();
             setStatus(catalog->channels.isEmpty() ? QStringLiteral("error") : QStringLiteral("ready"),
                       catalog->channels.isEmpty() ? tr("The channel list from iptv-org couldn't be read.") : QString());
         }, Qt::QueuedConnection);
     });
     connect(worker, &QThread::finished, worker, &QObject::deleteLater);
     worker->start();
-}
-
-void IptvClient::rebuild()
-{
-    beginResetModel();
-    m_rows.clear();
-    m_rowOf.clear();
-    m_matches = 0;
-    if (m_catalog) {
-        const QString search = m_search.trimmed();
-        int header = -1;
-        for (int i = 0; i < m_catalog->channels.size(); ++i) {
-            const IptvChannel &c = m_catalog->channels[i];
-            if (!m_category.isEmpty() && !c.categories.contains(m_category))
-                continue;
-            if (!search.isEmpty() && !c.name.contains(search, Qt::CaseInsensitive) && !c.altName.contains(search, Qt::CaseInsensitive)
-                && !c.id.contains(search, Qt::CaseInsensitive) && !c.countryName.contains(search, Qt::CaseInsensitive))
-                continue;
-            if (header < 0 || m_rows[header].country != c.country) {
-                header = int(m_rows.size());
-                m_rows.append({-1, c.country, 0, i});
-            }
-            ++m_rows[header].count;
-            ++m_matches;
-            if (!m_collapsed.contains(c.country)) {
-                m_rowOf.insert(i, int(m_rows.size()));
-                m_rows.append({i, c.country, 0, i});
-            }
-        }
-    }
-    endResetModel();
-    emit filterChanged();
-}
-
-void IptvClient::setSearch(const QString &text)
-{
-    if (text == m_search)
-        return;
-    m_search = text;
-    rebuild();
-}
-
-void IptvClient::setCategory(const QString &id)
-{
-    if (id == m_category)
-        return;
-    m_category = id;
-    rebuild();
-}
-
-void IptvClient::toggleCountry(const QString &country)
-{
-    if (!m_collapsed.remove(country))
-        m_collapsed.insert(country);
-    rebuild();
-}
-
-int IptvClient::rowCount(const QModelIndex &parent) const
-{
-    return parent.isValid() ? 0 : int(m_rows.size());
-}
-
-QVariant IptvClient::data(const QModelIndex &index, int role) const
-{
-    if (!m_catalog || index.row() < 0 || index.row() >= m_rows.size())
-        return {};
-    const Row &row = m_rows[index.row()];
-    if (row.channel < 0) { // a country's header: its name and flag come from its first matching channel
-        const IptvChannel &first = m_catalog->channels[row.first];
-        switch (role) {
-        case Kind: return QStringLiteral("country");
-        case Country: return row.country;
-        case CountryName: return first.countryName;
-        case Flag: return first.flag;
-        case Collapsed: return m_collapsed.contains(row.country);
-        case Count: return row.count;
-        default: return {};
-        }
-    }
-    const IptvChannel &c = m_catalog->channels[row.channel];
-    switch (role) {
-    case Kind: return QStringLiteral("channel");
-    case Id: return c.id;
-    case Name: return c.name;
-    case AltName: return c.altName;
-    case Country: return c.country;
-    case CountryName: return c.countryName;
-    case Flag: return c.flag;
-    case Feeds: return c.feeds;
-    case HasStreams: return !c.streams.isEmpty();
-    case State: return IptvCatalog::channelState(c.streams, streamStates(c));
-    default: return {};
-    }
-}
-
-QHash<int, QByteArray> IptvClient::roleNames() const
-{
-    return {{Kind, "kind"}, {Id, "channelId"}, {Name, "name"}, {AltName, "altName"}, {Country, "country"},
-            {CountryName, "countryName"}, {Flag, "flag"}, {Feeds, "feeds"}, {HasStreams, "hasStreams"},
-            {Collapsed, "collapsed"}, {Count, "count"}, {State, "streamState"}};
 }
 
 QVariantList IptvClient::categories() const
@@ -255,9 +168,10 @@ QVariantList IptvClient::streams(const QString &channelId) const
         out << QVariantMap{{"title", s.title}, {"url", s.url}, {"referrer", s.referrer}, {"userAgent", s.userAgent},
                            {"quality", s.quality}, {"labels", s.labels}, {"state", states[i]}, {"index", i}};
     }
-    std::stable_sort(out.begin(), out.end(), [](const QVariant &a, const QVariant &b) { // working first, dead last
+    std::stable_sort(out.begin(), out.end(), [](const QVariant &a, const QVariant &b) { // working first, dead last; then by quality
         const auto rank = [](const QVariant &v) { const QString s = v.toMap().value("state").toString(); return s == "online" ? 0 : s.isEmpty() ? 1 : 2; };
-        return rank(a) < rank(b);
+        const auto height = [](const QVariant &v) { const QString q = v.toMap().value("quality").toString(); return q.left(q.indexOf(QLatin1Char('p'))).toInt(); };
+        return rank(a) != rank(b) ? rank(a) < rank(b) : height(a) > height(b);
     });
     return out;
 }
@@ -272,6 +186,125 @@ bool IptvClient::stream(const QString &channelId, int index, IptvStream *out, QS
     *out = c.streams.value(index, c.streams.first());
     *channelName = c.name;
     return true;
+}
+
+bool IptvClient::shown(const IptvChannel &c, bool all) const
+{
+    if (all)
+        return true;
+    const QString state = IptvCatalog::channelState(c.streams, streamStates(c));
+    return state != QLatin1String("none") && state != QLatin1String("offline");
+}
+
+QVariantMap IptvClient::tile(const IptvChannel &c) const
+{
+    return {{"id", c.id}, {"name", c.name}, {"altName", c.altName}, {"feeds", c.feeds}, {"flag", c.flag},
+            {"countryName", c.countryName}};
+}
+
+QVariantList IptvClient::countries() const
+{
+    QVariantList out;
+    if (!m_catalog)
+        return out;
+    QHash<QString, int> streams; // country -> channels with a stream
+    QList<const IptvChannel *> firsts; // one channel per country, in the catalogue's order (by country name)
+    for (const IptvChannel &c : m_catalog->channels) {
+        if (!streams.contains(c.country))
+            firsts << &c;
+        streams[c.country] += c.streams.isEmpty() ? 0 : 1;
+    }
+    for (const IptvChannel *c : firsts)
+        out << QVariantMap{{"code", c->country}, {"name", c->countryName}, {"flag", c->flag}, {"count", streams.value(c->country)}};
+    return out;
+}
+
+QVariantList IptvClient::rows(const QString &country, bool all) const
+{
+    QVariantList out;
+    if (!m_catalog)
+        return out;
+    QHash<QString, QVariantList> byCategory;
+    for (const IptvChannel &c : m_catalog->channels) {
+        if (c.country != country || !shown(c, all))
+            continue;
+        const QVariantMap t = tile(c);
+        if (c.categories.isEmpty())
+            byCategory[QString()] << t;
+        for (const QString &cat : c.categories) // in each of its categories, as a TV guide would
+            byCategory[cat] << t;
+    }
+    QHash<QString, QString> names;
+    for (const auto &[id, name] : m_catalog->categories)
+        names.insert(id, name);
+    QStringList ids = byCategory.keys();
+    std::sort(ids.begin(), ids.end(), [&](const QString &a, const QString &b) { // biggest first, "Other" last
+        if (a.isEmpty() != b.isEmpty())
+            return b.isEmpty();
+        return byCategory[a].size() != byCategory[b].size() ? byCategory[a].size() > byCategory[b].size()
+                                                            : names.value(a) < names.value(b);
+    });
+    for (const QString &id : ids)
+        out << QVariantMap{{"id", id}, {"name", id.isEmpty() ? tr("Other") : names.value(id, id)}, {"channels", byCategory[id]}};
+    return out;
+}
+
+QVariantList IptvClient::find(const QString &text, bool all, int limit) const
+{
+    QVariantList out;
+    const QString t = text.trimmed();
+    if (!m_catalog || t.isEmpty())
+        return out;
+    for (const IptvChannel &c : m_catalog->channels) {
+        if (out.size() >= limit)
+            break;
+        if ((c.name.contains(t, Qt::CaseInsensitive) || c.altName.contains(t, Qt::CaseInsensitive) || c.id.contains(t, Qt::CaseInsensitive))
+            && shown(c, all))
+            out << tile(c);
+    }
+    return out;
+}
+
+QString IptvClient::stateOf(const QString &channelId) const
+{
+    if (!m_catalog || !m_byId.contains(channelId))
+        return {};
+    const IptvChannel &c = m_catalog->channels[m_byId.value(channelId)];
+    return IptvCatalog::channelState(c.streams, streamStates(c));
+}
+
+int IptvClient::bestStream(const QString &channelId) const
+{
+    if (!m_catalog || !m_byId.contains(channelId))
+        return 0;
+    const IptvChannel &c = m_catalog->channels[m_byId.value(channelId)];
+    return IptvCatalog::bestStream(c.streams, streamStates(c));
+}
+
+QString IptvClient::logoColor(const QString &channelId) const
+{
+    return m_colors.value(channelId);
+}
+
+void IptvClient::setLogoColor(const QString &channelId, const QColor &color)
+{
+    const QString name = color.name();
+    if (m_colors.value(channelId) == name)
+        return;
+    m_colors.insert(channelId, name);
+    bump();
+}
+
+void IptvClient::bump()
+{
+    if (m_bumpQueued)
+        return;
+    m_bumpQueued = true;
+    QTimer::singleShot(0, this, [this] { // a burst of checks or logos: one update
+        m_bumpQueued = false;
+        ++m_revision;
+        emit revisionChanged();
+    });
 }
 
 QString IptvClient::logoUrl(const QString &channelId) const
@@ -357,17 +390,7 @@ void IptvClient::checked(const QString &url, bool online)
 {
     m_running.remove(url);
     m_checks.insert(url, {online, QDateTime::currentMSecsSinceEpoch()});
-    for (int i = 0; m_catalog && i < m_catalog->channels.size(); ++i) { // the rows showing a channel with this stream
-        if (!m_rowOf.contains(i))
-            continue;
-        for (const IptvStream &s : m_catalog->channels[i].streams) {
-            if (s.url == url) {
-                const QModelIndex row = index(m_rowOf.value(i));
-                emit dataChanged(row, row, {State});
-                break;
-            }
-        }
-    }
+    bump(); // tiles showing this channel read stateOf again
     if (!m_saveQueued) { // one write for a burst of checks
         m_saveQueued = true;
         QTimer::singleShot(2000, this, &IptvClient::saveChecks);

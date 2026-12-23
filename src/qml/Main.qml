@@ -82,6 +82,12 @@ ApplicationWindow {
 
     // Keyboard users land in the room when it opens, and back on its button when it closes.
     onRoomOpenChanged: roomOpen ? Qt.callLater(roomPanel.focusInput) : roomButton.forceActiveFocus()
+    // Keys go where the eyes are: the full player takes them when it opens (Space, arrows), and the library's page
+    // (e.g. the IPTV screen's tiles) gets them back when it closes.
+    onPlayerModeChanged: {
+        if (playerMode === "full") playerView.forceActiveFocus()
+        else if (!showSettings && !roomOpen) Qt.callLater(library.focusPage)
+    }
 
     required property url configFile // <OpenRave home>/config.ini, set by main.cpp
 
@@ -227,6 +233,7 @@ ApplicationWindow {
                 // hidden player is only see-through (and takes no clicks).
                 Item {
                     id: playerFrame
+                    objectName: "playerFrame" // DevHooks: where the small player is
                     readonly property bool full: window.playerMode === "full"
                     readonly property real miniWidth: Math.max(240, Math.min(400, stage.width * 0.3))
                     z: 1
@@ -258,12 +265,27 @@ ApplicationWindow {
                         anchors.fill: parent
                         visible: window.playerMode === "mini"
                         HoverHandler { id: miniHover; cursorShape: Qt.PointingHandCursor }
-                        TapHandler { onTapped: window.showPlayer = true }
-                        DragHandler {
-                            target: null
-                            property point start
-                            onActiveChanged: if (active) start = Qt.point(playerFrame.x, playerFrame.y)
-                            onTranslationChanged: if (active) window.miniPos = Qt.point(start.x + translation.x, start.y + translation.y)
+                        // One mouse area for both: past the drag distance it moves the player, otherwise it's a tap that
+                        // opens the full player. (A drag handler took every press for itself, so neither taps nor × worked.)
+                        // × sits on top of it and keeps its own clicks.
+                        MouseArea {
+                            anchors.fill: parent
+                            property point start // the player's position at the press
+                            property point grab // the press, in the stage (this area moves with the player)
+                            property bool dragged: false
+                            onPressed: (mouse) => {
+                                start = Qt.point(playerFrame.x, playerFrame.y)
+                                grab = mapToItem(stage, mouse.x, mouse.y)
+                                dragged = false
+                            }
+                            onPositionChanged: (mouse) => {
+                                const p = mapToItem(stage, mouse.x, mouse.y)
+                                if (!dragged && Math.hypot(p.x - grab.x, p.y - grab.y) < Qt.styleHints.startDragDistance)
+                                    return
+                                dragged = true
+                                window.miniPos = Qt.point(start.x + p.x - grab.x, start.y + p.y - grab.y)
+                            }
+                            onClicked: if (!dragged) window.showPlayer = true
                         }
                         Rectangle {
                             anchors.fill: parent
@@ -273,13 +295,17 @@ ApplicationWindow {
                         }
                     }
                     IconButton {
-                        visible: window.playerMode === "mini" && miniHover.hovered
+                        id: miniClose
+                        objectName: "miniClose" // DevHooks: OPENRAVE_STEPS click=miniClose
+                        // Also while the pointer is on the button itself: the button takes the hover, and the player's
+                        // own hover then reads "left", which would hide the button under the pointer (and flicker).
+                        visible: window.playerMode === "mini" && (miniHover.hovered || hovered)
                         anchors { top: parent.top; right: parent.right; margins: 8 }
                         icon.source: "../assets/icons/x.svg" // Phosphor "x"
                         Accessible.name: qsTr("Close player")
                         ToolTip.visible: hovered
-                        ToolTip.text: qsTr("Close (keeps playing; the player button brings it back)")
-                        onClicked: window.miniClosed = true
+                        ToolTip.text: qsTr("Close: stops playing")
+                        onClicked: playerView.film.stop() // nothing open: the small player goes, and mpv lets the stream go
                     }
                 }
 
@@ -357,9 +383,9 @@ ApplicationWindow {
                 }
             }
 
-            // The library's sections, those in this build.
+            // The library's sections, those in this build (not while the player is full size: just its own buttons).
             Row {
-                visible: Features.library && !window.headerInDock
+                visible: Features.library && !window.headerInDock && window.playerMode !== "full"
                 Layout.leftMargin: 12
                 spacing: 4
                 Repeater {
@@ -411,7 +437,7 @@ ApplicationWindow {
                 id: categoryButton
                 readonly property var choices: library.categoryChoices
                 readonly property string current: window.categories[window.section] ?? ""
-                visible: Features.library && !window.headerInDock && choices.length > 0
+                visible: Features.library && !window.headerInDock && window.playerMode !== "full" && choices.length > 0
                 hoverEnabled: true
                 leftPadding: 14
                 rightPadding: 10
@@ -494,7 +520,7 @@ ApplicationWindow {
 
             UnderlineField {
                 id: searchField
-                visible: Features.library && !window.headerInDock
+                visible: Features.library && !window.headerInDock && window.playerMode !== "full"
                 Layout.preferredWidth: 240
                 Layout.minimumWidth: 120
                 Layout.fillWidth: false
@@ -547,6 +573,7 @@ ApplicationWindow {
 
             IconButton {
                 id: roomButton
+                objectName: "roomButton" // DevHooks: OPENRAVE_STEPS click=roomButton
                 visible: Features.rooms
                 large: true
                 icon.source: "../assets/icons/door.svg" // Phosphor "door" (regular)

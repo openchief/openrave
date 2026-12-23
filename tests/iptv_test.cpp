@@ -92,6 +92,41 @@ int main()
     expect(!IptvCatalog::looksLive(404, "application/vnd.apple.mpegurl", "#EXTM3U"), "not a 200");
     expect(!IptvCatalog::looksLive(200, "text/html", "<html>blocked</html>"), "a web page isn't a stream");
 
+    // The default stream: the best quality that works, else the best not checked yet, never a dead one.
+    const auto at = [](const char *quality) { IptvStream s; s.quality = quality; return s; };
+    const QList<IptvStream> three{at("480p"), at("1080p"), at("720p")};
+    expect(IptvCatalog::bestStream(three, {"online", "online", "online"}) == 1, "all working: the highest quality");
+    expect(IptvCatalog::bestStream(three, {"", "", ""}) == 1, "none checked: the highest quality");
+    expect(IptvCatalog::bestStream(three, {"online", "offline", ""}) == 0, "a dead 1080p loses to a working 480p");
+    expect(IptvCatalog::bestStream(three, {"offline", "offline", ""}) == 2, "only one not dead: that one");
+    expect(IptvCatalog::bestStream(three, {"offline", "offline", "offline"}) == 0, "all dead: the first");
+    expect(IptvCatalog::bestStream({at(""), at("")}, {"", "online"}) == 1, "no quality given: still the working one");
+
+    // Tile colours keep the logo visible.
+    const auto picture = [](QColor background, QColor ink) { // a 64x64 logo: an ink square on a background
+        QImage img(64, 64, QImage::Format_ARGB32);
+        img.fill(background);
+        for (int y = 16; y < 48; ++y)
+            for (int x = 16; x < 48; ++x)
+                img.setPixelColor(x, y, ink);
+        return img;
+    };
+    const QColor own = IptvCatalog::tileColor(picture(QColor(200, 20, 30), Qt::white));
+    expect(std::abs(own.red() - 200) < 6 && own.green() < 30, "a logo with its own background: that background");
+    const QColor forWhite = IptvCatalog::tileColor(picture(Qt::transparent, Qt::white));
+    expect(forWhite.valueF() < 0.3f, "a white logo on transparency: a deep tile");
+    const QColor forRed = IptvCatalog::tileColor(picture(Qt::transparent, QColor(150, 10, 10)));
+    expect(forRed.valueF() > 0.85f && (forRed.hsvHue() < 15 || forRed.hsvHue() > 345), "a dark red logo: a pale red tile");
+    QImage mixed = picture(Qt::transparent, QColor(200, 20, 30)); // a red logo with white lettering in it
+    for (int y = 20; y < 30; ++y)
+        for (int x = 16; x < 48; ++x)
+            mixed.setPixelColor(x, y, Qt::white);
+    const QColor forMixed = IptvCatalog::tileColor(mixed);
+    expect(forMixed.valueF() < 0.35f, "a logo with white lettering: a deep tile, so the white shows");
+    const QColor forBlack = IptvCatalog::tileColor(picture(Qt::transparent, Qt::black));
+    expect(forBlack.valueF() > 0.85f && forBlack.hsvSaturationF() < 0.05f, "a black logo: a light neutral tile");
+    expect(!IptvCatalog::tileColor(QImage()).isValid(), "no picture: no colour");
+
     if (failures == 0)
         std::printf("iptv: ok\n");
     return failures == 0 ? 0 : 1;

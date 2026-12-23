@@ -61,6 +61,7 @@ Item {
     function openTitle(mediaType, tmdbId) {
         stack.push(titlePage, { mediaType: mediaType, tmdbId: tmdbId })
     }
+    function focusPage() { if (stack.currentItem) stack.currentItem.forceActiveFocus() } // the window, as the player closes
     function back() {
         if (stack.depth <= 1) return false
         stack.pop()
@@ -77,9 +78,7 @@ Item {
                 stack.push(messagePage, { title: qsTr("This extension is off"), text: qsTr("Turn it on in Settings to see its page.") })
             return
         }
-        if (section === "iptv") { // the header's search and category narrow the channel list where it is
-            IptvClient.search = searchText.trim()
-            IptvClient.category = category
+        if (section === "iptv") { // the TV screen takes the header's search and category itself (IptvScreen)
             if (!(stack.currentItem && stack.currentItem.channelList === true)) { stack.clear(); stack.push(iptvPage) }
             return
         }
@@ -196,9 +195,11 @@ Item {
     }
     Component {
         id: iptvPage
-        IptvPage {
+        IptvScreen {
             sidePadding: library.sidePadding
             topInset: library.topInset
+            search: library.searchText
+            category: library.category
             onPlayChannel: (channelId, stream) => library.playChannel(channelId, stream)
         }
     }

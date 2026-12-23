@@ -1,7 +1,11 @@
 #pragma once
 
 #include <QCollator>
+#include <QColor>
 #include <QHash>
+#include <QImage>
+
+#include <cmath>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -139,6 +143,22 @@ struct IptvCatalog
         return unknown ? QString() : limited ? QStringLiteral("limited") : QStringLiteral("offline");
     }
 
+    // The stream to play by default: the highest quality ("1080p" over "720p") among those checked as working, else
+    // among those not checked yet; never one checked as dead (then the first). states as for channelState.
+    static int bestStream(const QList<IptvStream> &streams, const QStringList &states)
+    {
+        const auto height = [](const QString &quality) { return quality.left(quality.indexOf(QLatin1Char('p'))).toInt(); };
+        for (const QString &wanted : {QStringLiteral("online"), QString()}) {
+            int best = -1;
+            for (int i = 0; i < streams.size(); ++i)
+                if (states.value(i) == wanted && (best < 0 || height(streams[i].quality) > height(streams[best].quality)))
+                    best = i;
+            if (best >= 0)
+                return best;
+        }
+        return 0;
+    }
+
     // A check's answer: a 200 with an HLS playlist, or with video, is a working stream.
     static bool looksLive(int httpStatus, const QByteArray &contentType, const QByteArray &firstBytes)
     {
@@ -149,6 +169,76 @@ struct IptvCatalog
         const QByteArray type = contentType.toLower();
         return type.startsWith("video/") || type.contains("mp2t") || type.contains("mpegurl") || type.startsWith("audio/")
             || (!firstBytes.isEmpty() && firstBytes.at(0) == 0x47); // an MPEG-TS sync byte
+    }
+
+    // A tile colour for a logo that keeps the logo clearly visible. A logo with its own solid background (an opaque,
+    // even border) gets that background, so the tile reads as the logo. A logo on transparency gets whichever of a pale
+    // or deep tint of its hue, or near-white or near-black, its least visible parts contrast with best.
+    static QColor tileColor(const QImage &source)
+    {
+        if (source.isNull())
+            return {};
+        const QImage img = source.convertToFormat(QImage::Format_ARGB32).scaled(48, 48, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        const int w = img.width(), h = img.height();
+        // The border: the logo's own background, if it has one.
+        QList<QColor> border;
+        for (int x = 0; x < w; ++x)
+            border << img.pixelColor(x, 0) << img.pixelColor(x, h - 1);
+        for (int y = 1; y < h - 1; ++y)
+            border << img.pixelColor(0, y) << img.pixelColor(w - 1, y);
+        double r = 0, g = 0, b = 0;
+        int opaque = 0;
+        for (const QColor &c : border)
+            if (c.alpha() > 230) { r += c.redF(); g += c.greenF(); b += c.blueF(); ++opaque; }
+        if (opaque > 0 && opaque >= border.size() * 9 / 10) {
+            const QColor mean = QColor::fromRgbF(float(r / opaque), float(g / opaque), float(b / opaque));
+            double spread = 0;
+            for (const QColor &c : border)
+                if (c.alpha() > 230)
+                    spread += std::abs(c.redF() - mean.redF()) + std::abs(c.greenF() - mean.greenF()) + std::abs(c.blueF() - mean.blueF());
+            if (spread / opaque < 0.15) // one even colour all round
+                return mean;
+        }
+        // On transparency: measure how well the logo's least visible parts (the worst tenth of its pixels) stand out, by
+        // contrast ratio, from a pale and a deep tint of its hue, and from near-white and near-black. A tint that
+        // reaches Legible wins (its own colour, as long as the logo still reads); else whichever tile reads best.
+        const auto lum = [](const QColor &c) { // relative luminance, as contrast ratios use it
+            const auto lin = [](float v) { return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f); };
+            return 0.2126f * lin(c.redF()) + 0.7152f * lin(c.greenF()) + 0.0722f * lin(c.blueF());
+        };
+        QList<float> logo; // the luminance of each opaque pixel
+        double hr = 0, hg = 0, hb = 0;
+        int colourful = 0;
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; ++x) {
+                const QColor c = img.pixelColor(x, y);
+                if (c.alpha() < 128)
+                    continue;
+                logo << lum(c);
+                if (c.hsvSaturationF() > 0.3 && c.valueF() > 0.2) { hr += c.redF(); hg += c.greenF(); hb += c.blueF(); ++colourful; }
+            }
+        }
+        constexpr float Legible = 2.5f;
+        QList<std::pair<QColor, bool>> tiles{{QColor(0xf0, 0xf0, 0xf0), false}, {QColor(0x1c, 0x1c, 0x1c), false}}; // tinted?
+        if (colourful >= 8) {
+            const float hue = std::max(0.f, QColor::fromRgbF(float(hr / colourful), float(hg / colourful), float(hb / colourful)).hsvHueF());
+            tiles << std::pair{QColor::fromHsvF(hue, 0.10f, 0.95f), true} << std::pair{QColor::fromHsvF(hue, 0.55f, 0.30f), true};
+        }
+        if (logo.isEmpty())
+            return tiles.first().first;
+        QColor best, bestTint;
+        float bestScore = -1, bestTintScore = -1;
+        for (const auto &[tile, tinted] : tiles) {
+            const float t = lum(tile);
+            QList<float> ratios;
+            for (float l : logo)
+                ratios << (std::max(l, t) + 0.05f) / (std::min(l, t) + 0.05f);
+            std::nth_element(ratios.begin(), ratios.begin() + ratios.size() / 10, ratios.end());
+            const float score = ratios[ratios.size() / 10];
+            if (score > bestScore) { bestScore = score; best = tile; }
+            if (tinted && score > bestTintScore) { bestTintScore = score; bestTint = tile; }
+        }
+        return bestTintScore >= Legible ? bestTint : best;
     }
 
     // Stream and logo URLs: http or https only (many IPTV hosts have no https), nothing local or odd.

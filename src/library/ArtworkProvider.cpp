@@ -34,6 +34,14 @@ private:
 };
 
 // Decodes at the size QML asked for (sourceSize), so a 4K backdrop on a small card costs a small texture.
+// An IPTV logo's tile colour (IptvCatalog::tileColor), worked out here off the main thread, kept by IptvClient.
+void reportColor(const QString &channelId, const QImage &image)
+{
+    const QColor color = IptvCatalog::tileColor(image);
+    QMetaObject::invokeMethod(IptvClient::instance(), [channelId, color] { IptvClient::instance()->setLogoColor(channelId, color); },
+                              Qt::QueuedConnection);
+}
+
 QImage decode(const QByteArray &bytes, const QSize &requested)
 {
     QBuffer buffer;
@@ -90,25 +98,29 @@ void ArtworkProvider::fetch(QQuickImageResponse *r, const QString &dir, const QS
 {
     auto *response = static_cast<ArtResponse *>(r);
     const QString file = dir + QLatin1Char('/') + name;
-    QThreadPool::globalInstance()->start([this, response, file, dir, url, requestedSize, quiet] {
+    QThreadPool::globalInstance()->start([this, response, file, dir, url, requestedSize, quiet, name] {
         QFile cached(file);
         if (cached.open(QIODevice::ReadOnly)) {
             const QImage image = decode(cached.readAll(), requestedSize);
             if (!image.isNull()) {
+                if (quiet)
+                    reportColor(name, image);
                 response->finish(image, {});
                 return;
             }
         }
         // Not on disk yet: download on the main thread (where m_net lives), then decode and save off it.
-        QMetaObject::invokeMethod(&m_net, [this, response, file, dir, url, requestedSize, quiet] {
+        QMetaObject::invokeMethod(&m_net, [this, response, file, dir, url, requestedSize, quiet, name] {
             QNetworkReply *reply = m_net.get(QNetworkRequest(url));
-            QObject::connect(reply, &QNetworkReply::finished, reply, [reply, response, file, dir, requestedSize, quiet] {
+            QObject::connect(reply, &QNetworkReply::finished, reply, [reply, response, file, dir, requestedSize, quiet, name] {
                 reply->deleteLater();
                 const QByteArray bytes = reply->readAll();
                 const bool ok = reply->error() == QNetworkReply::NoError;
                 const QString error = reply->errorString();
-                QThreadPool::globalInstance()->start([response, bytes, ok, error, file, dir, requestedSize, quiet] {
+                QThreadPool::globalInstance()->start([response, bytes, ok, error, file, dir, requestedSize, quiet, name] {
                     const QImage image = ok ? decode(bytes, requestedSize) : QImage();
+                    if (quiet && !image.isNull())
+                        reportColor(name, image);
                     if (!image.isNull()) { // only real pictures are kept
                         QDir().mkpath(dir);
                         QSaveFile out(file);

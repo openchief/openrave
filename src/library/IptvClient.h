@@ -2,8 +2,9 @@
 
 #include "IptvData.h"
 
-#include <QAbstractListModel>
+#include <QColor>
 #include <QNetworkAccessManager>
+#include <QObject>
 #include <QSet>
 #include <QtQml/qqmlregistration.h>
 
@@ -12,45 +13,52 @@
 class QJSEngine;
 class QQmlEngine;
 
-// The IPTV page's channels (build feature "iptv"): iptv-org's catalogue (IptvData.h), downloaded at most once a day
-// into <home>/iptv/ and used from there, also offline. As a list model it holds one row per country (a header, which
-// can be collapsed) followed by that country's channels, narrowed by the search text and the category.
-class IptvClient : public QAbstractListModel
+// IPTV's channels (build feature "iptv"): iptv-org's catalogue (IptvData.h), downloaded at most once a day into
+// <home>/iptv/ and used from there, also offline. Shaped for the TV screen (qml/iptv/): a country's channels in rows by
+// category, search across every country, the streams on screen checked, and each logo's tile colour.
+class IptvClient : public QObject
 {
     Q_OBJECT
     QML_ELEMENT
     QML_SINGLETON
     Q_PROPERTY(QString status READ status NOTIFY statusChanged) // "", "loading", "ready" or "error"
     Q_PROPERTY(QString error READ error NOTIFY statusChanged)
-    Q_PROPERTY(QString search MEMBER m_search WRITE setSearch NOTIFY filterChanged)
-    Q_PROPERTY(QString category MEMBER m_category WRITE setCategory NOTIFY filterChanged) // "" for all
-    Q_PROPERTY(int matches READ matches NOTIFY filterChanged) // channels that match, collapsed or not
-    Q_PROPERTY(QVariantList categories READ categories NOTIFY statusChanged) // [{ id, name }]
+    Q_PROPERTY(QVariantList categories READ categories NOTIFY statusChanged) // [{ id, name }]: those channels use
+    // The country whose channels the TV screen shows: the system's region at first, then the last one picked.
+    Q_PROPERTY(QString country READ country WRITE setCountry NOTIFY countryChanged)
+    // Goes up whenever a check comes back or a logo's colour is known: bindings on stateOf/logoColor read it to update.
+    Q_PROPERTY(int revision READ revision NOTIFY revisionChanged)
 
 public:
-    enum Role { Kind = Qt::UserRole + 1, Id, Name, AltName, Country, CountryName, Flag, Feeds, HasStreams, Collapsed, Count, State };
-
     static IptvClient *instance();
     static IptvClient *create(QQmlEngine *, QJSEngine *);
 
-    int rowCount(const QModelIndex &parent = {}) const override;
-    QVariant data(const QModelIndex &index, int role) const override;
-    QHash<int, QByteArray> roleNames() const override;
-
     QString status() const { return m_status; }
     QString error() const { return m_error; }
-    int matches() const { return m_matches; }
     QVariantList categories() const;
-    void setSearch(const QString &text);
-    void setCategory(const QString &id);
+    QString country() const { return m_country; }
+    void setCountry(const QString &code);
+    int revision() const { return m_revision; }
 
     Q_INVOKABLE void load(); // download what's stale, then read it all; once per run, unless it failed
-    Q_INVOKABLE void toggleCountry(const QString &country);
-    // A channel's streams, working ones first: [{ title, url, referrer, userAgent, quality, labels, state }]
+    // Countries that have channels: [{ code, name, flag, count }] by name (count: channels with a stream).
+    Q_INVOKABLE QVariantList countries() const;
+    // A country's channels in rows by category, biggest first ("Other" for none): [{ id, name, channels: [{ id, name,
+    // altName, feeds }] }]. all false: only channels with a stream that isn't known to be dead.
+    Q_INVOKABLE QVariantList rows(const QString &country, bool all) const;
+    // Channels anywhere whose name or ID has this text: [{ id, name, altName, feeds, flag, countryName }], at most limit.
+    Q_INVOKABLE QVariantList find(const QString &text, bool all, int limit = 150) const;
+    // A channel's state from its checks (IptvCatalog::channelState): "online", "limited", "offline", "none" or "".
+    Q_INVOKABLE QString stateOf(const QString &channelId) const;
+    Q_INVOKABLE int bestStream(const QString &channelId) const; // the first working stream's index, else 0
+    // A channel's streams, working ones first: [{ title, url, referrer, userAgent, quality, labels, state, index }]
     Q_INVOKABLE QVariantList streams(const QString &channelId) const;
-    // Check this channel's streams (a row on screen asks): those not checked in the last few hours, a few at a time,
+    // Check this channel's streams (a tile on screen asks): those not checked in the last few hours, a few at a time,
     // the latest asked first. Each check reads the start of the stream, never the video itself.
     Q_INVOKABLE void check(const QString &channelId);
+    // The tile colour for a channel's logo (IptvCatalog::tileColor), once the logo has been decoded; "" before that.
+    Q_INVOKABLE QString logoColor(const QString &channelId) const;
+    void setLogoColor(const QString &channelId, const QColor &color); // from ArtworkProvider, on the main thread
     QString logoUrl(const QString &channelId) const; // for image://art/iptv/<id> (ArtworkProvider)
     // One stream of a channel by its index in iptv-org's list (what rooms share: MpvPlayer::loadChannel); the first if
     // the index is out of range. False if the channel isn't known or has no streams.
@@ -58,28 +66,29 @@ public:
 
 signals:
     void statusChanged();
-    void filterChanged();
+    void countryChanged();
+    void revisionChanged();
 
 private:
     explicit IptvClient(QObject *parent = nullptr);
     void setStatus(const QString &status, const QString &error = {});
     void fetched(); // a download finished: when all have, read the files (off the main thread)
-    void rebuild(); // the rows, from the catalogue, filters and collapsed countries
     QStringList streamStates(const IptvChannel &c) const; // per stream: "online", "offline" or ""
+    bool shown(const IptvChannel &c, bool all) const; // on the TV screen: all, or a stream not known to be dead
+    QVariantMap tile(const IptvChannel &c) const;
+    void bump(); // revision + 1, once per event loop pass
     void pump(); // start queued checks while there's room
     void checked(const QString &url, bool online);
     void saveChecks();
 
-    struct Row { int channel; QString country; int count; int first; }; // channel -1: the country's header
     QNetworkAccessManager m_net;
     std::shared_ptr<const IptvCatalog> m_catalog;
     QHash<QString, int> m_byId; // channel id -> index in the catalogue
-    QList<Row> m_rows;
-    QSet<QString> m_collapsed;
-    QString m_status, m_error, m_search, m_category;
-    int m_matches = 0;
+    QHash<QString, QString> m_colors; // channel id -> tile colour "#rrggbb"
+    QString m_status, m_error, m_country;
     int m_pending = 0;
-    QHash<int, int> m_rowOf; // channel index -> its row, while shown
+    int m_revision = 0;
+    bool m_bumpQueued = false;
     struct Check { bool online; qint64 at; };
     QHash<QString, Check> m_checks; // stream url -> last check (kept in <home>/iptv/checks.json)
     QList<int> m_queue; // channels to check, latest asked last

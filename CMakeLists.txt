@@ -52,12 +52,15 @@ qt_add_qml_module(openrave
         src/qml/components/BarButton.qml
         src/qml/components/SeekBar.qml
         src/qml/components/VolumeBar.qml
+        src/qml/components/LoadingLogo.qml
         src/qml/player/OpenVideoForm.qml
         src/qml/components/NavArrow.qml
         src/qml/components/SettingSwitch.qml
         src/qml/player/TrailerPlayer.qml
         src/qml/extensions/ExtensionLoader.qml
-        src/qml/library/IptvPage.qml
+        src/qml/iptv/IptvScreen.qml
+        src/qml/iptv/ChannelTile.qml
+        src/qml/iptv/StreamPicker.qml
     SOURCES src/app/Features.h src/room/P2PBridge.h src/room/P2PBridge.cpp src/app/AppHome.h src/room/NodeKey.h src/app/BareRuntime.h src/player/VideoLink.h
         src/player/MpvPlayer.h src/player/MpvPlayer.cpp src/room/SyncController.h src/room/SyncController.cpp src/room/Drift.h src/app/DevHooks.h
         src/library/TmdbClient.h src/library/TmdbClient.cpp src/library/ArtworkProvider.h src/library/ArtworkProvider.cpp
@@ -232,7 +235,7 @@ if(NOT ANDROID AND NOT IOS)
     qt_add_executable(iptv_test tests/iptv_test.cpp)
     set_target_properties(iptv_test PROPERTIES MACOSX_BUNDLE FALSE WIN32_EXECUTABLE FALSE)
     target_include_directories(iptv_test PRIVATE ${OPENRAVE_SRC_DIRS})
-    target_link_libraries(iptv_test PRIVATE Qt6::Core)
+    target_link_libraries(iptv_test PRIVATE Qt6::Gui) # IptvCatalog::tileColor reads logos (QImage)
     add_test(NAME iptv COMMAND iptv_test)
 
     qt_add_executable(extensions_test tests/extensions_test.cpp)

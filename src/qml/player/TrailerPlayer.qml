@@ -86,14 +86,19 @@ Popup {
 
                 ColumnLayout {
                     anchors.centerIn: parent
-                    width: Math.min(statusLabel.implicitWidth, parent.width - 64)
+                    width: Math.min(Math.max(statusLabel.implicitWidth, 96), parent.width - 64)
                     spacing: 16
+                    LoadingLogo {
+                        Layout.alignment: Qt.AlignHCenter
+                        size: 96
+                        visible: view.player.error === "" && !view.player.loaded
+                    }
                     Label {
                         id: statusLabel
                         Layout.fillWidth: true
                         visible: text !== ""
                         text: view.player.error !== "" ? view.player.error
-                              : !view.player.loaded ? qsTr("Loading the trailer…")
+                              : !view.player.loaded ? "" // the loading mark instead (below)
                               : view.player.buffering ? qsTr("Buffering…") : ""
                         color: view.player.error !== "" ? Theme.textPrimary : Theme.gray300
                         wrapMode: Text.Wrap
