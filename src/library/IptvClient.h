@@ -53,6 +53,8 @@ public:
     Q_INVOKABLE int bestStream(const QString &channelId) const; // the first working stream's index, else 0
     // A channel's streams, working ones first: [{ title, url, referrer, userAgent, quality, labels, state, index }]
     Q_INVOKABLE QVariantList streams(const QString &channelId) const;
+    // One channel as on a tile: { id, name, altName, feeds, flag, countryName }; empty if it isn't in the list.
+    Q_INVOKABLE QVariantMap channel(const QString &channelId) const;
     // Check this channel's streams (a tile on screen asks): those not checked in the last few hours, a few at a time,
     // the latest asked first. Each check reads the start of the stream, never the video itself.
     Q_INVOKABLE void check(const QString &channelId);

@@ -1,4 +1,6 @@
 #pragma once
+
+#include <functional>
 // Dev aids, compiled only with -DOPENRAVE_DEV_OVERRIDES=ON (never in normal builds). They let the app be checked and
 // driven without anyone clicking: screenshots, and two instances watching together (tests/watch_party.sh).
 //
@@ -222,6 +224,19 @@ inline void run(QQmlApplicationEngine &engine)
                                 qPrintable(root->property("playerMode").toString()));
                 } else if (what.startsWith(QLatin1String("click="))) { // the mouse over an item (hover first), then a click
                     auto *item = root->findChild<QQuickItem *>(arg);
+                    // List delegates (e.g. IPTV tiles) hang off the visual tree only: the first visible one there.
+                    std::function<QQuickItem *(QQuickItem *)> visual = [&](QQuickItem *at) -> QQuickItem * {
+                        for (QQuickItem *c : at->childItems()) {
+                            if (c->objectName() == arg && c->isVisible())
+                                return c;
+                            if (QQuickItem *found = visual(c))
+                                return found;
+                        }
+                        return nullptr;
+                    };
+                    if ((!item || !item->isVisible()) && window)
+                        if (QQuickItem *found = visual(window->contentItem()))
+                            item = found;
                     if (!item || !window) {
                         std::printf("step click %s: no such item\n", qPrintable(arg));
                         std::fflush(stdout);
@@ -260,6 +275,15 @@ inline void run(QQmlApplicationEngine &engine)
                             std::fflush(stdout);
                         });
                     });
+                } else if (what.startsWith(QLatin1String("type="))) { // letters typed one by one, where the focus is
+                    for (const QChar c : arg) {
+                        QKeyEvent press(QEvent::KeyPress, 0, Qt::NoModifier, QString(c)), release(QEvent::KeyRelease, 0, Qt::NoModifier, QString(c));
+                        QCoreApplication::sendEvent(window, &press);
+                        QCoreApplication::sendEvent(window, &release);
+                    }
+                    QQuickItem *focus = window ? window->activeFocusItem() : nullptr;
+                    std::printf("step type %s (focus now: %s %s)\n", qPrintable(arg), focus ? focus->metaObject()->className() : "none",
+                                focus ? qPrintable(focus->objectName()) : "");
                 } else if (what.startsWith(QLatin1String("open="))) { // as if pasted in the link field
                     if (auto *sync = root->findChild<SyncController *>())
                         sync->openVideo(arg);
@@ -290,8 +314,12 @@ inline void run(QQmlApplicationEngine &engine)
                 } else {
                     static const QHash<QString, int> keys{{"Left", Qt::Key_Left}, {"Right", Qt::Key_Right}, {"Up", Qt::Key_Up},
                                                           {"Down", Qt::Key_Down}, {"Enter", Qt::Key_Return}, {"I", Qt::Key_I},
-                                                          {"Space", Qt::Key_Space}};
+                                                          {"Space", Qt::Key_Space}, {"F", Qt::Key_F}};
                     const int key = keys.value(arg);
+                    if (window) { // a user types into the front window; a test's may have opened behind another app
+                        window->raise();
+                        window->requestActivate();
+                    }
                     QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier), release(QEvent::KeyRelease, key, Qt::NoModifier);
                     QCoreApplication::sendEvent(window, &press);
                     QCoreApplication::sendEvent(window, &release);

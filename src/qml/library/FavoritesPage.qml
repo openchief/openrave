@@ -1,0 +1,150 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+import OpenRave
+
+// Favourites (the header's star): a hero of everything starred, newest first, then rows of Movies, Series and
+// Channels. Built from what was saved with each (Favorites), so it opens offline and without a TMDB key. A channel
+// in the hero gets the backdrop of a TMDB series with exactly its name, if there is one; otherwise its logo's colour.
+// (Only here: the IPTV screen itself never asks TMDB.)
+Flickable {
+    id: page
+    property real sidePadding: 48
+    readonly property bool hasHero: heroView.visible // the header stays see-through over it
+    signal open(string mediaType, int tmdbId)
+    signal playChannel(string channelId)
+
+    contentHeight: column.implicitHeight
+    boundsBehavior: Flickable.StopAtBounds
+    ScrollBar.vertical: ScrollBar {}
+
+    readonly property real cardWidth: Math.max(220, (width - 2 * sidePadding - 5 * 16) / 6)
+
+    function asTitle(f) { return Object.assign({}, f, { id: Number(f.id), media_type: f.kind }) }
+    readonly property var movies: Favorites.items.filter((f) => f.kind === "movie").map(asTitle)
+    readonly property var series: Favorites.items.filter((f) => f.kind === "tv").map(asTitle)
+    readonly property var channels: Features.iptv ? Favorites.items.filter((f) => f.kind === "channel") : []
+
+    // Channel id → the TMDB series named exactly like it (null: none). Searched once per channel, kept a week by TMDB's cache.
+    property var matches: ({})
+    function plain(s) { return (s ?? "").toLowerCase().replace(/[^a-z0-9À-￿]+/g, "") }
+    function matchChannels() {
+        for (const c of channels) {
+            if (c.id in matches) continue
+            const id = c.id, name = c.name ?? ""
+            const set = (value) => { const m = Object.assign({}, page.matches); m[id] = value; page.matches = m }
+            set(null) // asked; until an answer, the colour
+            if (plain(name) === "") continue
+            TmdbClient.get("search/tv", { query: name }, 168, (data) => {
+                const top = data?.results?.[0]
+                const same = top && top.backdrop_path && (plain(top.name) === plain(name) || plain(top.original_name) === plain(name))
+                if (same) set(top)
+            })
+        }
+    }
+    onChannelsChanged: matchChannels()
+    Component.onCompleted: { if (Features.iptv) IptvClient.load(); matchChannels() }
+
+    // Newest first, mixed: titles with a backdrop, and every channel (the carousel reads each channel's colour itself).
+    readonly property var heroItems: Favorites.items
+        .filter((f) => f.kind === "channel" ? Features.iptv : !!f.backdrop_path)
+        .slice(0, 8)
+        .map((f) => f.kind !== "channel" ? asTitle(f) : {
+            media_type: "channel", id: f.id, name: f.name ?? f.id, countryName: f.countryName ?? "", flag: f.flag ?? "",
+            backdrop_path: page.matches[f.id]?.backdrop_path ?? "" })
+
+    ColumnLayout {
+        id: column
+        width: page.width
+        spacing: 36
+
+        HeroCarousel {
+            id: heroView
+            Layout.fillWidth: true
+            Layout.preferredHeight: Math.max(460, Math.min(page.height * 0.82, page.width * 0.56))
+            visible: items.length > 0
+            items: page.heroItems
+            sidePadding: page.sidePadding
+            onOpen: (type, id) => page.open(type, id)
+            onPlay: (channelId) => page.playChannel(channelId)
+        }
+
+        EmptyState {
+            visible: Favorites.items.length === 0
+            Layout.fillWidth: true
+            Layout.preferredHeight: page.height
+            title: qsTr("No favourites yet")
+            text: Features.iptv ? qsTr("Star a movie or series on its page, or a channel on the IPTV screen (F, or in its list of streams).")
+                                : qsTr("Star a movie or series on its page to keep it here.")
+        }
+
+        MediaRow {
+            Layout.fillWidth: true
+            title: qsTr("Movies")
+            mediaType: "movie"
+            results: page.movies
+            cardWidth: page.cardWidth
+            sidePadding: page.sidePadding
+            onOpen: (type, id) => page.open(type, id)
+        }
+        MediaRow {
+            Layout.fillWidth: true
+            title: qsTr("Series")
+            mediaType: "tv"
+            results: page.series
+            cardWidth: page.cardWidth
+            sidePadding: page.sidePadding
+            onOpen: (type, id) => page.open(type, id)
+        }
+        MediaRow {
+            Layout.fillWidth: true
+            Layout.bottomMargin: 32
+            title: qsTr("Channels")
+            results: page.channels
+            cardWidth: page.cardWidth
+            sidePadding: page.sidePadding
+            // A channel: its logo on its colour, as on the IPTV screen. Click to watch.
+            card: Component {
+                AbstractButton {
+                    id: channelCard
+                    required property var modelData
+                    readonly property string tint: IptvClient.revision >= 0 ? IptvClient.logoColor(modelData.id) : ""
+                    y: 12
+                    width: page.cardWidth
+                    height: width * 9 / 16
+                    hoverEnabled: true
+                    Accessible.name: modelData.name ?? modelData.id
+                    scale: hovered || visualFocus ? 1.05 : 1
+                    z: hovered || visualFocus ? 1 : 0
+                    Behavior on scale { NumberAnimation { duration: Theme.duration; easing.type: Theme.easing } }
+                    onClicked: page.playChannel(modelData.id)
+                    background: Rectangle {
+                        radius: Theme.radiusTile
+                        color: channelCard.tint !== "" ? channelCard.tint : Theme.surface
+                        border.width: 2
+                        border.color: channelCard.hovered || channelCard.visualFocus ? Theme.focusRing : "transparent"
+                    }
+                    contentItem: Item {
+                        Image {
+                            anchors { fill: parent; margins: 22; bottomMargin: 34 }
+                            source: "image://art/iptv/" + channelCard.modelData.id
+                            sourceSize: Qt.size(400, 225)
+                            fillMode: Image.PreserveAspectFit
+                            asynchronous: true
+                        }
+                        Label {
+                            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 12 }
+                            text: [channelCard.modelData.name ?? "", channelCard.modelData.flag ?? ""].join(" ").trim()
+                            color: Theme.textPrimary
+                            font.weight: Font.DemiBold
+                            elide: Text.ElideRight
+                            textFormat: Text.PlainText
+                            style: Text.Outline // readable on any logo colour
+                            styleColor: Qt.rgba(0, 0, 0, 0.35)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

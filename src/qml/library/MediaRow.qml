@@ -4,11 +4,12 @@ import QtQuick.Layouts
 import OpenRave
 
 // A titled row of backdrop cards from one TMDB list, scrolled sideways (trackpad, or the arrows on hover).
-// Hidden until it has something to show, and when the list fails.
+// Hidden until it has something to show, and when the list fails. With no path it shows the results it's given, as
+// card (Favourites: its channels have cards of their own).
 ColumnLayout {
     id: row
     required property string title
-    required property string path // e.g. "movie/popular"
+    property string path: "" // e.g. "movie/popular"; "" for results given
     property var query: ({})
     property string mediaType: "" // "" when each result says its own (trending, search)
     property real cardWidth: 300
@@ -19,7 +20,18 @@ ColumnLayout {
     visible: results.length > 0
     spacing: 12
 
-    Component.onCompleted: TmdbClient.get(path, query, 24, (data) => {
+    property Component card: Component {
+        MediaCard {
+            required property var modelData
+            y: 12
+            width: row.cardWidth
+            item: modelData
+            mediaType: row.mediaType !== "" ? row.mediaType : modelData.media_type
+            onClicked: row.open(mediaType, modelData.id)
+        }
+    }
+
+    Component.onCompleted: if (path !== "") TmdbClient.get(path, query, 24, (data) => {
         if (!data || !data.results) return
         results = data.results.filter((r) => row.mediaType !== "" || r.media_type === "movie" || r.media_type === "tv")
     })
@@ -46,14 +58,7 @@ ColumnLayout {
             rightMargin: row.sidePadding
             boundsBehavior: Flickable.StopAtBounds
             model: row.results
-            delegate: MediaCard {
-                required property var modelData
-                y: 12
-                width: row.cardWidth
-                item: modelData
-                mediaType: row.mediaType !== "" ? row.mediaType : modelData.media_type
-                onClicked: row.open(mediaType, modelData.id)
-            }
+            delegate: row.card
 
             // One screen of cards at a time.
             function page(direction) {

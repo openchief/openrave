@@ -4,17 +4,20 @@ import QtQuick.Layouts
 import OpenRave
 
 // A channel's streams (right-click or I on a tile): working ones first, each with what its check found; pick one.
+// Also stars the channel for Favourites.
 ThemedDialog {
     id: picker
     property string channelId
     property string channel
+    property var info: ({}) // the tile's channel: { id, name, countryName, flag }, kept with a favourite
     property var streams: []
     signal pick(string channelId, int stream) // stream: its index in iptv-org's list
 
-    function show(id, name) {
-        channelId = id
-        channel = name
-        streams = IptvClient.streams(id)
+    function show(c) {
+        info = c
+        channelId = c.id
+        channel = c.name
+        streams = IptvClient.streams(c.id)
         open()
     }
     function stateText(s) {
@@ -25,6 +28,15 @@ ThemedDialog {
     ColumnLayout {
         anchors.fill: parent
         spacing: 8
+        FlatButton {
+            objectName: "channelFavorite" // DevHooks: OPENRAVE_STEPS click=channelFavorite
+            readonly property bool starred: Favorites.items.length >= 0 && Favorites.has("channel", picker.channelId)
+            Layout.bottomMargin: 8
+            text: starred ? qsTr("In favourites") : qsTr("Favourite")
+            icon.source: starred ? "../../assets/icons/star-fill.svg" : "../../assets/icons/star.svg" // Phosphor "star"
+            Accessible.name: starred ? qsTr("Remove from favourites") : qsTr("Add to favourites")
+            onClicked: Favorites.toggle("channel", picker.channelId, picker.info)
+        }
         Repeater {
             model: picker.streams
             delegate: RowLayout {

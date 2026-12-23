@@ -306,13 +306,26 @@ Flickable {
                     textFormat: Text.PlainText
                     lineHeight: 1.15
                 }
-                FlatButton {
-                    visible: page.trailer !== ""
+                RowLayout {
                     Layout.topMargin: 4
-                    accent: true
-                    text: qsTr("Watch trailer")
-                    icon.source: "../../assets/icons/play.svg" // Phosphor "play-fill"
-                    onClicked: page.watchTrailer()
+                    spacing: 12
+                    FlatButton {
+                        visible: page.trailer !== ""
+                        accent: true
+                        text: qsTr("Watch trailer")
+                        icon.source: "../../assets/icons/play.svg" // Phosphor "play-fill"
+                        onClicked: page.watchTrailer()
+                    }
+                    FlatButton { // star it: kept with what this page shows, for the Favourites page
+                        id: favoriteButton
+                        objectName: "favoriteButton" // DevHooks: OPENRAVE_STEPS click=favoriteButton
+                        readonly property bool starred: Favorites.items.length >= 0 && Favorites.has(page.mediaType, String(page.tmdbId))
+                        visible: page.details !== null
+                        text: starred ? qsTr("In favourites") : qsTr("Favourite")
+                        icon.source: starred ? "../../assets/icons/star-fill.svg" : "../../assets/icons/star.svg" // Phosphor "star"
+                        Accessible.name: starred ? qsTr("Remove from favourites") : qsTr("Add to favourites")
+                        onClicked: Favorites.toggle(page.mediaType, String(page.tmdbId), page.details)
+                    }
                 }
                 Label {
                     Layout.fillWidth: true

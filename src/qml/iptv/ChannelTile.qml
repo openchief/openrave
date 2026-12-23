@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Controls.impl // IconImage
 import OpenRave
 
 // One channel on the TV screen: its logo on a tile in the logo's own colour (IptvClient.logoColor: chosen so the logo
@@ -10,6 +11,8 @@ Item {
     required property string channelId
     required property string name
     property bool focused: false
+    property var info: ({ id: channelId, name: name }) // kept with a favourite (IptvScreen gives the whole channel)
+    readonly property bool starred: Favorites.items.length >= 0 && Favorites.has("channel", channelId)
     signal activated() // click or Enter: play
     signal menu() // right-click: its streams
     signal hovered()
@@ -86,11 +89,35 @@ Item {
     }
 
     MouseArea {
+        id: area
         anchors.fill: card
         hoverEnabled: true
         acceptedButtons: Qt.LeftButton | Qt.RightButton
         cursorShape: Qt.PointingHandCursor
         onEntered: tile.hovered()
         onClicked: (mouse) => mouse.button === Qt.RightButton ? tile.menu() : tile.activated()
+    }
+
+    // Favourites: a star in the corner, while the tile is hovered or focused (F does the same); always there once starred.
+    AbstractButton {
+        id: star
+        objectName: "tileStar" // DevHooks: OPENRAVE_STEPS click=tileStar
+        anchors { top: card.top; right: card.right; margins: 8 }
+        z: 2 // over the focused card, which rises (z 1) to grow over its neighbours
+        width: 32
+        height: 32
+        visible: tile.starred || tile.focused || hovered || area.containsMouse
+        hoverEnabled: true
+        Accessible.name: tile.starred ? qsTr("Remove %1 from favourites").arg(tile.name) : qsTr("Add %1 to favourites").arg(tile.name)
+        ToolTip.visible: hovered
+        ToolTip.text: tile.starred ? qsTr("Remove from favourites (F)") : qsTr("Add to favourites (F)")
+        ToolTip.delay: 500
+        onClicked: Favorites.toggle("channel", tile.channelId, tile.info)
+        background: Rectangle { radius: 16; color: Qt.rgba(0, 0, 0, star.hovered ? 0.6 : 0.4) }
+        contentItem: IconImage {
+            source: tile.starred ? "../../assets/icons/star-fill.svg" : "../../assets/icons/star.svg" // Phosphor "star"
+            sourceSize: Qt.size(18, 18)
+            color: "white"
+        }
     }
 }

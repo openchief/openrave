@@ -522,7 +522,12 @@ ApplicationWindow {
 
             UnderlineField {
                 id: searchField
+                objectName: "searchField" // DevHooks: OPENRAVE_STEPS click=searchField, type=...
                 visible: Features.library && !window.headerInDock && window.playerMode !== "full"
+                // Typing stays here; ↓ or Enter goes down to the page (e.g. the IPTV results, to move with the arrows).
+                Keys.onDownPressed: library.focusPage()
+                Keys.onReturnPressed: library.focusPage()
+                Keys.onEnterPressed: library.focusPage()
                 Layout.preferredWidth: 240
                 Layout.minimumWidth: 120
                 Layout.fillWidth: false
@@ -539,6 +544,19 @@ ApplicationWindow {
                     sourceSize: Qt.size(18, 18)
                     color: Theme.gray300
                 }
+            }
+
+            IconButton { // Favourites: what's been starred (FavoritesPage)
+                objectName: "favoritesButton" // DevHooks: OPENRAVE_STEPS click=favoritesButton
+                visible: Features.library
+                large: true
+                icon.source: checked ? "../assets/icons/star-fill.svg" : "../assets/icons/star.svg" // Phosphor "star"
+                Accessible.name: qsTr("Favourites")
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("Favourites")
+                checkable: true
+                checked: window.section === "favorites" && window.playerMode !== "full" && !window.showSettings
+                onClicked: window.openSection("favorites")
             }
 
             IconButton {

@@ -541,6 +541,15 @@ FocusScope {
                         }))
                     }
                 }
+                // Star the channel playing, for Favourites (as on its tile on the IPTV screen).
+                BarButton {
+                    objectName: "playerStar" // DevHooks: OPENRAVE_STEPS click=playerStar
+                    readonly property bool starred: Favorites.items.length >= 0 && Favorites.has("channel", player.channelId)
+                    visible: Features.iptv && player.channelId !== ""
+                    icon.source: starred ? "../../assets/icons/star-fill.svg" : "../../assets/icons/star.svg" // Phosphor "star"
+                    tip: starred ? qsTr("Remove from favourites") : qsTr("Add to favourites")
+                    onClicked: Favorites.toggle("channel", player.channelId, IptvClient.channel(player.channelId))
+                }
                 BarButton {
                     visible: view.tracksOf("audio").length > 1
                     icon.source: "../../assets/icons/translate.svg"

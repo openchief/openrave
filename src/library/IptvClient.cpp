@@ -156,6 +156,13 @@ QVariantList IptvClient::categories() const
     return out;
 }
 
+QVariantMap IptvClient::channel(const QString &channelId) const
+{
+    if (!m_catalog || !m_byId.contains(channelId))
+        return {};
+    return tile(m_catalog->channels[m_byId.value(channelId)]);
+}
+
 QVariantList IptvClient::streams(const QString &channelId) const
 {
     QVariantList out;

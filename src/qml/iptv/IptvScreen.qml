@@ -64,13 +64,15 @@ FocusScope {
         function onCountryChanged() { screen.reload() }
     }
     onShowAllChanged: { reload(); find() }
-    onSearchChanged: { find(); if (searching) grid.forceActiveFocus(); else screen.forceActiveFocus() }
+    onSearchChanged: find() // focus stays in the search field while typing (↓ or Enter there comes to the results)
+    function focusResults() { if (searching) grid.forceActiveFocus(); else screen.forceActiveFocus() }
     onCategoryChanged: jumpToCategory()
 
     Keys.onPressed: (event) => {
         if (searching) { // the grid moves itself; Enter and I land here
             if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) play(focusedChannel)
-            else if (event.key === Qt.Key_I && focusedChannel) picker.show(focusedChannel.id, focusedChannel.name)
+            else if (event.key === Qt.Key_I && focusedChannel) picker.show(focusedChannel)
+            else if (event.key === Qt.Key_F && focusedChannel) Favorites.toggle("channel", focusedChannel.id, focusedChannel)
             else return
             event.accepted = true
             return
@@ -82,7 +84,8 @@ FocusScope {
         case Qt.Key_Down: moveTo(rowIndex + 1, colIndex); break
         case Qt.Key_Return:
         case Qt.Key_Enter: play(focusedChannel); break
-        case Qt.Key_I: if (focusedChannel) picker.show(focusedChannel.id, focusedChannel.name); break
+        case Qt.Key_I: if (focusedChannel) picker.show(focusedChannel); break
+        case Qt.Key_F: if (focusedChannel) Favorites.toggle("channel", focusedChannel.id, focusedChannel); break // star it
         default: return
         }
         event.accepted = true
@@ -245,10 +248,11 @@ FocusScope {
                         required property int index
                         channelId: modelData.id
                         name: modelData.name
+                        info: modelData
                         focused: rowItem.index === screen.rowIndex && index === screen.colIndex
                         onHovered: { screen.rowIndex = rowItem.index; screen.colIndex = index }
                         onActivated: screen.play(modelData)
-                        onMenu: picker.show(modelData.id, modelData.name)
+                        onMenu: picker.show(modelData)
                     }
                 }
             }
@@ -272,10 +276,11 @@ FocusScope {
                 required property int index
                 channelId: modelData.id
                 name: modelData.name
+                info: modelData
                 focused: index === grid.currentIndex
                 onHovered: grid.currentIndex = index
                 onActivated: screen.play(modelData)
-                onMenu: picker.show(modelData.id, modelData.name)
+                onMenu: picker.show(modelData)
             }
         }
     }

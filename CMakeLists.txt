@@ -46,6 +46,7 @@ qt_add_qml_module(openrave
         src/qml/library/HeroCarousel.qml
         src/qml/library/MediaRow.qml
         src/qml/library/MediaCard.qml
+        src/qml/library/FavoritesPage.qml
         src/qml/components/RoundImage.qml
         src/qml/components/EmptyState.qml
         src/qml/library/TmdbAttribution.qml
@@ -65,6 +66,7 @@ qt_add_qml_module(openrave
         src/player/MpvPlayer.h src/player/MpvPlayer.cpp src/room/SyncController.h src/room/SyncController.cpp src/room/Drift.h src/app/DevHooks.h
         src/library/TmdbClient.h src/library/TmdbClient.cpp src/library/ArtworkProvider.h src/library/ArtworkProvider.cpp
         src/library/IptvData.h src/library/IptvClient.h src/library/IptvClient.cpp
+        src/library/FavoritesData.h src/library/Favorites.h src/library/Favorites.cpp
         src/extensions/ExtensionManifest.h src/extensions/Extensions.h src/extensions/Extensions.cpp
     RESOURCES src/assets/icons/door.svg src/assets/icons/gear.svg src/assets/icons/copy.svg src/assets/icons/check.svg
         src/assets/icons/user-switch.svg src/assets/icons/user-circle-minus.svg src/assets/icons/dots-three-vertical.svg src/assets/images/logo.svg src/assets/images/tmdb-logo.svg
@@ -75,7 +77,7 @@ qt_add_qml_module(openrave
         src/assets/icons/corners-out.svg src/assets/icons/corners-in.svg
         src/assets/icons/trend-up.svg src/assets/icons/info.svg src/assets/icons/magnifying-glass.svg src/assets/icons/monitor-play.svg
         src/assets/icons/x.svg src/assets/icons/caret-left.svg src/assets/icons/caret-right.svg src/assets/icons/arrow-left.svg
-        src/assets/icons/star-fill.svg
+        src/assets/icons/star-fill.svg src/assets/icons/star.svg
 )
 
 # Be Vietnam Pro (SIL OFL 1.1), the UI font; registered at startup in main.cpp.
@@ -237,6 +239,12 @@ if(NOT ANDROID AND NOT IOS)
     target_include_directories(iptv_test PRIVATE ${OPENRAVE_SRC_DIRS})
     target_link_libraries(iptv_test PRIVATE Qt6::Gui) # IptvCatalog::tileColor reads logos (QImage)
     add_test(NAME iptv COMMAND iptv_test)
+
+    qt_add_executable(favorites_test tests/favorites_test.cpp)
+    set_target_properties(favorites_test PROPERTIES MACOSX_BUNDLE FALSE WIN32_EXECUTABLE FALSE)
+    target_include_directories(favorites_test PRIVATE ${OPENRAVE_SRC_DIRS})
+    target_link_libraries(favorites_test PRIVATE Qt6::Core)
+    add_test(NAME favorites COMMAND favorites_test)
 
     qt_add_executable(extensions_test tests/extensions_test.cpp)
     set_target_properties(extensions_test PROPERTIES MACOSX_BUNDLE FALSE WIN32_EXECUTABLE FALSE)

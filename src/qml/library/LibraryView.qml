@@ -7,7 +7,7 @@ import OpenRave
 // Pages scroll under the window's header; it stays see-through while a page's hero is at the top.
 Item {
     id: library
-    required property string section // discover | movies | series | iptv | available | requests
+    required property string section // discover | movies | series | iptv | available | requests | favorites
     property string searchText: "" // the header's search: what it searches follows the section (reset)
     property string category: "" // the header's category for this section: a TMDB genre id, or an iptv-org category
     // The categories the header offers here: [{ id, name }] (ids as text); none on sections without them.
@@ -61,7 +61,12 @@ Item {
     function openTitle(mediaType, tmdbId) {
         stack.push(titlePage, { mediaType: mediaType, tmdbId: tmdbId })
     }
-    function focusPage() { if (stack.currentItem) stack.currentItem.forceActiveFocus() } // the window, as the player closes
+    function focusPage() { // the window, as the player closes; the header search's ↓ or Enter
+        const page = stack.currentItem
+        if (!page) return
+        if (page.focusResults) page.focusResults() // IPTV: its search results while searching
+        else page.forceActiveFocus()
+    }
     function back() {
         if (stack.depth <= 1) return false
         stack.pop()
@@ -144,6 +149,7 @@ Item {
                 title: title, path: "discover/tv", mediaType: "tv",
                 query: { with_genres: id, sort_by: "popularity.desc" } }))) } },
         iptv: { component: iptvPage, noKey: true, props: {} }, // not TMDB: shown with or without a key
+        favorites: { component: favoritesPage, noKey: true, props: {} }, // the header's star: saved, so no key needed
         available: { component: messagePage, props: {
             title: qsTr("Nothing available yet"),
             text: qsTr("Movies and episodes you link to files on this computer show up here, ready to play or watch together.") } },
@@ -165,6 +171,14 @@ Item {
     Component {
         id: browsePage
         BrowsePage { sidePadding: library.sidePadding; onOpen: (type, id) => library.openTitle(type, id) }
+    }
+    Component {
+        id: favoritesPage
+        FavoritesPage {
+            sidePadding: library.sidePadding
+            onOpen: (type, id) => library.openTitle(type, id)
+            onPlayChannel: (channelId) => library.playChannel(channelId, IptvClient.bestStream(channelId))
+        }
     }
     Component {
         id: titlePage
