@@ -112,6 +112,7 @@ public:
     QString channelId() const { return m_channelId; } // the IPTV channel open; empty otherwise
     int channelStream() const { return m_channelStream; }
     QString pendingChannel() const { return m_pendingChannel; } // being opened, or the last that failed
+    int pendingStream() const { return m_pendingStream; } // and which of its streams
     Q_INVOKABLE void setPaused(bool paused);
     // Close: stop what plays (or is still being looked up or opened) and let it go; mpv is left with nothing open.
     Q_INVOKABLE void stop();

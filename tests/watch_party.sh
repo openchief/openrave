@@ -14,6 +14,9 @@
 #   ask the video site, which turns away bursts of requests; LIVE=1 VIDEO=<link or id> asks it for real)
 #   request (~1 min):       media 'all': the guest asks for the video (VIDEO) and the host, who opened nothing, plays it
 #                          for both
+#   channel (~40 s):        IPTV (needs -DOPENRAVE_LIBRARY=ON -DOPENRAVE_IPTV=ON), media 'all': the guest picks a
+#                          channel and later its other stream; the host opens each and the guest follows, also pause.
+#                          The channel is made up, its two streams served locally: iptv-org is never asked
 set -eu
 MODE=${1:-host}
 BUILD=${2:-build-dev}
@@ -30,14 +33,15 @@ host) MEDIA=host; HOST="3:play,20:pause,25:seek=120,30:play,45:rate=1.5,65:rate=
 free) MEDIA=free; HOST="3:play,35:pause,55:quit"; GUEST="8:play,12:seek=100,20:sync" ;;
 video) MEDIA=host; HOST="3:play,25:pause,30:seek=100,35:play,45:quality=360,60:quit"; GUEST="" ;;
 request) MEDIA=all; HOST="8:play,25:pause,30:seek=100,35:play,50:quit"; GUEST="1:video=${VIDEO:-d9MyW72ELq0}" ;;
-*) echo "usage: $0 [host|free|video|request] [build-dir]"; exit 2 ;;
+channel) MEDIA=all; HOST="8:play,20:pause,25:play,40:quit"; GUEST="1:channel=Test.zz#1,14:channel=Test.zz#0" ;;
+*) echo "usage: $0 [host|free|video|request|channel] [build-dir]"; exit 2 ;;
 esac
 
 ffmpeg -loglevel error -f lavfi -i testsrc2=size=1280x720:rate=30 -f lavfi -i sine=frequency=440 -t 240 \
     -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac "$DIR/film.mp4"
 FAKE=OPENRAVE_UNUSED=
-if [ "$MODE" = video ] || [ "$MODE" = request ]; then
-    if [ -z "${LIVE:-}" ]; then # the film as a web video: two HLS qualities on a local server
+if [ "$MODE" = video ] || [ "$MODE" = request ] || [ "$MODE" = channel ]; then
+    if [ -z "${LIVE:-}" ] || [ "$MODE" = channel ]; then # the film as a web video: two HLS qualities on a local server
         mkdir "$DIR/hls"
         for h in 720 360; do
             ffmpeg -loglevel error -i "$DIR/film.mp4" -vf scale=-2:$h -c:v libx264 -preset ultrafast -g 60 -c:a aac \
@@ -48,6 +52,18 @@ if [ "$MODE" = video ] || [ "$MODE" = request ]; then
         SP=$!
         export FAKE_STREAMS="http://127.0.0.1:$PORT"
         FAKE="OPENRAVE_RESOLVER=$(cd "$(dirname "$0")" && pwd)/fake_resolve.mjs"
+    fi
+    if [ "$MODE" = channel ]; then # one made-up channel, its streams 720p and 360p, as a fresh copy of iptv-org's list
+        for side in h g; do
+            mkdir -p "$DIR/$side/iptv"
+            echo '[{"id":"Test.zz","name":"Test Channel","country":"ZZ","categories":["general"]}]' > "$DIR/$side/iptv/channels.json"
+            echo "[{\"channel\":\"Test.zz\",\"url\":\"$FAKE_STREAMS/720.m3u8\",\"quality\":\"720p\"},
+                   {\"channel\":\"Test.zz\",\"url\":\"$FAKE_STREAMS/360.m3u8\",\"quality\":\"360p\"}]" > "$DIR/$side/iptv/streams.json"
+            echo '[{"code":"ZZ","name":"Testland","flag":""}]' > "$DIR/$side/iptv/countries.json"
+            echo '[{"id":"general","name":"General"}]' > "$DIR/$side/iptv/categories.json"
+            echo '[]' | tee "$DIR/$side/iptv/logos.json" > "$DIR/$side/iptv/blocklist.json"
+        done
+        FAKE=OPENRAVE_UNUSED=
     fi
     [ "$MODE" = video ] && HOST_OPEN="OPENRAVE_OPEN_VIDEO=${VIDEO:-d9MyW72ELq0}" || HOST_OPEN="OPENRAVE_UNUSED="
     GUEST_OPEN="OPENRAVE_UNUSED=" # the guest opens nothing (in request mode it asks for the video)
@@ -69,6 +85,27 @@ wait $HP
 
 python3 - "$DIR" "$MODE" "$HOST" "$GUEST" <<'EOF'
 import bisect, statistics, sys
+if sys.argv[2] == 'channel': # who opened what, and whether the guest paused with the host
+    d = sys.argv[1]
+    def media(f): return [(int(p[1]), p[2], int(p[3])) for p in (l.split() for l in open(d + f)) if p and p[0] == 'media']
+    def steps(f): return [int(p[1]) for p in (l.split() for l in open(d + f)) if p and p[0] == 'step']
+    def trace(f): return [(int(p[1]), p[3] == '1') for p in (l.split() for l in open(d + f)) if p and p[0] == 'trace']
+    host, guest = media('/host.log'), media('/guest.log')
+    hs, gs = steps('/host.log'), steps('/guest.log')
+    print('host opened: ', [(c, s) for _, c, s in host]); print('guest opened:', [(c, s) for _, c, s in guest])
+    want = [('Test.zz', 1), ('Test.zz', 0)]
+    ok = [(c, s) for _, c, s in host] == want and [(c, s) for _, c, s in guest] == want
+    print('%-28s %s' % ('both opened 360p, then 720p', 'ok' if ok else 'FAIL'))
+    if len(hs) == 4:
+        paused = [p for t, p in trace('/guest.log') if hs[1] + 3000 <= t < hs[2]] # host steps: play, pause, play, quit
+        playing = [p for t, p in trace('/guest.log') if hs[2] + 3000 <= t < hs[2] + 10000]
+        for name, v, want_paused in (('guest paused with host', paused, True), ('guest plays again', playing, False)):
+            good = bool(v) and all(p == want_paused for p in v)
+            ok &= good
+            print('%-28s %s' % (name, 'ok' if good else 'FAIL'))
+    else:
+        ok = False; print('the host script did not run: did the guest ever join?')
+    print('PASS' if ok else 'FAIL'); sys.exit(0 if ok else 1)
 d, mode, host_script, guest_script = sys.argv[1:]
 def load(f):
     trace, steps = [], []

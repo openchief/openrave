@@ -111,7 +111,10 @@ void ArtworkProvider::fetch(QQuickImageResponse *r, const QString &dir, const QS
         }
         // Not on disk yet: download on the main thread (where m_net lives), then decode and save off it.
         QMetaObject::invokeMethod(&m_net, [this, response, file, dir, url, requestedSize, quiet, name] {
-            QNetworkReply *reply = m_net.get(QNetworkRequest(url));
+            QNetworkRequest request(url);
+            if (quiet) // a channel logo, from any broadcaster's host: some fail over HTTP/2, as the stream checks found
+                request.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
+            QNetworkReply *reply = m_net.get(request);
             QObject::connect(reply, &QNetworkReply::finished, reply, [reply, response, file, dir, requestedSize, quiet, name] {
                 reply->deleteLater();
                 const QByteArray bytes = reply->readAll();

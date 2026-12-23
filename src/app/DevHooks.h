@@ -170,12 +170,18 @@ inline void run(QQmlApplicationEngine &engine)
                     else if (name == QLatin1String("rate")) sync->setRate(arg);
                     else if (name == QLatin1String("sync")) sync->syncToHost();
                     else if (name == QLatin1String("video")) sync->openVideo(text);
+                    else if (name == QLatin1String("channel")) sync->openChannel(text.section('#', 0, 0), text.section('#', 1).toInt()); // id#stream
                     else if (name == QLatin1String("quality")) sync->player()->setQuality(text.toInt());
                     else if (name == QLatin1String("aspect")) sync->player()->setAspect(text);
                     else if (name == QLatin1String("crop")) sync->player()->setCrop(text);
                 });
             }
         };
+        QObject::connect(sync->player(), &MpvPlayer::loadedChanged, sync, [sync] { // what opened: the room tests check it
+            if (sync->player()->loaded())
+                std::fprintf(stderr, "media %lld %s %d\n", QDateTime::currentMSecsSinceEpoch(),
+                             qPrintable(sync->player()->channelId()), sync->player()->channelStream());
+        });
         if (inRoom) { // from the first peer on, so the steps happen with someone watching
             auto *started = new QObject(p2p);
             QObject::connect(p2p, &P2PBridge::peersChanged, started, [p2p, started, start] {

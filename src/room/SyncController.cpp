@@ -372,7 +372,8 @@ void SyncController::onMedia(const QJsonObject &state)
         if (key != m_hostChannelSeen) {
             m_hostChannelSeen = key;
             const bool open = m_player->channelId() == channel && m_player->channelStream() == stream;
-            if (!open && m_player->pendingChannel() != channel)
+            const bool pending = m_player->pendingChannel() == channel && m_player->pendingStream() == stream; // the stream too: a switch to the same channel's other one must open
+            if (!open && !pending)
                 m_player->loadChannel(channel, stream);
         }
     }
