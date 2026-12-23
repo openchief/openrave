@@ -8,7 +8,43 @@ import OpenRave
 Item {
     id: library
     required property string section // discover | movies | series | iptv | available | requests
-    property string searchText: ""
+    property string searchText: "" // the header's search: what it searches follows the section (reset)
+    property string category: "" // the header's category for this section: a TMDB genre id, or an iptv-org category
+    // The categories the header offers here: [{ id, name }] (ids as text); none on sections without them.
+    readonly property var categoryChoices: section === "movies" ? movieGenres : section === "series" ? tvGenres
+                                         : section === "iptv" ? IptvClient.categories : []
+    property var movieGenres: []
+    property var tvGenres: []
+    function loadGenres() { // TMDB's own lists, kept a week like other TMDB answers
+        if (!hasKey) return
+        const keep = (data) => (data?.genres ?? []).map((g) => ({ id: String(g.id), name: g.name }))
+        TmdbClient.get("genre/movie/list", {}, 168, (data) => library.movieGenres = keep(data))
+        TmdbClient.get("genre/tv/list", {}, 168, (data) => library.tvGenres = keep(data))
+    }
+    // A genre's rows on Movies or Series (the header's category): the tab's usual rows, all in that genre.
+    function genrePage(mediaType, id) {
+        const name = (mediaType === "movie" ? movieGenres : tvGenres).find((g) => g.id === id)?.name ?? ""
+        const lower = name.toLowerCase()
+        const today = Qt.formatDate(new Date(), "yyyy-MM-dd")
+        const later = Qt.formatDate(new Date(Date.now() + 7 * 86400000), "yyyy-MM-dd")
+        const path = "discover/" + mediaType
+        const q = (more) => Object.assign({ with_genres: id }, more)
+        const rows = mediaType === "movie" ? [
+            { title: qsTr("Popular %1").arg(lower), path: path, mediaType: mediaType, query: q({ sort_by: "popularity.desc" }) },
+            { title: qsTr("Top rated %1").arg(lower), path: path, mediaType: mediaType, query: q({ sort_by: "vote_average.desc", "vote_count.gte": 300 }) },
+            { title: qsTr("New %1").arg(lower), path: path, mediaType: mediaType, query: q({ sort_by: "primary_release_date.desc", "primary_release_date.lte": today, "vote_count.gte": 20 }) },
+            { title: qsTr("Coming soon: %1").arg(lower), path: path, mediaType: mediaType, query: q({ sort_by: "popularity.desc", "primary_release_date.gte": today }) },
+        ] : [
+            { title: qsTr("Popular %1").arg(lower), path: path, mediaType: mediaType, query: q({ sort_by: "popularity.desc" }) },
+            { title: qsTr("Top rated %1").arg(lower), path: path, mediaType: mediaType, query: q({ sort_by: "vote_average.desc", "vote_count.gte": 200 }) },
+            { title: qsTr("New %1").arg(lower), path: path, mediaType: mediaType, query: q({ sort_by: "first_air_date.desc", "first_air_date.lte": today, "vote_count.gte": 10 }) },
+            { title: qsTr("On the air: %1").arg(lower), path: path, mediaType: mediaType, query: q({ sort_by: "popularity.desc", "air_date.gte": today, "air_date.lte": later }) },
+        ]
+        return { component: browsePage, props: {
+            hero: { path: path, mediaType: mediaType, query: q({ sort_by: "popularity.desc" }),
+                    rankLabel: mediaType === "movie" ? qsTr("in popular %1 movies").arg(lower) : qsTr("in popular %1 series").arg(lower) },
+            rows: rows } }
+    }
     property bool hasKey: false
     property real sidePadding: 48
     property real topInset: 72 // the header's height
@@ -41,10 +77,21 @@ Item {
                 stack.push(messagePage, { title: qsTr("This extension is off"), text: qsTr("Turn it on in Settings to see its page.") })
             return
         }
+        if (section === "iptv") { // the header's search and category narrow the channel list where it is
+            IptvClient.search = searchText.trim()
+            IptvClient.category = category
+            if (!(stack.currentItem && stack.currentItem.channelList === true)) { stack.clear(); stack.push(iptvPage) }
+            return
+        }
         if (!hasKey && !sections[section].noKey) { stack.clear(); stack.push(noKeyPage); return }
+        const mediaType = section === "movies" ? "movie" : section === "series" ? "tv" : ""
         const text = searchText.trim()
-        if (text !== "") { stack.clear(); stack.push(searchPage, { query: text }); return }
-        const page = sections[section]
+        if (text !== "") { // Movies and Series search just their own kind, in the category; elsewhere both
+            stack.clear()
+            stack.push(searchPage, { query: text, mediaType: mediaType, genre: mediaType !== "" ? Number(category) || 0 : 0 })
+            return
+        }
+        const page = mediaType !== "" && category !== "" ? genrePage(mediaType, category) : sections[section]
         stack.clear()
         stack.push(page.component, page.props)
     }
@@ -53,9 +100,13 @@ Item {
         target: Extensions
         function onChanged() { if (library.section.startsWith("ext:")) library.reset() }
     }
-    onHasKeyChanged: reset()
+    onHasKeyChanged: { reset(); loadGenres() }
+    onCategoryChanged: reset()
+    // A genre picked before TMDB's genre names came in: build its rows again, now with the name in them.
+    onMovieGenresChanged: if (section === "movies" && category !== "" && searchText.trim() === "") reset()
+    onTvGenresChanged: if (section === "series" && category !== "" && searchText.trim() === "") reset()
     onSearchTextChanged: searchDelay.restart()
-    Component.onCompleted: reset()
+    Component.onCompleted: { reset(); loadGenres() }
     Timer { id: searchDelay; interval: 400; onTriggered: library.reset() } // search once typing pauses
 
     // TMDB genre ids are fixed; the names are ours, so they can be translated.

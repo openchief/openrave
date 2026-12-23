@@ -25,10 +25,16 @@ GridView {
     ScrollBar.vertical: ScrollBar {}
     model: results
 
-    Component.onCompleted: TmdbClient.get("search/multi", { query: query, include_adult: "false" }, 24, (data, error) => {
+    // Movies or Series search just their kind ("movie" or "tv"); "" searches both. genre: a TMDB genre id to keep, 0 for
+    // any (TMDB's search can't filter by genre, so its results are narrowed here).
+    property string mediaType: ""
+    property int genre: 0
+    Component.onCompleted: TmdbClient.get(mediaType ? "search/" + mediaType : "search/multi", { query: query, include_adult: "false" }, 24, (data, error) => {
         page.loading = false
         if (!data) { page.error = error; return }
-        page.results = (data.results ?? []).filter((r) => r.media_type === "movie" || r.media_type === "tv")
+        page.results = (data.results ?? [])
+            .map((r) => page.mediaType ? Object.assign({ media_type: page.mediaType }, r) : r) // typed searches leave it out
+            .filter((r) => (r.media_type === "movie" || r.media_type === "tv") && (!page.genre || (r.genre_ids ?? []).includes(page.genre)))
     })
 
     header: Item {

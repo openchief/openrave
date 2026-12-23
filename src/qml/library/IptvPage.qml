@@ -3,13 +3,14 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import OpenRave
 
-// IPTV: iptv-org's channels by country (IptvClient), with search and a category. A channel with streams opens a list
+// IPTV: iptv-org's channels by country (IptvClient), narrowed by the header's search and category (LibraryView). A channel with streams opens a list
 // of them to pick from; the pick plays in the main player. Each row on screen has its streams checked (IptvClient.check):
 // the dot is green when one works, amber when none does but they're marked geo-blocked or not 24/7, red when they're
 // all dead or there are none, and grey until checked.
 Item {
     id: page
     readonly property bool hasHero: false
+    readonly property bool channelList: true // LibraryView: the header's search and category narrow this list in place
     property real sidePadding: 48
     property real topInset: 72
     signal playChannel(string channelId, int stream) // stream: its index in iptv-org's list
@@ -29,29 +30,6 @@ Item {
         spacing: 12
         visible: IptvClient.status === "ready"
 
-        RowLayout {
-            Layout.fillWidth: true
-            Layout.maximumWidth: 960
-            Layout.alignment: Qt.AlignHCenter
-            spacing: 16
-            UnderlineField {
-                id: search
-                Layout.fillWidth: true
-                placeholderText: qsTr("Search channels or countries")
-                Accessible.name: qsTr("Search channels")
-                onTextChanged: searchDelay.restart()
-                Timer { id: searchDelay; interval: 250; onTriggered: IptvClient.search = search.text }
-            }
-            ComboBox {
-                id: categoryBox
-                Layout.preferredWidth: 220
-                model: [{ id: "", name: qsTr("All categories") }].concat(IptvClient.categories)
-                textRole: "name"
-                valueRole: "id"
-                Accessible.name: qsTr("Category")
-                onActivated: IptvClient.category = currentValue
-            }
-        }
         Label {
             Layout.fillWidth: true
             Layout.maximumWidth: 960

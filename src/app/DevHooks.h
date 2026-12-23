@@ -12,6 +12,7 @@
 // OPENRAVE_OPEN_VIDEO=<link>    open a web video link in the room's player (MpvPlayer::loadVideo), like OPENRAVE_OPEN
 // OPENRAVE_OPEN_LINK=<link>     open a link the way the link field does (SyncController::openVideo): extensions' sources
 // OPENRAVE_SECTION=<name>       start on that nav section (discover, movies, series, iptv, available, requests)
+// OPENRAVE_CATEGORY=<id>        and pick that category there (a TMDB genre id, or an iptv-org category like news)
 // OPENRAVE_TITLE=movie/<id>     open that title page in the library (tv/<id> for a series)
 // OPENRAVE_SCROLL=<s>[:<px>]    then scroll that title page down (400 px by default), that long after start
 // OPENRAVE_TRAILER=<video id>  open the trailer player on it (TrailerPlayer.qml), once the first frame is drawn
@@ -61,6 +62,8 @@ inline void run(QQmlApplicationEngine &engine)
 
     if (const QString section = env("OPENRAVE_SECTION"); !section.isEmpty())
         root->setProperty("section", section);
+    if (const QString category = env("OPENRAVE_CATEGORY"); !category.isEmpty()) // for the section above
+        root->setProperty("categories", QVariantMap{{root->property("section").toString(), category}});
 
     if (const QString title = env("OPENRAVE_TITLE"); !title.isEmpty()) {
         QObject *library = root->findChild<QObject *>(QStringLiteral("library"));

@@ -35,6 +35,9 @@ ApplicationWindow {
     // The library is the main view. The player is full size while showPlayer; otherwise, once a video is open, it
     // keeps playing in a small window over the library (until closed; the theatre button brings it back).
     property string section: "discover"
+    // The header's category, per section ({ movies: "28", iptv: "news" }): a section keeps its own for this run.
+    property var categories: ({})
+    function setCategory(id) { const c = Object.assign({}, categories); c[section] = id; categories = c }
     property bool showPlayer: false
     property bool miniClosed: false
     property point miniPos: Qt.point(-1, -1) // where the small player was dragged; (-1, -1) is the bottom right
@@ -186,6 +189,7 @@ ApplicationWindow {
                     visible: Features.library && window.playerMode !== "full" && !window.showSettings
                     section: window.section
                     searchText: searchField.text
+                    category: window.categories[window.section] ?? ""
                     hasKey: Features.library && settings.tmdbKey !== ""
                     sidePadding: 2 * window.margin
                     topInset: window.headerHeight
@@ -367,8 +371,9 @@ ApplicationWindow {
                     delegate: AbstractButton {
                         id: tab
                         required property var modelData
+                        // Still this section while searching IPTV: there the search narrows the list in place.
                         readonly property bool current: window.section === modelData[0] && window.playerMode !== "full"
-                                                        && !window.showSettings && searchField.text.trim() === ""
+                                                        && !window.showSettings && (searchField.text.trim() === "" || modelData[0] === "iptv")
                         text: modelData[1]
                         hoverEnabled: true
                         topPadding: 8
@@ -400,6 +405,93 @@ ApplicationWindow {
                 color: Theme.gray300
             }
 
+            // The category, on sections that have them (LibraryView.categoryChoices): genres on Movies and Series, iptv-org's
+            // categories on IPTV. A pill showing the choice; the menu lists them all.
+            AbstractButton {
+                id: categoryButton
+                readonly property var choices: library.categoryChoices
+                readonly property string current: window.categories[window.section] ?? ""
+                visible: Features.library && !window.headerInDock && choices.length > 0
+                hoverEnabled: true
+                leftPadding: 14
+                rightPadding: 10
+                topPadding: 8
+                bottomPadding: 8
+                text: choices.find((c) => c.id === current)?.name ?? qsTr("All categories")
+                Accessible.name: qsTr("Category: %1").arg(text)
+                background: Rectangle {
+                    radius: height / 2
+                    // Mostly see-through (78%) even when a category is picked: the header stays light over the hero.
+                    color: categoryButton.current !== "" ? Qt.rgba(Theme.control.r, Theme.control.g, Theme.control.b, 0.22)
+                         : categoryButton.hovered || categoryMenu.visible ? Qt.rgba(1, 1, 1, 0.08) : "transparent"
+                    border.width: 1
+                    border.color: Theme.divider
+                }
+                contentItem: RowLayout {
+                    spacing: 6
+                    Label {
+                        text: categoryButton.text
+                        color: categoryButton.current !== "" || categoryButton.hovered ? Theme.textPrimary : Theme.gray300
+                        font.weight: Font.DemiBold
+                        elide: Text.ElideRight
+                        Layout.maximumWidth: 180
+                    }
+                    IconImage {
+                        source: "../assets/icons/caret-right.svg"
+                        sourceSize: Qt.size(14, 14)
+                        rotation: 90
+                        color: Theme.gray300
+                    }
+                }
+                onClicked: categoryMenu.visible ? categoryMenu.close() : categoryMenu.open()
+
+                Popup {
+                    id: categoryMenu
+                    y: parent.height + 8
+                    x: parent.width - width
+                    width: 240
+                    height: Math.min(list.contentHeight + 12, window.height * 0.6)
+                    padding: 6
+                    background: Rectangle { color: Theme.surface; radius: Theme.radiusTile; border.width: 1; border.color: Theme.divider }
+                    contentItem: ListView {
+                        id: list
+                        clip: true
+                        boundsBehavior: Flickable.StopAtBounds
+                        ScrollBar.vertical: ScrollBar {}
+                        model: [{ id: "", name: qsTr("All categories") }].concat(categoryButton.choices)
+                        delegate: ItemDelegate {
+                            id: choice
+                            required property var modelData
+                            width: ListView.view.width
+                            leftPadding: 12
+                            rightPadding: 12
+                            contentItem: RowLayout {
+                                spacing: 10
+                                IconImage {
+                                    source: "../assets/icons/check.svg"
+                                    sourceSize: Qt.size(16, 16)
+                                    color: Theme.accent
+                                    opacity: choice.modelData.id === categoryButton.current ? 1 : 0
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: choice.modelData.name
+                                    color: Theme.textPrimary
+                                    elide: Text.ElideRight
+                                }
+                            }
+                            background: Rectangle { radius: Theme.radiusButton; color: choice.hovered ? Theme.controlHover : "transparent" }
+                            onClicked: {
+                                window.setCategory(choice.modelData.id)
+                                window.showPlayer = false
+                                window.showSettings = false
+                                categoryMenu.close()
+                            }
+                        }
+                    }
+                }
+            }
+
             UnderlineField {
                 id: searchField
                 visible: Features.library && !window.headerInDock
@@ -407,7 +499,10 @@ ApplicationWindow {
                 Layout.minimumWidth: 120
                 Layout.fillWidth: false
                 leftPadding: 28
-                placeholderText: qsTr("Search movies and series")
+                placeholderText: window.section === "movies" ? qsTr("Search movies")
+                               : window.section === "series" ? qsTr("Search series")
+                               : window.section === "iptv" ? qsTr("Search channels or countries")
+                               : qsTr("Search movies and series")
                 Accessible.name: qsTr("Search")
                 onTextEdited: { window.showPlayer = false; window.showSettings = false }
                 IconImage {
