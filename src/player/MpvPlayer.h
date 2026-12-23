@@ -195,6 +195,7 @@ private:
     QString m_aspect;
     QString m_crop;
     bool m_fill = false;
+    QByteArray m_bars; // while filling: the crop that removes black bars inside the picture, "" if none found
     qint64 m_videoWidth = 0; // the video's size in pixels, for the crop rectangle
     qint64 m_videoHeight = 0;
     QPointer<QProcess> m_resolver; // loadVideo's lookup while it runs

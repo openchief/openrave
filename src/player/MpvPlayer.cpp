@@ -30,7 +30,7 @@ struct MpvLink {
 
 namespace {
 
-enum Observed : uint64_t { Pause = 1, TimePos, Duration, PausedForCache, Volume, Mute, TrackList, Width, Height };
+enum Observed : uint64_t { Pause = 1, TimePos, Duration, PausedForCache, Volume, Mute, TrackList, Width, Height, Bars };
 
 QVariant fromNode(const mpv_node &n)
 {
@@ -167,6 +167,7 @@ MpvPlayer::MpvPlayer(QQuickItem *parent)
     mpv_observe_property(mpv, TrackList, "track-list", MPV_FORMAT_NODE);
     mpv_observe_property(mpv, Width, "width", MPV_FORMAT_INT64);
     mpv_observe_property(mpv, Height, "height", MPV_FORMAT_INT64);
+    mpv_observe_property(mpv, Bars, "vf-metadata/bars", MPV_FORMAT_NODE); // what cropdetect finds while we fill
     // Called from mpv's thread: drain the event queue on ours.
     mpv_set_wakeup_callback(mpv, [](void *p) {
         auto *link = static_cast<MpvLink *>(p);
@@ -627,6 +628,16 @@ void MpvPlayer::setFill(bool fill)
         return;
     m_fill = fill;
     setString("panscan", fill ? QByteArrayLiteral("1.0") : QByteArrayLiteral("0.0"));
+    // Panscan fills by the frame's shape, but many trailers carry the film's black bars inside a 16:9 frame: find
+    // them (cropdetect only measures; Bars below decides) so the picture, not the bars, fills the item.
+    // A software filter can't read frames left on the GPU, so filling decodes in copy mode (still in hardware).
+    setString("hwdec", fill ? QByteArrayLiteral("auto-copy-safe") : QByteArrayLiteral("auto-safe"));
+    if (fill)
+        command({"vf", "add", "@bars:cropdetect=limit=24:round=2:reset=0"});
+    else
+        command({"vf", "remove", "@bars"});
+    m_bars.clear();
+    applyCrop();
     emit fillChanged();
 }
 
@@ -653,6 +664,8 @@ void MpvPlayer::applyCrop()
         const qint64 ch = shape > double(w) / h ? qRound64(w / shape) : h; // narrower: trim the sides
         rect = QByteArray::number(cw) + 'x' + QByteArray::number(ch) + '+' + QByteArray::number((w - cw) / 2) + '+'
                + QByteArray::number((h - ch) / 2);
+    } else if (m_fill) {
+        rect = m_bars; // no crop asked for: just the bars filling found, if any
     }
     setString("video-crop", rect);
 }
@@ -713,6 +726,20 @@ void MpvPlayer::onEvents()
                 (e->reply_userdata == Width ? m_videoWidth : m_videoHeight) = has ? *static_cast<int64_t *>(p->data) : 0;
                 if (!m_crop.isEmpty())
                     applyCrop(); // a new video, or its size changed
+            } else if (e->reply_userdata == Bars) {
+                // cropdetect's box so far (reset=0: it only grows). Taken only as bars across the whole width at top
+                // and bottom, so a dark opening frame (a tiny box) or a picture with no bars never zooms in.
+                const QVariantMap m = has ? fromNode(*static_cast<mpv_node *>(p->data)).toMap() : QVariantMap();
+                const qint64 bw = m.value("lavfi.cropdetect.w").toLongLong(), bh = m.value("lavfi.cropdetect.h").toLongLong();
+                const qint64 by = m.value("lavfi.cropdetect.y").toLongLong();
+                const qint64 w = m_videoWidth, h = m_videoHeight;
+                QByteArray bars;
+                if (m_fill && w > 0 && h > 0 && bw * 10 >= w * 9 && bh * 2 >= h && bh <= h - 8)
+                    bars = QByteArray::number(w) + 'x' + QByteArray::number(bh) + "+0+" + QByteArray::number(by);
+                if (bars != m_bars) {
+                    m_bars = bars;
+                    applyCrop();
+                }
             } else if (e->reply_userdata == TrackList) {
                 m_tracks.clear();
                 const QVariantList all = has ? fromNode(*static_cast<mpv_node *>(p->data)).toList() : QVariantList();
