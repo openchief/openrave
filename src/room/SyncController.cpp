@@ -240,6 +240,20 @@ void SyncController::openVideo(const QString &linkOrId)
     // Not one for the built-in lookup: maybe an extension's source plays it, just here (never shared with the room).
     if ((id.isEmpty() || !m_webVideo) && m_player->loadFromExtension(linkOrId))
         return;
+    // Else a direct link to a stream or file (an IPTV source, say): the player opens it itself, just here too.
+    if (const QUrl url(linkOrId.trimmed()); id.isEmpty() && (url.scheme() == QLatin1String("http") || url.scheme() == QLatin1String("https"))
+                                            && !url.host().isEmpty()) {
+        const QString path = url.path().toLower();
+        // shortcut: live judged by the extension (HLS playlists and TS are nearly always live TV); a VOD .m3u8 gets no seek bar
+        const bool live = path.endsWith(QLatin1String(".m3u8")) || path.endsWith(QLatin1String(".m3u")) || path.endsWith(QLatin1String(".ts"));
+        m_player->loadChannelStream(url.toString(), {}, {}, url.fileName().isEmpty() ? url.host() : url.host() + QStringLiteral(" · ") + url.fileName(), live);
+        // It opens paused (as a channel does): play once it's open, or give up if it fails or something else opens first.
+        auto *once = new QObject(this);
+        connect(m_player, &MpvPlayer::loadedChanged, once, [this, once] { if (m_player->loaded()) { play(); delete once; } });
+        connect(m_player, &MpvPlayer::errorChanged, once, [this, once] { if (!m_player->error().isEmpty()) delete once; });
+        connect(m_player, &MpvPlayer::openingChanged, once, [this, once] { if (!m_player->opening() && !m_player->loaded()) delete once; });
+        return;
+    }
     if (!id.isEmpty() && inRoom() && !leading() && canControl())
         m_bridge->controlVideo(id); // comes back with the host's state, which opens it here too
     else

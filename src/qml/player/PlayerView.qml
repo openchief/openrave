@@ -12,11 +12,13 @@ FocusScope {
     property bool webVideo: false // Settings: video links (and the host's web videos) at all
     property bool fullscreen: false
     property bool roomOpen: false
+    property bool shown: true // false while the window hides the player (it stays loaded, at opacity 0)
     property bool mini: false // a small window over the library: just the picture, the window handles the clicks
     readonly property alias loaded: player.loaded
     readonly property alias film: player // for the window: muting the film under a trailer
     signal toggleFullscreen()
     signal toggleRoom()
+    signal leave() // back to the library (a channel picked there that wouldn't play)
     // The window's header shows over the video only while the controls do.
     readonly property bool chromeVisible: controlsShown || !player.loaded
     property bool controlsShown: true
@@ -34,16 +36,21 @@ FocusScope {
         hideTimer.restart()
     }
     function togglePlay() { sync.playing ? sync.pause() : sync.play() }
-    // An IPTV channel (IptvPage): for the room when we may (SyncController.openChannel), then played the way the play
-    // button would.
+    // An IPTV channel (IptvScreen): for the room when we may (SyncController.openChannel), then played the way the play
+    // button would. If it won't play, closing the error goes back to the channels.
     property bool playWhenOpen: false
+    property bool channelPicked: false
     function playChannel(channelId, stream) {
         playWhenOpen = true
+        channelPicked = true
         sync.openChannel(channelId, stream)
     }
     Connections {
         target: player
-        function onLoadedChanged() { if (player.loaded && view.playWhenOpen) { view.playWhenOpen = false; sync.play() } }
+        function onLoadedChanged() {
+            if (player.loaded) view.channelPicked = false
+            if (player.loaded && view.playWhenOpen) { view.playWhenOpen = false; sync.play() }
+        }
         function onErrorChanged() { if (player.error !== "") view.playWhenOpen = false }
     }
     // Live TV (IPTV) and other streams with no length: no seek bar or skipping, a LIVE mark instead.
@@ -117,19 +124,25 @@ FocusScope {
             spacing: 20
             Label {
                 Layout.fillWidth: true
-                visible: openDialog.inRoom
-                text: !view.webVideo ? qsTr("A file opens just for you: everyone in the room needs their own copy.")
+                // What the host plays, if we're in a room and haven't opened it; else what opening here does.
+                text: sync.hostChannel !== "" && !player.loaded && !Features.iptv ? qsTr("The host is watching %1, an IPTV channel. This build doesn't have IPTV.").arg(sync.hostFile)
+                      : sync.hostChannel !== "" && !player.loaded ? qsTr("The host is watching %1.").arg(sync.hostFile)
+                      : sync.hostVideo !== "" && !player.loaded && !view.webVideo ? qsTr("The host is playing %1, a web video. Turn on Web videos in Settings to watch along.").arg(sync.hostFile)
+                      : sync.hostVideo !== "" && !player.loaded ? qsTr("The host is playing %1.").arg(sync.hostFile)
+                      : sync.hostFile !== "" && !player.loaded ? qsTr("The host is playing %1 (%2). Open your copy to watch along.").arg(sync.hostFile).arg(view.size(sync.hostFileSize))
+                      : !openDialog.inRoom ? qsTr("A video from this computer, or a link to a video or stream.")
+                      : !view.webVideo ? qsTr("A file or stream link opens just for you: everyone in the room needs their own copy.")
                       : view.bridge.freePlay && !view.bridge.isHost ? qsTr("Everyone plays at their own pace here, so this opens just for you.")
-                      : sync.canControl ? qsTr("A link changes the video for everyone in the room. A file opens just for you: everyone needs their own copy.")
+                      : sync.canControl ? qsTr("A web video link changes the video for everyone in the room. A file or stream link opens just for you.")
                       : qsTr("The host chooses what the room watches, so this opens just for you.")
                 color: Theme.textSecondary
                 wrapMode: Text.Wrap
+                textFormat: Text.PlainText // the file name comes from the host
             }
             OpenVideoForm {
                 id: form
                 Layout.fillWidth: true
                 busy: player.opening
-                linkEnabled: view.webVideo || Extensions.hasSources
                 onChooseFile: { openDialog.close(); fileDialog.open() }
                 onOpenLink: (text) => { openDialog.close(); sync.openVideo(text) }
             }
@@ -186,60 +199,65 @@ FocusScope {
         visible: player.opening
     }
 
-    // No file yet: say what to do, and what the host is playing if we're in a room.
-    ColumnLayout {
-        visible: !player.loaded && !view.mini && !player.opening
+    // No file yet: the Open a video dialog opens by itself; dismissed, this brings it back.
+    FlatButton {
         anchors.centerIn: parent
-        width: Math.min(parent.width - 48, 440)
-        spacing: 12
-        Label {
-            Layout.fillWidth: true
-            text: Features.rooms ? qsTr("Watch together") : qsTr("Nothing playing yet")
-            color: Theme.textPrimary
-            font.pixelSize: Theme.fontDisplay
-            font.weight: Font.DemiBold
-            horizontalAlignment: Text.AlignHCenter
+        visible: !player.loaded && !view.mini && !player.opening && !openDialog.visible && !errorDialog.visible
+        accent: true
+        text: qsTr("Open a video")
+        onClicked: openDialog.open()
+    }
+    readonly property bool empty: shown && !mini && !player.loaded && !player.opening && player.error === ""
+    onEmptyChanged: if (empty && !errorDialog.visible) openDialog.open()
+    onMiniChanged: if (mini) openDialog.close() // left the full player: the dialog goes with it
+    onShownChanged: if (!shown) { openDialog.close(); errorDialog.close() }
+    Component.onCompleted: if (empty) Qt.callLater(openDialog.open)
+
+    // Something couldn't be opened: say so in a dialog, not over the picture (the last video may still be playing).
+    ThemedDialog {
+        id: errorDialog
+        width: Math.min(440, view.width - 32)
+        title: qsTr("Couldn't play this")
+        // Closed for good (not on to another video): a channel picked on the IPTV screen goes back there.
+        onClosed: if (view.channelPicked && !openDialog.visible) { view.channelPicked = false; view.leave() }
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 20
+            Label {
+                Layout.fillWidth: true
+                text: player.error
+                color: Theme.textSecondary
+                wrapMode: Text.Wrap
+                textFormat: Text.PlainText
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                spacing: 12
+                FlatButton { // a web video we couldn't play: watch it on the site instead
+                    visible: player.errorPage.toString() !== ""
+                    text: qsTr("Open on the site")
+                    onClicked: { errorDialog.close(); Qt.openUrlExternally(player.errorPage) }
+                }
+                FlatButton {
+                    text: qsTr("Open another video")
+                    onClicked: { errorDialog.close(); openDialog.open() }
+                }
+                FlatButton {
+                    objectName: "errorClose" // DevHooks: OPENRAVE_STEPS click=errorClose
+                    accent: true
+                    text: qsTr("Close")
+                    onClicked: errorDialog.close()
+                }
+            }
         }
-        Label {
-            Layout.fillWidth: true
-            text: player.opening ? qsTr("Opening the video…")
-                  : sync.hostChannel !== "" && !Features.iptv ? qsTr("The host is watching %1, an IPTV channel. This build doesn't have IPTV.").arg(sync.hostFile)
-                  : sync.hostChannel !== "" ? qsTr("The host is watching %1.").arg(sync.hostFile)
-                  : sync.hostVideo !== "" && !view.webVideo ? qsTr("The host is playing %1, a web video. Turn on Web videos in Settings to watch along.").arg(sync.hostFile)
-                  : sync.hostVideo !== "" ? qsTr("The host is playing %1.").arg(sync.hostFile)
-                  : sync.hostFile !== ""
-                    ? qsTr("The host is playing %1 (%2). Open your copy to watch along.").arg(sync.hostFile).arg(view.size(sync.hostFileSize))
-                    : view.webVideo && Features.rooms ? qsTr("Open a video from this computer, or paste a video link. In a room, everyone watches in step: a link opens for everyone, a file needs everyone's own copy.")
-                    : view.webVideo ? qsTr("Open a video from this computer, or paste a video link.")
-                    : Features.rooms ? qsTr("Open a video from this computer. In a room, everyone opens their own copy and playback stays in step.")
-                    : qsTr("Open a video from this computer.")
-            color: Theme.textTertiary
-            wrapMode: Text.Wrap
-            textFormat: Text.PlainText // the file name comes from the host
-            horizontalAlignment: Text.AlignHCenter
-        }
-        OpenVideoForm {
-            Layout.fillWidth: true
-            Layout.topMargin: 8
-            busy: player.opening
-            linkEnabled: view.webVideo || Extensions.hasSources
-            onChooseFile: fileDialog.open()
-            onOpenLink: (text) => sync.openVideo(text)
-        }
-        Label {
-            Layout.fillWidth: true
-            visible: player.error !== ""
-            text: player.error
-            color: Theme.danger
-            wrapMode: Text.Wrap
-            textFormat: Text.PlainText
-            horizontalAlignment: Text.AlignHCenter
-        }
-        FlatButton { // a web video we couldn't play: watch it on the site instead
-            Layout.alignment: Qt.AlignHCenter
-            visible: player.errorPage.toString() !== ""
-            text: qsTr("Open on the site")
-            onClicked: Qt.openUrlExternally(player.errorPage)
+    }
+    Connections {
+        target: player
+        function onErrorChanged() {
+            if (player.error === "") { errorDialog.close(); return }
+            if (!view.shown) return
+            openDialog.close()
+            errorDialog.open()
         }
     }
 
@@ -316,7 +334,6 @@ FocusScope {
                 Layout.leftMargin: 8
                 visible: text !== ""
                 text: player.opening ? qsTr("Opening the video…")
-                      : player.error !== "" ? player.error // e.g. a link that didn't open, while the last video plays on
                       : sync.waitingFor.length > 0 ? qsTr("Waiting for %1").arg(sync.waitingFor.join(", "))
                       : sync.hostFile !== "" && sync.hostFileSize !== player.fileSize
                         ? qsTr("Your file isn't the same size as the host's (%1, %2): it may be a different version.").arg(sync.hostFile).arg(view.size(sync.hostFileSize))

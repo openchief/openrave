@@ -40,7 +40,7 @@ ColumnLayout {
         UnderlineField {
             id: linkField
             Layout.fillWidth: true
-            placeholderText: qsTr("Paste a video link")
+            placeholderText: qsTr("Paste a video or stream link")
             Accessible.name: qsTr("Video link")
             inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoPredictiveText
             onAccepted: if (linkButton.enabled) linkButton.clicked()

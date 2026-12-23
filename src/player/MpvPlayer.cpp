@@ -341,18 +341,18 @@ void MpvPlayer::resolve(const QString &id, bool fresh)
     runLookup(BareRuntime::binary(dir), dir, args, true);
 }
 
-void MpvPlayer::loadChannelStream(const QString &url, const QString &referrer, const QString &userAgent, const QString &title)
+void MpvPlayer::loadChannelStream(const QString &url, const QString &referrer, const QString &userAgent, const QString &title, bool live)
 {
     const QUrl u(url);
     if (!(u.scheme() == QLatin1String("https") || u.scheme() == QLatin1String("http")) || u.host().isEmpty()) {
-        setError(tr("That channel's stream address can't be played."));
+        setError(live ? tr("That channel's stream address can't be played.") : tr("That isn't a video link."));
         return;
     }
     stopResolving(); // a web video still being looked up must not replace this channel when it arrives
     stopCurrent();
     setError({});
     m_pendingVideoId.clear(); // not a web video: nothing for the room to open by ID
-    setLive(true);
+    setLive(live);
     m_pendingChannel.clear();
     m_pendingName = title;
     m_pendingSize = 0;

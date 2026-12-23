@@ -251,12 +251,14 @@ ApplicationWindow {
                         objectName: "playerView" // DevHooks: OPENRAVE_PLAY_CHANNEL
                         anchors.fill: parent
                         mini: !playerFrame.full
+                        shown: window.playerMode !== "hidden"
                         bridge: p2p
                         webVideo: window.webVideo
                         fullscreen: window.fullscreen
                         roomOpen: window.roomOpen
                         onToggleFullscreen: window.fullscreen = !window.fullscreen
                         onToggleRoom: window.roomOpen = !window.roomOpen
+                        onLeave: window.showPlayer = false
                         onLoadedChanged: if (loaded) window.miniClosed = false // a new video shows again
                     }
 

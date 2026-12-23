@@ -104,8 +104,10 @@ public:
     Q_INVOKABLE void loadVideo(const QString &linkOrId);
     // A link a turned-on extension's source plays (Extensions.h): just here, never shared with a room. False if none.
     bool loadFromExtension(const QString &link);
-    // An IPTV channel's stream: http or https, with the referrer and user agent some hosts want.
-    Q_INVOKABLE void loadChannelStream(const QString &url, const QString &referrer, const QString &userAgent, const QString &title);
+    // An IPTV channel's stream: http or https, with the referrer and user agent some hosts want. live false: a pasted
+    // link that plays as an ordinary video (seek bar and all).
+    Q_INVOKABLE void loadChannelStream(const QString &url, const QString &referrer, const QString &userAgent, const QString &title,
+                                       bool live = true);
     // An IPTV channel by its iptv-org ID and stream index (IptvClient), loading the channel list first if need be. This
     // is what rooms share (SyncController): never the stream's address, which each member looks up for themselves.
     Q_INVOKABLE void loadChannel(const QString &channelId, int stream);

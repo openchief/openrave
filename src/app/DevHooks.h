@@ -260,6 +260,10 @@ inline void run(QQmlApplicationEngine &engine)
                             std::fflush(stdout);
                         });
                     });
+                } else if (what.startsWith(QLatin1String("open="))) { // as if pasted in the link field
+                    if (auto *sync = root->findChild<SyncController *>())
+                        sync->openVideo(arg);
+                    std::printf("step open %s\n", qPrintable(arg));
                 } else if (what.startsWith(QLatin1String("stream="))) { // switch the open channel's stream, as its menu does
                     auto *player = root->findChild<MpvPlayer *>();
                     if (QObject *view = root->findChild<QObject *>(QStringLiteral("playerView")); view && player)

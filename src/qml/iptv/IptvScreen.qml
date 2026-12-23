@@ -282,6 +282,7 @@ FocusScope {
 
     EmptyState {
         anchors.centerIn: parent
+        width: parent.width // its text wraps to this (centred alone it had no width, and the lines piled up)
         visible: IptvClient.status !== "ready" || (screen.searching ? screen.results.length === 0 : screen.rows.length === 0)
         title: IptvClient.status === "error" ? qsTr("Couldn't load the channels")
              : IptvClient.status !== "ready" ? qsTr("Loading channels…")
