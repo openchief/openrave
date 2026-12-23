@@ -34,6 +34,19 @@ FocusScope {
         hideTimer.restart()
     }
     function togglePlay() { sync.playing ? sync.pause() : sync.play() }
+    // An IPTV channel (IptvPage): opened, then played the way the play button would.
+    property bool playWhenOpen: false
+    function playChannel(url, referrer, userAgent, title) {
+        playWhenOpen = true
+        player.loadChannelStream(url, referrer, userAgent, title)
+    }
+    Connections {
+        target: player
+        function onLoadedChanged() { if (player.loaded && view.playWhenOpen) { view.playWhenOpen = false; sync.play() } }
+        function onErrorChanged() { if (player.error !== "") view.playWhenOpen = false }
+    }
+    // Live TV (IPTV) and other streams with no length: no seek bar or skipping, a LIVE mark instead.
+    readonly property bool live: player.loaded && (player.live || !(player.duration > 0))
     function skip(seconds) { sync.seek(Math.min(Math.max(0, player.position + seconds), player.duration)) }
     function tracksOf(type) { return player.tracks.filter((t) => t.type === type) }
 
@@ -287,12 +300,14 @@ FocusScope {
                     onClicked: view.togglePlay()
                 }
                 BarButton {
+                    visible: !view.live
                     enabled: sync.canControl
                     icon.source: "../../assets/icons/rewind.svg" // Phosphor "rewind"
                     tip: qsTr("Back 10 seconds (←)")
                     onClicked: view.skip(-10)
                 }
                 BarButton {
+                    visible: !view.live
                     enabled: sync.canControl
                     icon.source: "../../assets/icons/fast-forward.svg" // Phosphor "fast-forward"
                     tip: qsTr("Forward 10 seconds (→)")
@@ -305,7 +320,17 @@ FocusScope {
                     onClicked: sync.syncToHost()
                 }
 
+                RowLayout { // in place of the seek bar
+                    visible: view.live
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 8
+                    spacing: 6
+                    Rectangle { implicitWidth: 8; implicitHeight: 8; radius: 4; color: "#ff4d4d" }
+                    Label { text: qsTr("LIVE"); color: "white"; font.weight: Font.DemiBold; font.pixelSize: Theme.fontSmall }
+                    Item { Layout.fillWidth: true }
+                }
                 Label {
+                    visible: !view.live
                     Layout.leftMargin: 8
                     text: view.time(seekBar.pressed ? seekBar.value : player.position)
                     color: "white"
@@ -313,6 +338,7 @@ FocusScope {
                 }
                 SeekBar {
                     id: seekBar
+                    visible: !view.live
                     Layout.fillWidth: true
                     Layout.leftMargin: 8
                     Layout.rightMargin: 8
@@ -322,6 +348,7 @@ FocusScope {
                     onSeek: (seconds) => sync.seek(seconds)
                 }
                 Label {
+                    visible: !view.live
                     Layout.rightMargin: 4
                     text: "-" + view.time(player.duration - (seekBar.pressed ? seekBar.value : player.position))
                     color: Theme.gray300

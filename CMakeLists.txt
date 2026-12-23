@@ -57,9 +57,11 @@ qt_add_qml_module(openrave
         src/qml/components/SettingSwitch.qml
         src/qml/player/TrailerPlayer.qml
         src/qml/extensions/ExtensionLoader.qml
+        src/qml/library/IptvPage.qml
     SOURCES src/app/Features.h src/room/P2PBridge.h src/room/P2PBridge.cpp src/app/AppHome.h src/room/NodeKey.h src/app/BareRuntime.h src/player/VideoLink.h
         src/player/MpvPlayer.h src/player/MpvPlayer.cpp src/room/SyncController.h src/room/SyncController.cpp src/room/Drift.h src/app/DevHooks.h
         src/library/TmdbClient.h src/library/TmdbClient.cpp src/library/ArtworkProvider.h src/library/ArtworkProvider.cpp
+        src/library/IptvData.h src/library/IptvClient.h src/library/IptvClient.cpp
         src/extensions/ExtensionManifest.h src/extensions/Extensions.h src/extensions/Extensions.cpp
     RESOURCES src/assets/icons/door.svg src/assets/icons/gear.svg src/assets/icons/copy.svg src/assets/icons/check.svg
         src/assets/icons/user-switch.svg src/assets/icons/user-circle-minus.svg src/assets/icons/dots-three-vertical.svg src/assets/images/logo.svg src/assets/images/tmdb-logo.svg
@@ -226,6 +228,12 @@ if(NOT ANDROID AND NOT IOS)
     target_include_directories(videolink_test PRIVATE ${OPENRAVE_SRC_DIRS})
     target_link_libraries(videolink_test PRIVATE Qt6::Core)
     add_test(NAME videolink COMMAND videolink_test)
+
+    qt_add_executable(iptv_test tests/iptv_test.cpp)
+    set_target_properties(iptv_test PROPERTIES MACOSX_BUNDLE FALSE WIN32_EXECUTABLE FALSE)
+    target_include_directories(iptv_test PRIVATE ${OPENRAVE_SRC_DIRS})
+    target_link_libraries(iptv_test PRIVATE Qt6::Core)
+    add_test(NAME iptv COMMAND iptv_test)
 
     qt_add_executable(extensions_test tests/extensions_test.cpp)
     set_target_properties(extensions_test PROPERTIES MACOSX_BUNDLE FALSE WIN32_EXECUTABLE FALSE)

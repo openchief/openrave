@@ -210,6 +210,7 @@ void MpvPlayer::load(const QUrl &file)
     m_pendingName = info.fileName();
     m_pendingSize = info.size();
     m_pendingVideoId.clear();
+    setLive(false);
     setOpening(false);
     m_switching = false;
     if (!m_streams.isEmpty()) {
@@ -277,6 +278,7 @@ void MpvPlayer::loadVideo(const QString &linkOrId)
     stopResolving();
     setError({});
     m_pendingVideoId = id;
+    setLive(false);
     m_retried = false;
     setOpening(true);
     resolve(id, false);
@@ -310,6 +312,36 @@ void MpvPlayer::resolve(const QString &id, bool fresh)
     runLookup(BareRuntime::binary(dir), dir, args, true);
 }
 
+void MpvPlayer::loadChannelStream(const QString &url, const QString &referrer, const QString &userAgent, const QString &title)
+{
+    const QUrl u(url);
+    if (!(u.scheme() == QLatin1String("https") || u.scheme() == QLatin1String("http")) || u.host().isEmpty()) {
+        setError(tr("That channel's stream address can't be played."));
+        return;
+    }
+    stopResolving(); // a web video still being looked up must not replace this channel when it arrives
+    setError({});
+    m_pendingVideoId.clear(); // not a web video: nothing for the room to open by ID
+    setLive(true);
+    m_pendingName = title;
+    m_pendingSize = 0;
+    m_retried = false;
+    m_fromCache = false;
+    m_switching = false;
+    if (!m_streams.isEmpty()) {
+        m_streams.clear();
+        m_quality = 0;
+        emit qualitiesChanged();
+    }
+    m_position = 0;
+    emit positionChanged();
+    setPaused(true);
+    setOpening(true);
+    // Header values from iptv-org's data: no line breaks, so they can't add headers of their own.
+    const auto clean = [](const QString &s) { QString t = s; t.remove(QLatin1Char('\r')).remove(QLatin1Char('\n')); return t.left(500).toUtf8(); };
+    openStream(u.toEncoded(), {}, -1, clean(referrer), clean(userAgent));
+}
+
 bool MpvPlayer::loadFromExtension(const QString &link)
 {
     const Extensions::Source source = Extensions::instance()->sourceFor(QUrl(link.trimmed()));
@@ -318,6 +350,7 @@ bool MpvPlayer::loadFromExtension(const QString &link)
     stopResolving();
     setError({});
     m_pendingVideoId.clear(); // never a room's video: nothing to share
+    setLive(false);
     m_retried = false;
     setOpening(true);
     if (!AppHome::ensure() || !QDir().mkpath(source.stateDir))
@@ -407,15 +440,24 @@ void MpvPlayer::setQuality(int height)
 }
 
 // loadfile with named arguments, so the audio URL (commas and all) goes in as one option value, unparsed.
-void MpvPlayer::openStream(const QByteArray &video, const QByteArray &audio, double start)
+void MpvPlayer::openStream(const QByteArray &video, const QByteArray &audio, double start, const QByteArray &referrer,
+                           const QByteArray &userAgent)
 {
     loadExtensions();
-    QByteArray v = video, a = audio, at = QByteArray::number(start, 'f', 3);
+    QByteArray v = video, a = audio, at = QByteArray::number(start, 'f', 3), ref = referrer, ua = userAgent;
     char name[] = "name", urlKey[] = "url", flags[] = "flags", options[] = "options", audioFile[] = "audio-file";
-    char startKey[] = "start", loadfile[] = "loadfile", replace[] = "replace";
-    mpv_node optionValues[2]{};
-    char *optionKeys[2]{};
+    char startKey[] = "start", loadfile[] = "loadfile", replace[] = "replace", referrerKey[] = "referrer", uaKey[] = "user-agent";
+    mpv_node optionValues[4]{};
+    char *optionKeys[4]{};
     int count = 0;
+    // Just for this file (loadfile options): the next one goes back to mpv's own.
+    for (auto [key, value] : {std::pair<char *, QByteArray *>{referrerKey, &ref}, {uaKey, &ua}}) {
+        if (value->isEmpty())
+            continue;
+        optionKeys[count] = key;
+        optionValues[count].format = MPV_FORMAT_STRING;
+        optionValues[count++].u.string = value->data();
+    }
     if (!a.isEmpty()) {
         optionKeys[count] = audioFile;
         optionValues[count].format = MPV_FORMAT_STRING;

@@ -50,6 +50,8 @@ class MpvPlayer : public QQuickFramebufferObject
     // Keep the whole video once it's read, on disk in a temp folder (gone when the player is): a title page's background
     // trailer, so Watch trailer can play the same one from it instead of downloading it again. Set before opening.
     Q_PROPERTY(bool cacheWhole READ cacheWhole WRITE setCacheWhole)
+    // Opened as live TV (loadChannelStream): a live stream's length is only its rewind window, so it says nothing.
+    Q_PROPERTY(bool live READ live NOTIFY liveChanged)
 
 public:
     explicit MpvPlayer(QQuickItem *parent = nullptr);
@@ -84,6 +86,7 @@ public:
     bool fill() const { return m_fill; }
     void setFill(bool fill);
     bool cacheWhole() const { return m_cacheWhole; }
+    bool live() const { return m_live; }
     void setCacheWhole(bool on);
     void setVolume(double volume);
     void setMuted(bool muted);
@@ -98,11 +101,14 @@ public:
     Q_INVOKABLE void loadVideo(const QString &linkOrId);
     // A link a turned-on extension's source plays (Extensions.h): just here, never shared with a room. False if none.
     bool loadFromExtension(const QString &link);
+    // An IPTV channel's stream (IptvClient.streams): http or https, with the referrer and user agent some hosts want.
+    Q_INVOKABLE void loadChannelStream(const QString &url, const QString &referrer, const QString &userAgent, const QString &title);
     Q_INVOKABLE void setPaused(bool paused);
     Q_INVOKABLE void seek(double seconds);
     void setSpeed(double speed);
 
 signals:
+    void liveChanged();
     void loadedChanged();
     void pausedChanged();
     void positionChanged();
@@ -127,7 +133,8 @@ private:
     // whose answers can come from its cache and may say the site is blocking us.
     void runLookup(const QString &bare, const QString &workDir, const QStringList &args, bool builtIn);
     void setOpening(bool opening);
-    void openStream(const QByteArray &video, const QByteArray &audio, double start); // start < 0: from the beginning
+    void openStream(const QByteArray &video, const QByteArray &audio, double start, const QByteArray &referrer = {},
+                    const QByteArray &userAgent = {}); // start < 0: from the beginning
     void command(std::initializer_list<const char *> args);
     void loadExtensions(); // before each open: scripts newly allowed or turned on since the last one
     void setString(const char *name, const QByteArray &value); // set an mpv property without waiting for it
@@ -152,6 +159,8 @@ private:
     bool m_playbackExtensions = true;
     QSet<QString> m_loadedScripts; // mpv keeps every script it loaded for the player's life
     bool m_cacheWhole = false;
+    bool m_live = false;
+    void setLive(bool live) { if (live != m_live) { m_live = live; emit liveChanged(); } }
     bool m_retried = false; // and they failed once already, so it was asked again (fresh)
     QUrl m_errorPage;
     bool m_paused = true;

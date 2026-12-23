@@ -15,9 +15,11 @@
 // OPENRAVE_TITLE=movie/<id>     open that title page in the library (tv/<id> for a series)
 // OPENRAVE_SCROLL=<s>[:<px>]    then scroll that title page down (400 px by default), that long after start
 // OPENRAVE_TRAILER=<video id>  open the trailer player on it (TrailerPlayer.qml), once the first frame is drawn
+// OPENRAVE_PLAY_CHANNEL=<id>    play that IPTV channel's first stream once the channel list is in (with OPENRAVE_SECTION=iptv)
 // OPENRAVE_WATCH_TRAILER=<s>    press the open title page's Watch trailer that many seconds after start
 // OPENRAVE_TRACE=1              mute, and print "trace <epoch ms> <position> <paused>" every 250 ms to stderr
 
+#include "IptvClient.h"
 #include "MpvPlayer.h"
 #include "P2PBridge.h"
 #include "SyncController.h"
@@ -72,6 +74,25 @@ inline void run(QQmlApplicationEngine &engine)
                 if (QObject *page = library->findChild<QObject *>(QStringLiteral("titlePage")))
                     page->setProperty("contentY", page->property("contentY").toDouble() + (px > 0 ? px : 400));
             });
+    }
+
+    if (const QString channel = env("OPENRAVE_PLAY_CHANNEL"); !channel.isEmpty()) {
+        auto *poll = new QTimer(root);
+        QObject::connect(poll, &QTimer::timeout, root, [root, channel, poll] {
+            if (IptvClient::instance()->status() != QLatin1String("ready"))
+                return;
+            poll->deleteLater();
+            const QVariantList streams = IptvClient::instance()->streams(channel);
+            QObject *view = root->findChild<QObject *>(QStringLiteral("playerView"));
+            if (streams.isEmpty() || !view) {
+                qWarning("OPENRAVE_PLAY_CHANNEL: no stream for %s", qPrintable(channel));
+                return;
+            }
+            const QVariantMap s = streams.first().toMap();
+            QMetaObject::invokeMethod(view, "playChannel", s.value("url"), s.value("referrer"), s.value("userAgent"), QVariant(channel));
+            root->setProperty("showPlayer", true);
+        });
+        poll->start(250);
     }
 
     if (const QString after = env("OPENRAVE_WATCH_TRAILER"); !after.isEmpty()) {

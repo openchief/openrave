@@ -191,6 +191,11 @@ ApplicationWindow {
                     topInset: window.headerHeight
                     onOpenSettings: window.showSettings = true
                     onPlayTrailer: (videoId, title, player) => trailer.play(videoId, title, player)
+                    onPlayStream: (url, referrer, userAgent, title) => {
+                        playerView.playChannel(url, referrer, userAgent, title)
+                        window.showSettings = false
+                        window.showPlayer = true
+                    }
                     backgroundTrailers: window.backgroundTrailers
                     webVideo: window.webVideo
                 }
@@ -232,6 +237,7 @@ ApplicationWindow {
 
                     PlayerView {
                         id: playerView
+                        objectName: "playerView" // DevHooks: OPENRAVE_PLAY_CHANNEL
                         anchors.fill: parent
                         mini: !playerFrame.full
                         bridge: p2p

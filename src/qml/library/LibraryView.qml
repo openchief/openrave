@@ -14,6 +14,7 @@ Item {
     property real topInset: 72 // the header's height
     signal openSettings()
     signal playTrailer(string videoId, string title, var player)
+    signal playStream(string url, string referrer, string userAgent, string title) // an IPTV channel (IptvPage)
     property bool backgroundTrailers: true // Settings: trailers behind title pages' backdrops
     property bool webVideo: false // Settings: video links and trailers at all
 
@@ -92,9 +93,7 @@ Item {
                       [10759, qsTr("Action and adventure")], [9648, qsTr("Mystery")], [99, qsTr("Documentary")]].map(([id, title]) => ({
                 title: title, path: "discover/tv", mediaType: "tv",
                 query: { with_genres: id, sort_by: "popularity.desc" } }))) } },
-        iptv: { component: messagePage, noKey: true, props: { // not TMDB: shown with or without a key
-            title: qsTr("IPTV isn't available yet"),
-            text: qsTr("Live TV channels from your own IPTV playlists are coming next, to watch alone or together in a room.") } },
+        iptv: { component: iptvPage, noKey: true, props: {} }, // not TMDB: shown with or without a key
         available: { component: messagePage, props: {
             title: qsTr("Nothing available yet"),
             text: qsTr("Movies and episodes you link to files on this computer show up here, ready to play or watch together.") } },
@@ -142,6 +141,14 @@ Item {
                 ext: parent.ext
                 file: parent.ext.ui.section
             }
+        }
+    }
+    Component {
+        id: iptvPage
+        IptvPage {
+            sidePadding: library.sidePadding
+            topInset: library.topInset
+            onPlayStream: (stream, title) => library.playStream(stream.url, stream.referrer, stream.userAgent, title)
         }
     }
     Component {

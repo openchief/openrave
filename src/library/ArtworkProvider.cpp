@@ -1,6 +1,7 @@
 #include "ArtworkProvider.h"
 
 #include "AppHome.h"
+#include "IptvClient.h"
 
 #include <QDir>
 #include <QFile>
@@ -53,6 +54,18 @@ QQuickImageResponse *ArtworkProvider::requestImageResponse(const QString &id, co
 {
     auto *response = new ArtResponse;
 
+    // IPTV channel logos (IptvClient): iptv/<channel id>, from whatever host iptv-org lists, saved by the channel id.
+    static const QRegularExpression iptv(QStringLiteral("^iptv/([A-Za-z0-9][A-Za-z0-9_.-]{0,99})$"));
+    if (const auto m = iptv.match(id); m.hasMatch()) {
+        const QString url = IptvClient::instance()->logoUrl(m.captured(1));
+        if (url.isEmpty()) {
+            response->finish({}, QStringLiteral("no logo"));
+            return response;
+        }
+        fetch(response, AppHome::metadataDir() + QStringLiteral("/iptv"), m.captured(1), QUrl(url), requestedSize);
+        return response;
+    }
+
     // The id becomes a file name: TMDB paths only (letters and digits), known kinds and sizes, never "..".
     static const QRegularExpression valid(QStringLiteral("^(title|person|still)/(w[0-9]{2,4}|h[0-9]{2,4}|original)/([A-Za-z0-9]+\\.(jpg|png|svg))$"));
     const auto m = valid.match(id);
@@ -65,10 +78,17 @@ QQuickImageResponse *ArtworkProvider::requestImageResponse(const QString &id, co
         {QStringLiteral("person"), QStringLiteral("people")},
         {QStringLiteral("still"), QStringLiteral("stills")},
     };
-    const QString dir = AppHome::metadataDir() + QLatin1Char('/') + folders.value(m.captured(1));
-    const QString file = dir + QLatin1Char('/') + m.captured(2) + QLatin1Char('_') + m.captured(3);
-    const QUrl url(QStringLiteral("https://image.tmdb.org/t/p/%1/%2").arg(m.captured(2), m.captured(3)));
+    fetch(response, AppHome::metadataDir() + QLatin1Char('/') + folders.value(m.captured(1)),
+          m.captured(2) + QLatin1Char('_') + m.captured(3),
+          QUrl(QStringLiteral("https://image.tmdb.org/t/p/%1/%2").arg(m.captured(2), m.captured(3))), requestedSize);
+    return response;
+}
 
+// From <dir>/<name> if it's there, else downloaded from url and saved there (only if it's a real picture).
+void ArtworkProvider::fetch(QQuickImageResponse *r, const QString &dir, const QString &name, const QUrl &url, const QSize &requestedSize)
+{
+    auto *response = static_cast<ArtResponse *>(r);
+    const QString file = dir + QLatin1Char('/') + name;
     QThreadPool::globalInstance()->start([this, response, file, dir, url, requestedSize] {
         QFile cached(file);
         if (cached.open(QIODevice::ReadOnly)) {
@@ -99,5 +119,4 @@ QQuickImageResponse *ArtworkProvider::requestImageResponse(const QString &id, co
             });
         }, Qt::QueuedConnection);
     });
-    return response;
 }
