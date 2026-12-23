@@ -21,6 +21,9 @@ What you leave out isn't in the app at all.
 
 - Plays nearly any format through libmpv, inside the window, with the controls over the picture: ±10 s, speed,
   audio and subtitle tracks (or load a subtitle file), aspect ratio and crop (as in VLC), volume and full screen.
+- Open a file from this computer, or paste a direct link to a stream or video file (`http(s)://…`, e.g. an IPTV
+  source's `.m3u8`): it plays just for you, also in a room. Links ending in `.m3u8`, `.m3u` or `.ts` play as live TV;
+  others as an ordinary video. Anything that can't be played says why in a dialog.
 - Keys: <kbd>Space</kbd> play/pause, <kbd>←</kbd>/<kbd>→</kbd> 10 s, <kbd>↑</kbd>/<kbd>↓</kbd> volume,
   <kbd>M</kbd> mute, <kbd>F</kbd> or double-click full screen.
 
@@ -47,6 +50,10 @@ What you leave out isn't in the app at all.
 - Browse movies and series with information and artwork from [TMDB](https://www.themoviedb.org) (bring your own API
   key, in Settings): a trending hero, rows to scroll, title pages with cast, seasons and episodes, and a film's whole
   collection. Without it the app opens straight to the player and never contacts TMDB.
+- **Favourites:** star a movie or series on its page, or a channel (the ☆ on its tile, <kbd>F</kbd>, or the ☆ in the
+  player's bar while it plays); the ☆ in the header opens them, with a hero of the latest and rows of Movies, Series
+  and Channels. A starred channel gets the backdrop of a TMDB series with exactly its name, if there is one, else its
+  logo's colour. Kept on this computer, so the page also opens offline and without a TMDB key.
 - IPTV, Available and Requests are sections of their own, each its own feature.
 
 ### Live TV (`iptv`, a library section)
@@ -174,7 +181,7 @@ local server through a stand-in for the lookup (`tests/fake_resolve.mjs`), so th
 ## Where data is stored
 
 Everything OpenRave saves lives in `~/.openrave` (override with `OPENRAVE_HOME`), readable only by you:
-`config.ini` for settings (and which extensions are on), `node_priv_key.json` for your identity (keep it private;
+`config.ini` for settings (and which extensions are on), `favorites.json` for your favourites (only with `library`), `node_priv_key.json` for your identity (keep it private;
 deleting it makes you a new person to every room; only with rooms), `metadata/` for TMDB artwork, `video/` for recent
 web-video lookups and their session (only once web videos are on), `iptv/` for the channel list and recent stream
 checks (only with `iptv`), `extensions/` for your extensions and
@@ -187,7 +194,7 @@ checks (only with `iptv`), `extensions/` for your extensions and
 | `src/app/` | `main.cpp`, `AppHome` (data folder), `Features` (build features), `BareRuntime` (finding Bare), `DevHooks` (test hooks) |
 | `src/player/` | `MpvPlayer` (libmpv in QML, web-video lookups), `VideoLink` (video IDs from links) |
 | `src/room/` | `P2PBridge` (runs the P2P core), `SyncController` + `Drift` (watching in step), `NodeKey` (identity file), `PeerName` (cleans names from peers) |
-| `src/library/` | `TmdbClient` (TMDB requests, cached), `ArtworkProvider` (artwork and logo cache), `IptvClient` and `IptvData` (the channel list, stream checks, tile colours) |
+| `src/library/` | `TmdbClient` (TMDB requests, cached), `ArtworkProvider` (artwork and logo cache), `IptvClient` and `IptvData` (the channel list, stream checks, tile colours), `Favorites` (starred titles and channels) |
 | `src/extensions/` | `Extensions` (the folder, switches, sources), `ExtensionManifest` (reading and checking `extension.json`) |
 | `src/qml/` | UI: `Main.qml` and `Theme.qml`, then `components/` (buttons, fields, dialogs), `player/`, `room/`, `library/`, `iptv/` (the TV screen), `settings/`, `extensions/` |
 | `src/assets/` | `icons/` (Phosphor), `images/` (logos), `fonts/` (Be Vietnam Pro), `app-icon/` |
