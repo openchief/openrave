@@ -4,8 +4,8 @@ A video player you build the way you want it, and watch together with friends, p
 
 At its core OpenRave is a fast, plain player: nearly any format through [libmpv](https://mpv.io), with the controls
 over the picture. Everything else is a part you choose when you build it: **rooms** to watch in step with friends
-over [Hyperswarm](https://github.com/holepunchto/hyperswarm) (no accounts, no servers, invites as simple as reading out
-`question-tool-bubble`), a **media library** from TMDB, **live TV** from public IPTV channels, **web videos**, and
+over [Hyperswarm](https://github.com/holepunchto/hyperswarm) (no accounts, no servers, invites as simple as pasting a
+code), a **media library** from TMDB, **live TV** from public IPTV channels, **web videos**, and
 **extensions** you write or add yourself.
 What you leave out isn't in the app at all.
 
@@ -29,13 +29,16 @@ What you leave out isn't in the app at all.
 
 ### Rooms (`rooms`)
 
-- **Invite codes.** Create a room and share a 3-word code. Anyone in the room can approve a join request (or only the
-  host, if the room was created that way); the first to allow it lets them in.
+- **Invite codes.** Create a room and share its code (a long random code: copy and paste it). Anyone in the room can
+  approve a join request (or only the host, if the room was created that way); the first to allow it lets them in.
 - **Encrypted and authenticated.** Every link is Noise-encrypted, and every member proves they know the room secret.
 - **Host control.** Each install has its own key, and each room gets a key derived from it, so nobody can pass as
   another member. The host signs the room's rules: who may let people in, who may control playback, who's a member.
-  The host can remove someone, end the room, or hand over; if the host leaves, the next member in line takes over.
-  Members who reconnect get straight back in.
+  The host can remove someone, end the room, or hand over; if the host leaves, the next member in line takes over,
+  and nobody can take over while the host is still there. Members who reconnect get straight back in.
+- **Limits on who gets in.** The host can make a new invite code (the old one stops working) or close invitations. Where
+  anyone can let people in, each person the host let in can bring in up to 8 more, and removing someone removes
+  everyone they brought in.
 - **Synced playback.** Everyone opens their own copy of a video; the host's player is the room's clock and the
   others follow it to within a fraction of a second. If someone's player is buffering, the room waits for them.
   Without control you can still pause just for yourself; play catches you up with the room. Speed is shared.
@@ -210,9 +213,11 @@ checks (only with `iptv`), `extensions/` for your extensions and
 
 ## Security notes
 
-Invite codes are short so they're easy to share, which means they only help someone *find* a room. Getting in the first
-time takes a person in the room clicking **Allow** (only the host, if the room was created that way); join requests show a 12-character key so you can check who is asking.
-A stronger code exchange (PAKE) is planned. Details and known limits are in `idea.md` §6.
+Invite codes are random and long, so nobody can guess one or work it out from what the network sees, and guests and
+members prove the code to each other without sending it: someone without the code can't pose as the room or turn
+guests away. A code can still be forwarded, so getting in the first time takes a person in the room clicking
+**Allow** (only the host, if the room was created that way); join requests show a 12-character key so you can check
+who is asking. If a code gets around, the host makes a new one. Details and known limits are in `idea.md` §6.
 
 ## License
 
@@ -223,6 +228,5 @@ This product uses the TMDB API but is not endorsed or certified by TMDB.
 Live TV's channel list comes from [iptv-org](https://github.com/iptv-org/api) (CC0). The streams belong to their
 broadcasters; OpenRave only plays links that list publishes, and is not affiliated with iptv-org or any channel.
 
-Third-party assets: [Phosphor Icons](https://phosphoricons.com) (MIT, `src/assets/icons/LICENSE-phosphor`),
-[Be Vietnam Pro](https://github.com/bettergui/BeVietnamPro) (SIL OFL 1.1, `src/assets/fonts/LICENSE-BeVietnamPro.txt`), and the
-BIP39 English wordlist from [bitcoin/bips](https://github.com/bitcoin/bips/tree/master/bip-0039).
+Third-party assets: [Phosphor Icons](https://phosphoricons.com) (MIT, `src/assets/icons/LICENSE-phosphor`) and
+[Be Vietnam Pro](https://github.com/bettergui/BeVietnamPro) (SIL OFL 1.1, `src/assets/fonts/LICENSE-BeVietnamPro.txt`).

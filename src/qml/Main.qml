@@ -705,12 +705,14 @@ ApplicationWindow {
                 spacing: 12
                 FlatButton {
                     id: declineButton
+                    objectName: "declineButton" // DevHooks: click=declineButton
                     Layout.fillWidth: true
                     enabled: approveDialog.opened
                     text: qsTr("Decline")
                     onClicked: approveDialog.answer(false)
                 }
                 FlatButton {
+                    objectName: "allowButton" // DevHooks: click=allowButton
                     Layout.fillWidth: true
                     accent: true
                     enabled: approveDialog.opened

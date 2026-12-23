@@ -67,14 +67,14 @@ Commands are `name` or `name=value`.
 
 | Kind | Commands |
 |---|---|
-| Reading | `state`: JSON with section, focus, playerMode (`full`/`mini`/`hidden`), fullscreen, search, category, joinDialog, settingsOpen, player (loaded, opening, paused, name, channel, stream, live, position, duration, `video` size like `1920x1080`, quality, volume, muted, rate, aspect, crop, error), room (state, code, host, peers), iptv (country, showAll). Also `tracks`, `favorites`, `channels=<text>` (IPTV channels with a stream, any country), `peers`, `live`, `shot=<file.png>` |
+| Reading | `state`: JSON with section, focus, playerMode (`full`/`mini`/`hidden`), fullscreen, search, category, joinDialog, settingsOpen, player (loaded, opening, paused, name, channel, stream, live, position, duration, `video` size like `1920x1080`, quality, volume, muted, rate, aspect, crop, error), room (state, code, host, peers, open), iptv (country, showAll). Also `tracks`, `favorites`, `channels=<text>` (IPTV channels with a stream, any country), `peers`, `live`, `shot=<file.png>` |
 | Input | `key=` Left, Right, Up, Down, Enter, Space, Tab, I, F, M or Escape; `click=<objectName>`; `drag=<objectName>`; `type=<text>` (typed where the focus is) |
 | Playing | `open=<link>` (as pasted), `file=<path>`, `channel=<iptv-org id>` (its best stream), `stream=<n>`, `play`, `pause`, `toggle`, `seek=<s>`, `skip=<±s>`, `golive`, `rate=<x>`, `volume=<0-100>`, `mute[=on\|off]`, `audio=<id>`, `sub=<id>` (`sub=0` turns captions off), `subfile=<path>`, `quality=<height>`, `aspect=<w:h>` (empty for the source's), `crop=`, `fill=on\|off`, `fullscreen[=on\|off]`, `player` (show the full player), `stop` |
 | Library | `section=` discover, movies, series, iptv, favorites, available or requests; `search=<text>`; `category=<id>` (a TMDB genre id or an iptv-org category); `title=movie/<id>` or `tv/<id>`; `trailer`; `favorite` (stars or unstars what's showing) or `favorite=movie/<id>`, `tv/<id>`, `channel/<id>`; `back` (as Esc); `country=<code>`; `showall=on\|off` |
-| Rooms | `room=create[:host\|all\|free]`, `room=join:<code>`, `room=leave`, `room=chat:<text>`, `room=approve:<id>`, `room=deny:<id>`, `room=kick:<id>`, `room=host:<id>`, `room=end`, `room=sync`, `room=panel:on\|off` |
+| Rooms | `room=create[:host\|all\|free]`, `room=join:<code>`, `room=leave`, `room=chat:<text>`, `room=approve:<id>`, `room=deny:<id>`, `room=kick:<id>`, `room=host:<id>`, `room=end`, `room=newcode`, `room=close`, `room=sync`, `room=panel:on\|off` |
 | App | `quit` |
 
-Objects `click=` can find by name include `searchField`, `favoritesButton`, `roomButton`, `playerStar`,
+Objects `click=` can find by name include `searchField`, `favoritesButton`, `roomButton`, `roomMenuButton`, `allowButton`, `declineButton`, `playerStar`,
 `streamButton`, `liveButton`, `tileStar`, `errorClose` and `miniClose`. For list items (IPTV tiles) it takes the first
 visible match.
 

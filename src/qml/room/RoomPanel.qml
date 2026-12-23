@@ -58,6 +58,7 @@ Item {
             // Round icon buttons like the header's; the title above fills the space before them.
             IconButton {
                 id: roomMenuButton
+                objectName: "roomMenuButton" // for hooks
                 visible: panel.inRoom
                 large: true
                 icon.source: "../../assets/icons/dots-three-vertical.svg" // Phosphor "dots-three-vertical": room actions, not app settings
@@ -110,7 +111,7 @@ Item {
                                     color: Theme.gray900
                                     selectionColor: Theme.gray300
                                     font.family: Theme.fontFamily
-                                    font.pixelSize: 20
+                                    font.pixelSize: 16 // a whole UUID fits on two lines
                                     font.weight: Font.DemiBold
                                     verticalAlignment: TextEdit.AlignVCenter
                                 }
@@ -134,8 +135,18 @@ Item {
                             }
                         }
                         Label {
+                            visible: panel.bridge.code === ""
                             Layout.fillWidth: true
-                            text: qsTr("Share this invite code · %n peer(s) connected", "", panel.bridge.peerCount)
+                            text: panel.bridge.invitesOpen ? qsTr("Getting the invite code…")
+                                  : panel.bridge.isHost ? qsTr("Invitations are closed. Make a new invite code to let people ask to join.")
+                                  : qsTr("Invitations are closed. Nobody new can ask to join until the host makes a new invite code.")
+                            color: Theme.textSecondary
+                            wrapMode: Text.Wrap
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            text: (panel.bridge.code !== "" ? qsTr("Share this invite code · %n peer(s) connected", "", panel.bridge.peerCount)
+                                                           : qsTr("%n peer(s) connected", "", panel.bridge.peerCount))
                                   + " · " + (panel.bridge.isHost ? qsTr("you're the host") : qsTr("host: %1").arg(panel.hostLabel))
                                   + (panel.bridge.inviteAll ? "" : " · " + qsTr("only the host lets people in"))
                                   + (panel.bridge.freePlay ? " · " + qsTr("free play") : "")
@@ -192,7 +203,8 @@ Item {
                                         const id = member.modelData.id // the row can change before Remove is confirmed
                                         const label = member.modelData.label
                                         confirmDialog.ask(qsTr("Remove from the room?"),
-                                                          qsTr("%1 will be disconnected and can't come back with this identity.").arg(label),
+                                                          (panel.bridge.inviteAll ? qsTr("%1 and anyone they let in will be disconnected and can't come back with this identity.")
+                                                                                  : qsTr("%1 will be disconnected and can't come back with this identity.")).arg(label),
                                                           qsTr("Remove"), () => panel.bridge.kick(id))
                                         roomMenu.close() // last: nothing in this handler runs after it
                                     }
@@ -214,6 +226,26 @@ Item {
                             onClicked: {
                                 roomMenu.close()
                                 panel.bridge.leave()
+                            }
+                        }
+                        FlatButton {
+                            visible: panel.bridge.isHost
+                            Layout.fillWidth: true
+                            text: panel.bridge.invitesOpen ? qsTr("New invite code") : qsTr("Open invitations with a new code")
+                            onClicked: {
+                                roomMenu.close()
+                                confirmDialog.ask(qsTr("Make a new invite code?"),
+                                                  qsTr("The current code stops working. People who leave and come back will need to be let in again."),
+                                                  qsTr("New code"), () => panel.bridge.newCode())
+                            }
+                        }
+                        FlatButton {
+                            visible: panel.bridge.isHost && panel.bridge.invitesOpen
+                            Layout.fillWidth: true
+                            text: qsTr("Close invitations")
+                            onClicked: {
+                                roomMenu.close()
+                                panel.bridge.closeInvites()
                             }
                         }
                         FlatButton {
@@ -247,7 +279,7 @@ Item {
             UnderlineField {
                 id: codeField
                 Layout.fillWidth: true
-                placeholderText: "purple-falcon-river"
+                placeholderText: qsTr("Paste an invite code")
                 Accessible.name: qsTr("Invite code")
                 inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
                 onAccepted: if (joinButton.enabled) joinButton.clicked()

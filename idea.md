@@ -1,6 +1,6 @@
 # OpenRave — P2P Watch Party App
 
-> Watch videos in sync with friends anywhere in the world. No accounts, no servers, no cloud uploads. Peers connect directly using the Holepunch P2P stack, torrents and video are handled by best-in-class tools, and invites are as simple as reading out `question-tool-bubble`.
+> Watch videos in sync with friends anywhere in the world. No accounts, no servers, no cloud uploads. Peers connect directly using the Holepunch P2P stack, torrents and video are handled by best-in-class tools, and invites are as simple as pasting a code.
 
 ---
 
@@ -24,7 +24,7 @@
 - **Torrent sharing:** host pastes a magnet link; the torrent info is shared with the room; every peer downloads and streams it independently.
 - **Hyperdrive relay fallback:** peers who can't torrent (iOS, blocked networks) stream the file from the host over P2P.
 - **Invites, three ways:**
-  1. **Short code** (`question-tool-bubble`), read aloud or texted; anyone already in the room can approve the join (PAKE planned, §6.1)
+  1. **Invite code** (a random UUID), copied and pasted; anyone already in the room can approve the join (§6.1)
   2. **Full link** (`openrave://join/<hex>`), tap to join
   3. **Saved contacts**, reconnect by public key, no code needed
 - **Live TV:** free channels from iptv-org's public list on a TV-style screen; in a room everyone tunes in to the host's channel. See §7c.
@@ -99,7 +99,7 @@ No server address is shipped in the app. Peers meet in the global HyperDHT.
 
 | Topic | Derived from | Purpose | Lifetime |
 |---|---|---|---|
-| Invite topic | `BLAKE2b("openrave/invite/v1:" + code)` (§6.1) | Guest finds the room's members and asks to join | While anyone is in the room |
+| Invite topic | `BLAKE2b("openrave/invite/v2:" + code)` (§6.1) | Guest finds the room's members and asks to join | Until the host makes a new code or closes invitations |
 | Room topic | `discoveryKey(roomSecret)` | Party members find each other | Duration of party |
 | — | Peer public key | Saved contacts dial directly (`dht.connect`) | Permanent |
 
@@ -111,40 +111,57 @@ No server address is shipped in the app. Peers meet in the global HyperDHT.
 
 ## 6. Invite System
 
-### 6.1 Short code + shared approval (built, Phase 0)
+### 6.1 Secret code + shared approval (built, Phase 0)
 
-The code finds the room; **anyone already in it decides** who gets in, like gather.town: everyone gets the request and the first answer counts.
+The code finds the room and proves you were given it; **anyone already in it decides** who gets in, like gather.town:
+everyone gets the request and the first answer counts.
 
-- **Format:** 3 words from the BIP39 English wordlist joined by `-`, e.g. `question-tool-bubble`. 2048³ ≈ 8.6 billion codes (**33 bits**: 11 bits per word).
-- **Generation:** CSPRNG; each word is 2 random bytes masked to 11 bits, which is uniform because 65536 is a multiple of 2048.
-- **Typing:** case-insensitive, and spaces, `-`, `_` or `.` all work between words. Anything that isn't exactly 3 known words is rejected before touching the network.
+- **Format:** a random UUID v4, e.g. `1b4e28ba-2fa1-41d2-883f-0016d3cca427` (**122 random bits**). Copied and pasted,
+  not read out.
+- **Generation:** 16 bytes from the CSPRNG with the version and variant bits set.
+- **Typing:** case-insensitive, with or without its dashes. Anything that isn't a UUID v4 is rejected before touching
+  the network.
 - **Sharing:** every member sees the code (room panel), not just the creator.
-- **Code:** `p2p/invite.js`; wordlist `p2p/wordlist.js` (official `bitcoin/bips` list, SHA-256 `2f5eed53…24dbda`).
+- **Two keys from one code:** the invite topic, `BLAKE2b("openrave/invite/v2:" ‖ code)`, which DHT nodes see; and the
+  code key, `BLAKE2b("openrave/invite-key/v1:" ‖ code)`, which never leaves a member or guest. With 122 bits nobody
+  can work the code out from the topic, so the topic finds the room but only the code key proves anything.
+- **The knock, both ways:** a guest's first line carries `BLAKE2b(key = code key, "openrave/invite-knock/v1" ‖
+  handshakeHash ‖ role)`, and so does every member's. Members ignore a guest whose knock is wrong (it has only the
+  topic, or an old code still found in the DHT's records); a guest drops a link whose knock is wrong before reading
+  anything else on it, so someone who only saw the topic can't answer as a fake room or send a decline.
+- **Code:** `p2p/invite.js`.
 
 ```
 Members (host and guests alike)                         New guest
 every member: join invite topic = BLAKE2b(ns + code)    types code → normalize → same topic → join as client
 as a server, once inside the room
           ◄════ DHT lookup + hole punch + Noise ════►   one link to each member it finds
-          ◄──────────── {invite: 1, name} ─────────     same first line to every member
+          ───────── {auth, knock, name} ───────────►   each member's first line; the guest drops a link
+                                                        whose knock doesn't prove the code
+          ◄───────── {invite: 1, knock, name} ──────     same first line to every member; knock proves the
+                                                        current code, keyed by the code key over this session
 each member's app: "Someone wants to join. Allow?"
 first member to answer:
-          ─────────── {secret} or {denied: 1} ──────►   over the Noise session, to the approved key
-allowed:  guest proves the secret to the other members on the links it already has ({auth});
+          ──── {secret, ticket} or {denied: 1} ─────►   over the Noise session, to the approved key; the ticket
+                                                        (invite "all", not from the host) is the member's signature
+allowed:  guest proves the secret to the other members on the links it already has ({auth, ticket});
           their dialogs close (join-closed) and those links become member links
 denied:   guest closes every link; every member's dialog closes
 ```
 
 - **Why the guest reuses its links:** Hyperswarm keeps one link per peer, so the link a guest used to ask a member must become its member link; a second connection would not open.
-- **Any member can decline.** A decline is unproven (anyone who knows the code could send one), so it ends only that
-  member's answer: the others get 15 s more to let the guest in before the guest reports the decline.
+- **Any member can decline.** A decline ends only that member's answer: the guest is told ("Someone in the room
+  declined. Others can still let you in.") and keeps waiting until every member it asked has declined or the request
+  times out, so one member who declines everyone can't keep everyone out.
 - **Two rooms answering one code:** after the first secret arrives, the guest waits 1.5 s for every member's proof, and
-  joins only if all of them proved that same secret. Otherwise one room is fake and the guest refuses, saying so.
+  joins only if all of them proved that same secret. Links that didn't prove the code were already dropped, so two
+  rooms both proving it means the code reached someone it shouldn't have; the guest refuses, saying so.
 
-> **Why approval, not just the code?** DHT nodes see the invite topic, and 33 bits can be brute-forced offline from an observed announce in minutes. So the code is a **locator, not a password**: finding the room only earns a join request, and nothing secret is sent until someone in the room clicks Allow.
+> **Why approval, not just the code?** A code can be forwarded or leaked. The code proves someone was given it, not
+> who they are, so the first time in still takes someone in the room clicking Allow.
 
-**Known limits (fixed by the Phase 3 upgrade below):**
-- No one can tell a brute-forcer from the friend who was invited; the dialog shows the requester's self-chosen name and the first 6 hex characters of their key. Approve only when you expect someone.
+**Known limits:**
+- No one can tell a stranger with a leaked code from the friend who was invited; the dialog shows the requester's self-chosen name and the first 12 hex characters of their key. Approve only when you expect someone.
 - With invite `"all"` (the default), the most trusting member decides; a room can require the host's approval instead (invite `"host"`, §6.6).
 - Each app shows one request at a time; a second simultaneous request replaces the first, which another member can still answer or which then expires (§6.2).
 
@@ -155,7 +172,9 @@ Make the code itself prove the guest is the invited friend, so approval becomes 
 - **Split the code:** a public **nameplate** picks the invite topic; the rest is a **secret** that never reaches the DHT. The PAKE password is the full normalized code, so a run is tied to its nameplate (magic-wormhole's design, minus the server).
 - **PAKE:** CPace (or SPAKE2) on `sodium-native` (ristretto255), session ID = `conn.handshakeHash` to defeat relay man-in-the-middle. **Use an audited implementation or get it reviewed. Don't roll your own crypto.**
 - **One guess per attempt:** an attacker can't test secrets offline; each guess costs a live connection and counts toward `maxFailures`.
-- **Open decision, code length:** with 3 words, a 1-word nameplate (11 bits) makes unrelated hosts share topics often, and a 2-word secret is only 22 bits. Options: 4 words (1 public + 3 secret), or a number + 3 words (`472-purple-falcon-river`: ~21-bit nameplate, ~22-bit secret, ≈ 3 in 4.2M per code with `maxFailures = 3`).
+- **Mostly done by the UUID code (§6.1):** the code is already too long to guess and never reaches the DHT; the
+  knock already proves it both ways without sending it. PAKE would matter again only for a short code meant to be
+  read aloud.
 - **Collisions:** a guest that finds several hosts runs PAKE with each and keeps the first that succeeds (`done` flag, §6.2); each collision costs the unrelated host one failure.
 
 ### 6.2 Invite policy
@@ -168,7 +187,9 @@ Make the code itself prove the guest is the invited friend, so approval becomes 
 | `done` flag | — | **Built.** Guest takes a secret that every member's proof agrees with (see above) and upgrades its other links to member links. |
 | `maxGuests` | 8 | Planned. Multi-use code for group parties (today the code stays open while anyone is in the room). |
 | `maxFailures` | 3 | Planned with PAKE. Too many wrong attempts → code closed, room warned. |
-| Request limits | 8 open, 1 new / 3 s | **Built.** Per member: when full, *new* requests are refused (never the oldest evicted), and at most one new request is shown every 3 s, so spam can't push a real request out. |
+| Request limits | 8 open, 1 new / 3 s | **Built.** Per member: when full, *new* requests are refused (never the oldest evicted), and at most one new request is shown every 3 s, so spam can't push a real request out. Someone with the code and many keys can still keep these full: the host's answer is a new code or closing invitations. |
+| Unproven links | 32, 4 per address | **Built.** Links that haven't proved the secret or the code yet; more are refused at once (Hyperswarm retries), so they can't pile up for the 10 s an unproven link may wait. The swarm's own limit is raised to 128, so they can't keep members from dialling each other. |
+| New code / close | host | **Built.** The host makes a new code (the old one stops working: members leave its topic, drop its open requests, and refuse knocks for it, even from peers still finding them through old DHT records) or closes invitations until the next new code. |
 | `ttl` | 15 min | Planned. Code expires; members stop announcing. |
 
 ### 6.3 Full link (fallback, no server, no PAKE)
@@ -194,8 +215,9 @@ blockchain, the room needs **no voting**: the host signs the room's rules and ev
   (`src/room/NodeKey.h`, so the sidecar needs no file access) and hands the seed to the sidecar as its first stdin line.
 - **Per-room key:** `roomSeed = BLAKE2b(key = seed, "openrave/room-key/v1" ‖ inviteCode)`, then
   `crypto_sign_seed_keypair(roomSeed)`. Hyperswarm gets this key pair, so the Noise handshake proves it on every link.
-  - Derived from the **invite code** because a guest only knows the code before joining. The code stays fixed for the
-    room's life (a kick rotates the room secret, not the code), so the key does too.
+  - Derived from the **invite code** because a guest only knows the code before joining. A kick rotates the room
+    secret, not the code. The host can make a new code (§6.2): members keep their key while they stay, but someone
+    who leaves and comes back with the new code has a new key, so is let in like a newcomer once more.
   - Same room → same key, so a member who crashes and comes back is recognised. Different rooms → unrelated keys, so
     DHT observers and other rooms can't link them.
   - The sidecar creates one swarm per room (it already restarts on every leave), built once the code is known.
@@ -208,18 +230,19 @@ The room state is a short hash chain of ops, like a tiny blockchain with one blo
 chain from its first op gives the state.
 
 ```
-entry = { room, i, prev, by, op, key, opts, sig }
-sig   = Ed25519(by's room key, "openrave/room-state/v1" ‖ JSON in fixed field order)
+entry = { room, i, prev, by, op, key, via, opts, sig }
+sig   = Ed25519(by's room key, "openrave/room-state/v2" ‖ JSON in fixed field order)
 prev  = BLAKE2b(previous entry ‖ its sig)
 ```
 
 | Op | Signed by | Effect |
 |---|---|---|
 | `create` | creator | First entry. `room` = 32 random bytes (stays when the secret rotates), `opts` = `{invite, media}`, host = creator |
-| `add` key | host | Appends a member (join order) |
-| `kick` key | host | Removes the member and bans the key |
+| `add` key, via | host | Appends a member (join order). `via`: the member whose ticket let it in (invite `"all"`), or null when the host let it in |
+| `kick` key | host | Removes and bans the member and everyone it brought in (through `via`, at any depth; never the host) |
+| `invite` key | host | Moves invitations to a new code's topic (`key`), or closes them (null) |
 | `handover` key | host | Makes that member the host |
-| `succeed` | a member | Takes over from a host that is gone; the old host moves to the end of the list |
+| `succeed` proof | a member | Takes over from a host that is gone; the old host moves to the end of the list. `proof`: an election (the old host's signed roster and votes from a majority of it) or a fallback (below) |
 | `here` | host | No change: the host answers a takeover while it's still around, and wins the fork |
 | `close` | host | Ends the room; nothing can follow it |
 
@@ -228,11 +251,16 @@ prev  = BLAKE2b(previous entry ‖ its sig)
 | `opts.invite` | `"all"` (any member approves joins) or `"host"` (only the host) |
 | `opts.media` | `"host"` (only the host controls playback) or `"all"` |
 | `members` | Member keys in join order, host first. Doubles as the auto-admit list and the succession order. At most 64 (`MAX_MEMBERS`): adds alone can never use up the entries removal and closing need, and a full room admits no new unlisted members |
+| `via` | Who brought in whom. Each member the host let in brings in at most 8 (`MAX_BROUGHT`), counting everyone those bring in, so one member holding the secret can't fill the room with keys of their own, and one kick undoes all of it |
+| `invites` | `"first"` (the code the room was created with), a later code's topic, or `"closed"` |
 | `banned` | Kicked keys: refused even with a valid proof or an approval, and firewalled by Hyperswarm |
 
 - **Options are fixed at creation** (only `create` carries `opts`). Create form defaults: invite `"all"`, media `"host"`.
-- **Only the host signs**, except `succeed`. A member that approves a guest (invite `"all"`) sends the secret; the host
-  appends the guest when the guest proves the secret on its link.
+- **Only the host signs**, except `succeed`. A member that approves a guest (invite `"all"`) sends the secret and a
+  **ticket**: its signature over `"openrave/ticket/v1" ‖ room ‖ guest key`. The guest shows the ticket with its proof
+  to every member; the host appends the guest with `via` = that member when it proves the secret on its link. The
+  secret alone lets no unlisted key in: whoever holds it could otherwise hand it to keys without end. Members count a
+  share's unlisted keys too, so it can't overflow before the host's adds reach them, and drop any that turn out over it.
 - **Spread:** the whole chain goes to a member once it has proved the secret (never to an unproven peer), with
   `{secret}`, and in a `{chain}` line after every change; members pass a newer chain on. At most 256 entries, so it
   fits one 256 KiB line. Every field is type-checked before any crypto runs, and a line that still makes the sidecar
@@ -240,7 +268,9 @@ prev  = BLAKE2b(previous entry ‖ its sig)
 - **Choosing between two chains:** a valid chain that extends ours wins. If they fork, at the first difference:
   - two entries by the host of that moment: the host equivocated. The one seen first stays (so a key that once held
     the role can't rewrite the room from there) and the equivocating key is reported;
-  - the host's entry against a takeover: the host wins only while the takeover is still the tip of its chain;
+  - the host's entry against a takeover: the host wins, however much was built on the takeover. A takeover stands
+    only while the host never answers, i.e. it is really gone; otherwise any member could sign a takeover and one
+    more entry and take the role from a host that is still there;
   - two takeovers: the member earlier in the list, then the lower signature.
 
 #### Host powers
@@ -251,17 +281,43 @@ prev  = BLAKE2b(previous entry ‖ its sig)
 | Control playback | With media `"host"`, members accept `play`/`pause`/`seek` only from the host; with `"all"`, the host applies any member's `request` and broadcasts `state` (§8). Enforced from Phase 1 |
 | Kick | New state removes and bans the key; the host makes a new room secret and sends `{rekey, at, sig}`: signed by the kick's author over room, kick index and secret, so members pass it on to members not linked to the host, and only the newest kick's secret is taken. Everyone moves to the new room topic. The kicked peer's links are closed |
 | End room | State with `closed: true`; members disconnect and show "the host ended the room" |
+| New code, close invitations | An `invite` entry. With a new code the host also sends `{code}`; members check it against the signed topic and pass it on, and the app shows it only once the topic is announced (a guest who looks earlier finds nobody, and Hyperswarm won't look again for minutes). States after a kick never go to the kicked peer, so it can't learn the new topic |
 | Hand over | State signed by the current host with `host` set to the chosen member |
 
 #### Host leaves (automatic succession)
 
-- When the host's link drops, the *n*-th member in line (members in order, skipping the host) waits `n × 5 s`; if no
-  takeover has arrived and the host isn't back, it appends `succeed`. Others accept it unless they can still see the old
-  host (then they pass it to the host to answer), or unless the old host itself sends it (it stepped down).
-- **The old host's answer:** if it lost every link in the last 10 minutes, the claim is fair: it steps down. If the
-  claimant signed it over a link to the host that was already up, the claimant could see the host: misbehaviour. Otherwise
-  the host answers with `here` (at most once per 30 s; repeat claimers are reported to it).
+An election, after Raft's: a takeover needs proof that most of the room lost the host, not one member's word.
+
+- **Roster:** every 3 s, and on every join and leave, the host signs `{seq, members}`: the members linked to it now
+  (`seq` is its clock). Members keep the newest one and pass it on.
+- **Asking:** a member that has been without the host for 10 s asks for votes, in roster order, 5 s apart: `{elect: {d,
+  attempt, roster}}`, where `d` is the entry the takeover would be. Without a majority after 4 s it asks again with
+  the next `attempt`.
+- **Voting:** a member signs `{room, host, i: d, attempt, candidate}` only if it has been without the host for 10 s
+  too, is on the same state, hasn't voted for someone else in that attempt, and the candidate's roster isn't older
+  than its own.
+- **Majority:** of the roster, counted once per member the host let in (a member and everyone it brought in share one
+  vote, so a member's own keys can't make a majority). The `succeed` entry carries the roster and the votes; every
+  member checks the host's signature on the roster and each vote's signature. Two majorities of one roster share a
+  voter, who votes once per attempt, so an attempt elects at most one member.
+- **What this stops:** a member jumping the queue, and a takeover while most of the room can still see the host (they
+  won't vote). An elected takeover is accepted even by members who still see the host, and beats the host's own later
+  entries: a majority lost it, like a new term in Raft.
+- **No majority (too few left):** after 2 minutes without a host, the first member in line (of everyone listed) takes
+  over on its own word, a *fallback*. Others accept it only once they've been without the host for 90 s themselves,
+  and the host's own entry beats it, as an election does. Room sizes: host + 1 member elects that member; host + 2
+  elects only if both are there, otherwise the fallback after 2 minutes.
+- **The old host's answer** (to a fallback): if it lost every link and no member has synced with it since, the claim is fair: it steps
+  down, however long it was gone. If the claimant signed it over a link to the host that was already up, the claimant
+  could see the host: misbehaviour, removed. Otherwise the host answers with `here`, at most once per 30 s; a claim
+  inside that window is answered when it ends, so members who can't see the host don't keep it. A member that makes
+  3 different claims while the host is there is removed (an honest member cut off from the host claims at most once
+  each time it loses the host).
 - **Forks** (e.g. the room split in two): resolved by the rule above; the losing side adopts the winner's chain.
+- **Moves made on a losing branch are undone:** a member remembers the secret it entered with and the one each kick
+  it followed moved to. When the winning chain no longer has the kick whose secret it holds (a claimant kicked and
+  rekeyed on its own branch), it moves back to the newest secret the winning chain still has, instead of staying on
+  a topic only the losing side knows. The invite topic follows the chain the same way.
 - **A returning ex-host** (rejoining with an empty chain) simply adopts the room's chain and is a normal member.
 
 #### Rejoin
@@ -288,7 +344,11 @@ prev  = BLAKE2b(previous entry ‖ its sig)
 
 - A modified app can ignore the rules on its own machine; it can't make honest members accept its actions.
 - A kicked user still knows the code and can ask to join with a new key file; someone must click Allow (with invite
-  `"host"`, only the host).
+  `"host"`, only the host), or the host makes a new code.
+- Anyone with the code and many keys can keep the join queue full (§6.2); nothing can tell those keys from a real guest
+  before someone looks at the request. A new code ends it until the code leaks again.
+- Rooms on the v1 ledger and v2 apps can't share a room: the chain doesn't verify, so a guest on the other version
+  can't get in.
 - Splits during succession resolve to one host when the groups meet again; changes made by the losing side are lost.
 - Saved contacts (§6.4) need a separate contact key, since room keys differ per room by design.
 
@@ -466,9 +526,9 @@ Every connection starts with one JSON line before any room traffic. Today the wh
 
 | First line | Sent by | Meaning |
 |---|---|---|
-| `{auth, name, chain}` | room member | `BLAKE2b(key = roomSecret, "openrave/room-auth/v1" ‖ handshakeHash ‖ role)`. The receiver checks it in constant time against the other role, so echoing a proof back fails. Wrong or missing within 10 s → dropped. |
-| `{invite: 1, name}` | guest with a code | Asks to join; becomes a join request on every member it reaches (§6.1). |
-| `{secret}` / `{denied: 1}` | member → guest | The first member's answer to an invite. |
+| `{auth, knock, name, chain, ticket}` | room member | `BLAKE2b(key = roomSecret, "openrave/room-auth/v1" ‖ handshakeHash ‖ role)`. The receiver checks it in constant time against the other role, so echoing a proof back fails. Wrong or missing within 10 s → dropped. `knock` proves the current invite code to a guest (§6.1). `ticket` only from a member the host hasn't listed yet (§6.6). |
+| `{invite: 1, knock, name}` | guest with a code | Asks to join; becomes a join request on every member it reaches (§6.1). `knock` = the same keyed hash with the code key and `"openrave/invite-knock/v1"`: proof of the current code. |
+| `{secret, chain, ticket}` / `{denied: 1}` | member → guest | The first member's answer to an invite. |
 
 `name` is a self-chosen display name (≤ 24 characters). It is untrusted: the app strips control and invisible formatting characters before showing it as `name (a1b2c3)` (`src/room/PeerName.h`, unit-tested). A label that matches one already seen in this room for a different key (a 6-character prefix takes seconds to grind) is shown with 12 characters instead. Chat text gets the same cleaning (capped at 4,000 characters); each member may send 20 messages per 5 s and the app keeps the last 500 lines.
 
@@ -580,10 +640,9 @@ openrave/
 ├─ p2p/                         # Bare P2P core (JS)
 │  ├─ index.js                  # bridge protocol (JSON lines), room join + auth, invite flow
 │  ├─ room.js                   # (later) room logic split out of index.js, Protomux channels
-│  ├─ invite.js                 # short codes: generate, normalize, invite topic (PAKE later)
+│  ├─ invite.js                 # invite codes (UUID v4): generate, normalize, invite topic, code key
 │  ├─ roomstate.js              # signed room ledger: make, verify, choose between forks (§6.6)
 │  ├─ relay.js                  # Hyperdrive relay + range server
-│  ├─ wordlist.js               # BIP39 English, 2048 words
 │  ├─ test.js                   # sidecars over the real DHT: invite, approve, deny, intruder, chat
 │  └─ package.json
 ├─ Makefile                     # release builds: darwin, linux, windows, android
@@ -602,7 +661,7 @@ openrave/
 | **1b. Media library** | Seerr-style sidebar (Discover, Movies, Series, Available, Requests), TMDB search and title pages, artwork cache, link files to titles, watchlist and room requests, floating player; `title` message with local-copy match |
 | **1c. Live TV** ✅ | iptv-org list with daily cache, TV-style screen, stream checks, best-stream default and Stream menu, live catch-up, rooms tune in by channel ID (§7c) |
 | **2. Torrents** | qBittorrent integration, torrent sharing, ready check, download-edge guard |
-| **3. Short codes** | CPace PAKE over Hyperswarm (§6.1b), code-length decision, `maxGuests` / `maxFailures` / `ttl` |
+| **3. Invite limits** | `maxGuests` / `ttl`; PAKE (§6.1b) only if a short, read-aloud code comes back |
 | **4. Relay** | Hyperdrive relay for guests without torrents |
 | **5. Mobile guest** | Qt Android/iOS build, embedded Bare + libmpv, guest via relay |
 | **6. Polish** | Saved contacts, setup wizard (detect qBittorrent/mpv), voice chat (Opus over Hyperswarm), subtitles |

@@ -51,6 +51,7 @@ P2PBridge::P2PBridge(QObject *parent)
     connect(&m_proc, &QProcess::finished, this, [this] {
         m_leaveKill.stop();
         m_code.clear();
+        m_invitesOpen = true;
         m_peers.clear();
         m_labelOwners.clear();
         m_myId.clear();
@@ -191,6 +192,16 @@ void P2PBridge::endRoom()
     send({{"type", "end"}});
 }
 
+void P2PBridge::newCode()
+{
+    send({{"type", "new-code"}});
+}
+
+void P2PBridge::closeInvites()
+{
+    send({{"type", "close-invites"}});
+}
+
 void P2PBridge::sendMedia(const QJsonObject &state)
 {
     QJsonObject msg = state;
@@ -267,8 +278,12 @@ void P2PBridge::handle(const QJsonObject &msg)
         m_inviteAll = msg.value("invite").toString() == "all";
         m_mediaAll = msg.value("media").toString() == "all";
         m_freePlay = msg.value("media").toString() == "free";
+        m_invitesOpen = msg.value("open").toBool(true);
         emit roomChanged();
         emit peersChanged(); // the host mark may have moved
+    } else if (type == "code") {
+        m_code = msg.value("code").toString();
+        emit stateChanged();
     } else if (type == "closed") {
         m_leaveNotice = msg.value("reason").toString() == "kicked" ? tr("You were removed from the room")
                                                                     : tr("The host ended the room");
@@ -337,6 +352,8 @@ void P2PBridge::handle(const QJsonObject &msg)
     } else if (type == "error") {
         if (m_state != "inRoom")
             setState(QStringLiteral("idle")); // a failed create/join leaves us able to try again
+        emit errorOccurred(msg.value("message").toString());
+    } else if (type == "notice") { // shown like an error, but we keep waiting
         emit errorOccurred(msg.value("message").toString());
     }
 }

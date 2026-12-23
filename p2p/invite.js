@@ -1,31 +1,39 @@
-// Invite codes: 3 BIP39 words joined by '-', e.g. 'purple-falcon-river' (33 bits).
-// shortcut: the code only finds the host and the host approves each join; idea.md §6.1 PAKE replaces this in Phase 3.
+// Invite codes: a random UUID v4, e.g. '1b4e28ba-2fa1-41d2-883f-0016d3cca427' (122 random bits). The topic members
+// listen on is a hash of it, which DHT nodes see; with 122 bits nobody can work the code out from it, so the code
+// itself stays a secret that members and guests prove to each other (the knock in index.js).
 
 const sodium = require('sodium-universal')
 const b4a = require('b4a')
-const WORDS = require('./wordlist.js')
 
-const INDEX = new Set(WORDS)
+const UUID4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+
+const dashed = (h) => [h.slice(0, 8), h.slice(8, 12), h.slice(12, 16), h.slice(16, 20), h.slice(20)].join('-')
 
 function generate () {
-  const r = b4a.alloc(6)
+  const r = b4a.alloc(16)
   sodium.randombytes_buf(r)
-  // 2 random bytes masked to 11 bits is uniform, since 65536 is a multiple of 2048
-  return [0, 2, 4].map((i) => WORDS[((r[i] << 8) | r[i + 1]) & 0x7ff]).join('-')
+  r[6] = (r[6] & 0x0f) | 0x40 // version 4
+  r[8] = (r[8] & 0x3f) | 0x80 // RFC 4122 variant
+  return dashed(b4a.toString(r, 'hex'))
 }
 
-// Lowercases and accepts spaces, '-', '_' or '.' between words. Returns null unless it is 3 known words.
+// Lowercases; with or without its dashes, and spaces or line breaks a paste picked up. Null unless it is a UUID v4.
 function normalize (input) {
-  const parts = String(input).toLowerCase().trim().split(/[\s\-_.]+/).filter(Boolean)
-  if (parts.length !== 3 || !parts.every((p) => INDEX.has(p))) return null
-  return parts.join('-')
+  const h = String(input).toLowerCase().replace(/[\s-]/g, '')
+  const c = /^[0-9a-f]{32}$/.test(h) ? dashed(h) : ''
+  return UUID4.test(c) ? c : null
 }
 
-// Hashed and namespaced, so DHT nodes see a topic, not the code (idea.md §5).
-function topic (code) {
+const hash = (ns, code) => {
   const out = b4a.alloc(32)
-  sodium.crypto_generichash(out, b4a.from('openrave/invite/v1:' + code))
+  sodium.crypto_generichash(out, b4a.from(ns + code))
   return out
 }
 
-module.exports = { generate, normalize, topic }
+// Hashed and namespaced, so DHT nodes see a topic, not the code (idea.md §5).
+const topic = (code) => hash('openrave/invite/v2:', code)
+
+// The key both sides prove the code with. Not the topic: DHT nodes see that.
+const key = (code) => hash('openrave/invite-key/v1:', code)
+
+module.exports = { generate, normalize, topic, key }

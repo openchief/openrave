@@ -132,7 +132,7 @@ inline void act(QObject *root, const QString &what, const Reply &reply)
                                            {"rate", sync ? sync->rate() : 1.0}, {"aspect", player->aspect()}, {"crop", player->crop()},
                                            {"error", player->error()}});
         if (auto *p2p = root->findChild<P2PBridge *>())
-            s.insert("room", QJsonObject{{"state", p2p->state()}, {"code", p2p->code()}, {"host", p2p->isHost()}, {"peers", p2p->peerCount()}});
+            s.insert("room", QJsonObject{{"state", p2p->state()}, {"code", p2p->code()}, {"host", p2p->isHost()}, {"peers", p2p->peerCount()}, {"open", p2p->property("invitesOpen").toBool()}});
         if (QObject *iptv = root->findChild<QObject *>(QStringLiteral("iptvScreen")))
             s.insert("iptv", QJsonObject{{"country", IptvClient::instance()->country()}, {"showAll", iptv->property("showAll").toBool()}});
         reply(true, QString::fromUtf8(QJsonDocument(s).toJson(QJsonDocument::Compact)));
@@ -370,7 +370,7 @@ inline void act(QObject *root, const QString &what, const Reply &reply)
         if (name == QLatin1String("peers")) // who's in the room: [{ id, name, ... }]
             return reply(true, QString::fromUtf8(QJsonDocument(QJsonArray::fromVariantList(p2p->peers())).toJson(QJsonDocument::Compact)));
         // As the room panel does: room=create[:host|all|free], join:<code>, leave, chat:<text>, approve:<id>, deny:<id>,
-        // kick:<id>, host:<id>, end, sync, panel:on|off
+        // kick:<id>, host:<id>, end, newcode, close, sync, panel:on|off
         const QString verb = arg.section(':', 0, 0), rest = arg.section(':', 1);
         if (verb == QLatin1String("create")) p2p->create(true, rest.isEmpty() ? QStringLiteral("host") : rest);
         else if (verb == QLatin1String("join")) p2p->join(rest);
@@ -380,9 +380,11 @@ inline void act(QObject *root, const QString &what, const Reply &reply)
         else if (verb == QLatin1String("kick")) p2p->kick(rest);
         else if (verb == QLatin1String("host")) p2p->makeHost(rest);
         else if (verb == QLatin1String("end")) p2p->endRoom();
+        else if (verb == QLatin1String("newcode")) p2p->newCode();
+        else if (verb == QLatin1String("close")) p2p->closeInvites();
         else if (verb == QLatin1String("sync") && sync) sync->syncToHost();
         else if (verb == QLatin1String("panel")) root->setProperty("roomOpen", rest != QLatin1String("off"));
-        else return reply(false, QStringLiteral("room=%1: create[:host|all|free], join:<code>, leave, chat:<text>, approve:<id>, deny:<id>, kick:<id>, host:<id>, end, sync, panel:on|off").arg(verb));
+        else return reply(false, QStringLiteral("room=%1: create[:host|all|free], join:<code>, leave, chat:<text>, approve:<id>, deny:<id>, kick:<id>, host:<id>, end, newcode, close, sync, panel:on|off").arg(verb));
         reply(true, QStringLiteral("room %1 (state: %2)").arg(verb, p2p->state()));
     } else {
         reply(false, QStringLiteral("unknown command \"%1\". Reading: state, tracks, favorites, channels=<text>, peers, live, shot=<png>. "

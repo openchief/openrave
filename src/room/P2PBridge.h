@@ -15,7 +15,8 @@ class P2PBridge : public QObject
     QML_ELEMENT
     // "idle", "creating", "joining" or "inRoom"
     Q_PROPERTY(QString state READ state NOTIFY stateChanged)
-    // Invite code while we're in a room (host or guest), empty otherwise
+    // Invite code while we're in a room (host or guest); empty outside one, when invitations are closed, or while a
+    // new code is on its way
     Q_PROPERTY(QString code READ code NOTIFY stateChanged)
     Q_PROPERTY(int peerCount READ peerCount NOTIFY peersChanged)
     // Connected members: [{ id, label, host }], sorted by label
@@ -27,6 +28,7 @@ class P2PBridge : public QObject
     Q_PROPERTY(bool inviteAll MEMBER m_inviteAll NOTIFY roomChanged) // anyone in the room may approve joins
     Q_PROPERTY(bool mediaAll MEMBER m_mediaAll NOTIFY roomChanged) // anyone may control the room's playback
     Q_PROPERTY(bool freePlay MEMBER m_freePlay NOTIFY roomChanged) // everyone plays at their own pace; may sync to the host
+    Q_PROPERTY(bool invitesOpen MEMBER m_invitesOpen NOTIFY roomChanged) // false once the host closes invitations
 
 public:
     explicit P2PBridge(QObject *parent = nullptr);
@@ -51,6 +53,8 @@ public:
     Q_INVOKABLE void kick(const QString &id);
     Q_INVOKABLE void makeHost(const QString &id);
     Q_INVOKABLE void endRoom();
+    Q_INVOKABLE void newCode(); // the old code stops working; also reopens closed invitations
+    Q_INVOKABLE void closeInvites();
 
     // Playback (idea.md §8), used by SyncController. Host: the room's state. Member: a request to the host.
     void sendMedia(const QJsonObject &state);
@@ -93,6 +97,7 @@ private:
     bool m_inviteAll = true;
     bool m_mediaAll = false;
     bool m_freePlay = false;
+    bool m_invitesOpen = true;
     QString m_leaveNotice; // shown once the sidecar has left, e.g. "the host ended the room"
     QProcess m_proc;
     QString m_state = QStringLiteral("idle");
