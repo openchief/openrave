@@ -27,6 +27,7 @@
   1. **Short code** (`question-tool-bubble`), read aloud or texted; anyone already in the room can approve the join (PAKE planned, §6.1)
   2. **Full link** (`openrave://join/<hex>`), tap to join
   3. **Saved contacts**, reconnect by public key, no code needed
+- **Live TV:** free channels from iptv-org's public list on a TV-style screen; in a room everyone tunes in to the host's channel. See §7c.
 - **Media library (Seerr-style):** search movies and TV shows (TMDB metadata, posters), map each title to a file on disk in a local SQLite database, and pick from **Available** titles when starting a party. See §7b.
 - **Ready check and buffering coordination:** start only when everyone has buffered; pause all if anyone stalls.
 - **Later:** voice chat, subtitles sync, reactions.
@@ -415,6 +416,45 @@ CREATE TABLE files (
 
 ---
 
+## 7c. Live TV (IPTV, built; build feature `iptv`)
+
+A library section of free-to-air channels, played by libmpv like anything else. OpenRave hosts and relays nothing.
+
+### Source
+- [iptv-org](https://github.com/iptv-org/api) (CC0): `channels`, `streams`, `logos`, `countries`, `categories` and
+  `blocklist` JSON. Downloaded at most once a day into `~/.openrave/iptv/` (If-Modified-Since), read from there, also
+  offline. Closed, NSFW and blocklisted channels are dropped.
+- No guide data yet (XMLTV is the option, later).
+
+### Screen (`src/qml/iptv/`)
+- One country (the system's region at first, then the last picked) in rows by category, biggest first, "Other" last.
+  The header's search covers every country; its category pill narrows the rows.
+- Tiles show the logo on its own colour: the tint is kept only if the worst-contrast tenth of the logo's pixels still
+  reaches 2.5:1, else near-white or near-black (`IptvCatalog::tileColor`).
+- Arrow keys and Enter, or the mouse; <kbd>I</kbd> or right-click lists a channel's streams.
+
+### Stream checks and choice
+- Tiles on screen ask for their streams to be checked: 4 at a time, 5 s timeout, the first 4 KB read (an HLS playlist
+  or video counts as working). Results are kept 3 h in `checks.json`. Channels with no working stream are hidden
+  unless **Show all channels** is on.
+- Default stream: the highest quality among working ones, else among unchecked ones, never a dead one
+  (`IptvCatalog::bestStream`). The player's **Stream** menu switches between the rest.
+
+### Live playback
+- No seek bar; a LIVE mark. Time spent paused or buffering is counted by a clock, so the mark knows exactly how far
+  behind the edge playback is (the stream's own length moves in whole segments, up to 10 s). Clicking it seeks forward
+  by that, or reopens a stream with no length.
+
+### In a room
+- The host's `file` (§8) carries `channel` (the iptv-org ID) and `stream` (its index), never a URL; each member opens
+  it from their own copy of the list. A member with control asks with a `channel` control (media `all` rooms).
+  The p2p core checks both fields' shape. Only play and pause are shared for live TV; each viewer catches up alone.
+
+### Later
+- Programme guide (XMLTV), favourites, channel numbers.
+
+---
+
 ## 8. Sync Protocol
 
 **Model:** host-authoritative, star topology (guests connect to host). Who the host is, and whether members may
@@ -508,6 +548,7 @@ paused: |drift| > 0.04 s → seek (no speed can fix a still frame)
 - **qBittorrent Web UI:** keep it bound to `127.0.0.1`; store credentials securely (OS keychain).
 - **Local IPC:** authenticate local sockets with a random token passed at launch (especially TCP on Windows).
 - **Crypto code:** PAKE must be audited or use a vetted library.
+- **Live TV:** fetching the list and checking streams contacts iptv-org (via GitHub) and each broadcaster's server (with your IP). Rooms share channel IDs, never stream URLs, so a member can't send another to an arbitrary address.
 - **Media library:** stays local; only the title being watched is shared with the room. Searches and title lookups go to TMDB (with your IP), so disclose that. Store the TMDB key in the OS keychain.
 - **SQL:** use prepared statements with bound values (`QSqlQuery::prepare`/`bindValue`) everywhere; TMDB JSON and file paths are untrusted input.
 
@@ -559,6 +600,7 @@ openrave/
 | **0b. Identity & host control** ✅ | `node_priv_key.json` + per-room keys, host-signed room state, invite/media options in the Create form, auto-admit on rejoin, kick, end room, hand-over and automatic succession (§6.6). Media option enforced in Phase 1 |
 | **1. Sync MVP** (in progress) | ✅ libmpv player in the window, synced play/pause/seek of local files, clock offset, drift correction, media option enforced, buffering holds the room. Player controls over the video: ±10 s, speed (room-wide, a `rate` request in media-`all` rooms), audio/subtitle tracks and volume (per viewer), full screen. **Still to do:** test across two networks |
 | **1b. Media library** | Seerr-style sidebar (Discover, Movies, Series, Available, Requests), TMDB search and title pages, artwork cache, link files to titles, watchlist and room requests, floating player; `title` message with local-copy match |
+| **1c. Live TV** ✅ | iptv-org list with daily cache, TV-style screen, stream checks, best-stream default and Stream menu, live catch-up, rooms tune in by channel ID (§7c) |
 | **2. Torrents** | qBittorrent integration, torrent sharing, ready check, download-edge guard |
 | **3. Short codes** | CPace PAKE over Hyperswarm (§6.1b), code-length decision, `maxGuests` / `maxFailures` / `ttl` |
 | **4. Relay** | Hyperdrive relay for guests without torrents |
@@ -593,4 +635,4 @@ openrave/
 
 ## 14. Legal Note
 
-The app is a sync and P2P tool. It should be positioned and designed for content users have the rights to share (personal files, public-domain and Creative Commons films). No integrated torrent search or links to infringing sources. The media library (§7b) only fetches metadata (titles, posters, descriptions) and maps files the user already has.
+The app is a sync and P2P tool. It should be positioned and designed for content users have the rights to share (personal files, public-domain and Creative Commons films). No integrated torrent search or links to infringing sources. Live TV (§7c) only plays links from iptv-org's public list of free channels and hosts or relays none of them. The media library (§7b) only fetches metadata (titles, posters, descriptions) and maps files the user already has.

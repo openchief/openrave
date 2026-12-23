@@ -54,7 +54,7 @@ Some parts of OpenRave are optional and **left out unless you name them**:
 | `rooms` | `-DOPENRAVE_ROOMS=ON` | Watching together, peer to peer: rooms, invites, chat, synced playback |
 | `web-video` | `-DOPENRAVE_WEB_VIDEO=ON` | Video links and trailers (still off in Settings until you turn them on) |
 | `library` | `-DOPENRAVE_LIBRARY=ON` | The media library: movies and series from TMDB. Without it the app opens to the player and never contacts TMDB |
-| `iptv` | `-DOPENRAVE_IPTV=ON` | The library's IPTV section (needs `library`) |
+| `iptv` | `-DOPENRAVE_IPTV=ON` | The library's live TV section: free channels from [iptv-org](https://github.com/iptv-org/iptv), on a TV-style screen (needs `library`; no TMDB key, Node.js or Bare) |
 | `available` | `-DOPENRAVE_AVAILABLE=ON` | The library's Available section (needs `library`) |
 | `requests` | `-DOPENRAVE_REQUESTS=ON` | The library's Requests section (needs `library`) |
 | `extensions` | `-DOPENRAVE_EXTENSIONS=ON` | Extensions from `~/.openrave/extensions`, each turned on in Settings: mpv scripts, video sources, UI ([README](../README.md#extensions)) |
@@ -103,7 +103,7 @@ kind. It's meant for your own machines: build it on the oldest one you'll run it
 ### Tests
 
 ```sh
-ctest --test-dir build                  # unit tests: C++, extension manifests, and the feature menu (with Python)
+ctest --test-dir build                  # unit tests: C++ (including IPTV's list, stream pick and tile colours), extension manifests, and the feature menu (with Python)
 cd p2p && npx bare test.js --offline    # P2P core, quick checks; `npm test` runs the full one over the real DHT
 cd resolver && npm test                 # web-video stream pick, offline
 sh tests/watch_party.sh [host|free|video|request] build/test   # two app copies in one room (needs `make test`, with rooms and web-video)
