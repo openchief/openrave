@@ -1,0 +1,16 @@
+{
+  "name": "openrave",
+  "version": "0.0.1",
+  "description": "Skills for working with OpenRave, the watch-together video player: hooks controls a running app (a build with FEATURES=hooks).",
+  "author": {
+    "name": "OpenRave"
+  },
+  "license": "GPL-3.0-only",
+  "keywords": [
+    "openrave",
+    "video player",
+    "mpv",
+    "qt",
+    "automation"
+  ]
+}

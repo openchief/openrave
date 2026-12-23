@@ -1,0 +1,14 @@
+{
+  "name": "openrave",
+  "description": "OpenRave's Claude Code plugin: skills for working with the OpenRave video player.",
+  "owner": {
+    "name": "OpenRave"
+  },
+  "plugins": [
+    {
+      "name": "openrave",
+      "source": "./",
+      "description": "Skills for OpenRave: openrave:hooks controls a running app through its hooks socket."
+    }
+  ]
+}

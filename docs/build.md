@@ -126,15 +126,19 @@ sh tests/watch_party.sh [host|free|video|request|channel] build/test   # two app
 
 A build with the `hooks` feature (every `make test` build) can be driven by tests and agents while it runs. It
 listens on a local socket that only your user can open, and writes the socket's name and a random token to
-`~/.openrave/hooks.json` (or `$OPENRAVE_HOME/hooks.json`), readable only by you, removed when the app quits.
-`scripts/hooks.py` sends commands and prints one answer for each:
+`~/.openrave/hooks.json` (or `$OPENRAVE_HOME/hooks.json`), readable only by you, removed when the app quits. A client
+sends the token as its first line, then one command per line, and gets one answer per command (`ok ...` or
+`error ...`). For example, with `nc` and `jq`:
 
 ```sh
 build/test/openrave.app/Contents/MacOS/openrave &          # or build/test/openrave on Linux and Windows
-python3 scripts/hooks.py state                             # {"section":"discover","playerMode":"hidden",...}
-python3 scripts/hooks.py section=iptv "key=Down" "key=Enter" "shot=/tmp/now.png"
-python3 scripts/hooks.py channel=CGTN.cn live quit
+H=~/.openrave/hooks.json
+{ printf '%s\nstate\nsection=iptv\n' "$(jq -r .token $H)"; sleep 1; } | nc -U "$(jq -r .socket $H)"   # nc stops when its input ends: give the answers a moment
 ```
+
+Agents use the `openrave:hooks` skill (`skills/hooks/SKILL.md`), which describes the protocol, every command and how
+to work with them. This repository is a Claude Code plugin that provides it:
+`/plugin install openrave --marketplace openchief/openrave`.
 
 Commands (`name` or `name=value`), everything the app does except Settings:
 

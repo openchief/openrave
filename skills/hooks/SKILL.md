@@ -1,0 +1,100 @@
+---
+name: hooks
+description: Control a running OpenRave video player through its hooks socket - play files, links and IPTV channels, pause, seek, change volume, tracks, full screen, browse the library, star favourites, run rooms, take screenshots, and read the player's state. Use when the user asks to do something in a running OpenRave app (built with FEATURES=hooks, e.g. make test), or to check or test the app the way a user would. Not for Settings, which hooks can't touch.
+---
+
+# Controlling OpenRave with hooks
+
+A build with the `hooks` feature (every `make test` build, or `make build FEATURES="... hooks"`) listens on a local
+socket that only the user's account can open. While it runs, it writes the socket's path and a random token to
+`<home>/hooks.json`, where `<home>` is `$OPENRAVE_HOME` if set, else `~/.openrave`. The file is removed when the app
+quits, and when the user turns **Allow hooks** off in Settings. Hooks are experimental.
+
+## Talking to it
+
+1. Read `<home>/hooks.json`: `{"socket": "<path>", "token": "<hex>", "pid": <n>}`.
+2. Connect to `socket` (a Unix socket on macOS and Linux; a named pipe `\\.\pipe\openrave-hooks-<pid>` on Windows).
+3. Send the token as the first line. The app answers `ok ready`, or `error bad token` and closes.
+4. Send one command per line. Each gets exactly one line back: `ok <result>` or `error <why>`.
+
+Send a batch like this (no files needed; pass the commands as arguments):
+
+```sh
+python3 - state "section=iptv" "key=Down" <<'PY'
+import json, os, socket, sys
+home = os.environ.get("OPENRAVE_HOME") or os.path.expanduser("~/.openrave")
+try:
+    info = json.load(open(os.path.join(home, "hooks.json")))
+except OSError:
+    sys.exit("no app to control (no hooks.json): run a hooks build, with Allow hooks on in its Settings")
+if os.name == "nt":
+    pipe = open(info["socket"], "r+b", buffering=0)
+    send, read = pipe.write, lambda: pipe.readline().decode()
+else:
+    s = socket.socket(socket.AF_UNIX)
+    try:
+        s.connect(info["socket"])
+    except OSError:
+        sys.exit("the app isn't running any more (stale hooks.json)")
+    send, read = s.sendall, s.makefile("r", encoding="utf-8").readline
+send((info["token"] + "\n").encode())
+if not read().startswith("ok"):
+    sys.exit("token refused")
+failed = False
+for command in sys.argv[1:]:
+    send((command + "\n").encode())
+    answer = read().rstrip("\n")
+    print(answer)
+    failed |= not answer.startswith("ok")
+sys.exit(1 if failed else 0)
+PY
+```
+
+Without Python (macOS, Linux), `nc` works too:
+
+```sh
+H=${OPENRAVE_HOME:-~/.openrave}/hooks.json
+{ printf '%s\nstate\n' "$(jq -r .token $H)"; sleep 1; } | nc -U "$(jq -r .socket $H)"  # nc quits when input ends: give it a moment
+```
+
+To start an app to control: `make test`, then run `build/test/openrave.app/Contents/MacOS/openrave &` (macOS) or
+`build/test/openrave &`, and wait until `hooks.json` appears. With `OPENRAVE_HOME=<scratch dir>` the user's own data
+stays untouched. Don't launch or quit the user's own running app unless they ask.
+
+## Commands
+
+Commands are `name` or `name=value`.
+
+| Kind | Commands |
+|---|---|
+| Reading | `state`: JSON with section, focus, playerMode (`full`/`mini`/`hidden`), fullscreen, search, category, joinDialog, settingsOpen, player (loaded, opening, paused, name, channel, stream, live, position, duration, `video` size like `1920x1080`, quality, volume, muted, rate, aspect, crop, error), room (state, code, host, peers), iptv (country, showAll). Also `tracks`, `favorites`, `channels=<text>` (IPTV channels with a stream, any country), `peers`, `live`, `shot=<file.png>` |
+| Input | `key=` Left, Right, Up, Down, Enter, Space, Tab, I, F, M or Escape; `click=<objectName>`; `drag=<objectName>`; `type=<text>` (typed where the focus is) |
+| Playing | `open=<link>` (as pasted), `file=<path>`, `channel=<iptv-org id>` (its best stream), `stream=<n>`, `play`, `pause`, `toggle`, `seek=<s>`, `skip=<±s>`, `golive`, `rate=<x>`, `volume=<0-100>`, `mute[=on\|off]`, `audio=<id>`, `sub=<id>` (`sub=0` turns captions off), `subfile=<path>`, `quality=<height>`, `aspect=<w:h>` (empty for the source's), `crop=`, `fill=on\|off`, `fullscreen[=on\|off]`, `player` (show the full player), `stop` |
+| Library | `section=` discover, movies, series, iptv, favorites, available or requests; `search=<text>`; `category=<id>` (a TMDB genre id or an iptv-org category); `title=movie/<id>` or `tv/<id>`; `trailer`; `favorite` (stars or unstars what's showing) or `favorite=movie/<id>`, `tv/<id>`, `channel/<id>`; `back` (as Esc); `country=<code>`; `showall=on\|off` |
+| Rooms | `room=create[:host\|all\|free]`, `room=join:<code>`, `room=leave`, `room=chat:<text>`, `room=approve:<id>`, `room=deny:<id>`, `room=kick:<id>`, `room=host:<id>`, `room=end`, `room=sync`, `room=panel:on\|off` |
+| App | `quit` |
+
+Objects `click=` can find by name include `searchField`, `favoritesButton`, `roomButton`, `playerStar`,
+`streamButton`, `liveButton`, `tileStar`, `errorClose` and `miniClose`. For list items (IPTV tiles) it takes the first
+visible match.
+
+## Working with it
+
+- **Wait on state, not on time.** After `channel=`, `open=` or `file=`, poll `state` until `player.loaded` is true or
+  `player.error` is set, rather than sleeping a fixed time.
+- **The IPTV list loads on first use** (a few seconds). `channels=` answers "still loading" until it's ready: ask
+  again. `channel=` waits for it by itself.
+- **Answers reflect what happened.** `volume`, `mute` and the others read back at once. Opening something answers
+  `(opening)`; whether it played shows in `state`.
+- **Live TV can't seek.** `seek` and `skip` are refused on live streams, as in the player's own controls; use
+  `golive`.
+- **Settings are the user's.** While Settings is open, every command except the reading ones (`state`, `tracks`,
+  `favorites`, `channels`, `peers`, `live`, `shot`, `quit`) is refused. No command opens Settings or changes a setting,
+  **Allow hooks** included. Never try to work around that.
+- **Keys need the window in front.** `key=` brings the window forward first, but a window launched in the background
+  may take a few seconds to get focus; check `focus` in `state`.
+- **A failed open** leaves what was playing alone and puts the reason in `player.error`. Its dialog stays up until
+  dismissed: `click=errorClose`.
+- **Screenshots** are of the window. Read the image back to check what the user would see.
+- **Rooms** act as the user: chat is sent in their name. Only create, join, chat or approve when the user asked.
+- **Done:** leave the app as you found it (`fullscreen=off`, `stop`), and `quit` only an app you started.

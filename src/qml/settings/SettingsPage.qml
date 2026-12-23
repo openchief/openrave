@@ -106,7 +106,7 @@ ColumnLayout {
         }
         Label {
             Layout.fillWidth: true
-            text: qsTr("Experimental. Lets tests and agents on this computer control OpenRave through a local socket (scripts/hooks.py). Off, nothing can, until you turn it back on. Hooks can't change Settings.")
+            text: qsTr("Experimental. Lets tests and agents on this computer control OpenRave through a local socket (the openrave:hooks skill). Off, nothing can, until you turn it back on. Hooks can't change Settings.")
             color: Theme.textTertiary
             font.pixelSize: Theme.fontSmall
             wrapMode: Text.Wrap

@@ -107,7 +107,7 @@ without them has no Bare inside. See [docs/build.md](docs/build.md#build-feature
 | `library` | The TMDB media library |
 | `iptv`, `available`, `requests` | Those library sections |
 | `extensions` | Extensions from `~/.openrave/extensions` |
-| `hooks` | **Experimental**, things can break. For testing and automation: tests and agents control the running app over a local socket (`scripts/hooks.py`, [docs/build.md](docs/build.md#controlling-the-app-hooks)). Not for everyday builds |
+| `hooks` | **Experimental**, things can break. For testing and automation: tests and agents control the running app over a local socket (the `openrave:hooks` skill, [docs/build.md](docs/build.md#controlling-the-app-hooks)). Not for everyday builds |
 
 ## Web videos
 
@@ -202,6 +202,8 @@ checks (only with `iptv`), `extensions/` for your extensions and
 | `p2p/` | P2P core (Bare package, `rooms`): rooms, invite codes, authentication, join approval, signed room ledger (`roomstate.js`) |
 | `resolver/` | Web-video lookup (Bare package, `web-video`): `resolve.mjs` and `playlist.js`, run in its own process |
 | `docs/` | `build.md`: building on Linux, macOS and Windows |
+| `AGENTS.md` | The rules for developing OpenRave, for people and agents (`CLAUDE.md` points to it) |
+| `skills/`, `.claude-plugin/` | A Claude Code plugin: the `openrave:hooks` skill controls a running app (a build with `hooks`). Install with `/plugin install openrave --marketplace openchief/openrave` |
 | `tests/` | C++ unit tests (including extension manifests), the feature menu's test, `watch_party.sh` (two app instances watching together), and `fake_resolve.mjs` (its stand-in for web-video lookups) |
 | `scripts/` | `choose_features.py` (the feature menu of `make build`), and macOS packaging: removing Qt add-ons that can't load, signing |
 | `idea.md` | Design, protocol and roadmap |

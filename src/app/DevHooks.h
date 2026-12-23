@@ -3,7 +3,7 @@
 // Hooks (build feature "hooks", -DOPENRAVE_HOOKS=ON; make test always has it, normal builds never): the app driven
 // without anyone at it, for tests and agents. Two ways in:
 //
-// The hooks socket, while the app runs: see listen() below and scripts/hooks.py. Commands as for OPENRAVE_STEPS
+// The hooks socket, while the app runs: see listen() below and skills/hooks/SKILL.md. Commands as for OPENRAVE_STEPS
 // (state, key=, click=, ...), one per line, each answered with one line.
 //
 // Environment variables, read at start:
@@ -396,7 +396,7 @@ inline void act(QObject *root, const QString &what, const Reply &reply)
 // The hooks socket: a local socket (not the network) that only this user can open, named openrave-hooks-<pid>. Its full
 // name and a random token are in <home>/hooks.json (only this user can read it) while the app runs. A client sends the
 // token as its first line, then one command per line (as act() takes them); each gets one line back, "ok ..." or
-// "error ...". scripts/hooks.py is such a client.
+// "error ...". skills/hooks/SKILL.md (the openrave:hooks skill) says how to be such a client.
 inline void listen(QObject *root)
 {
     auto *server = new QLocalServer(root);
