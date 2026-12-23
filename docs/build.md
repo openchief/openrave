@@ -1,7 +1,8 @@
 # Building OpenRave
 
 OpenRave is published as source only: there are no prebuilt downloads, so this is how you get it. Build it on the
-machine you'll use it on.
+machine you'll use it on, with the parts you want: the player is always in, and rooms, the media library, web videos
+and extensions are [build features](#build-features) you choose.
 
 - [General](#general): what every system needs, and the steps they share
 - [Linux](#linux)
@@ -22,7 +23,7 @@ machine you'll use it on.
 | **CMake** | 3.21 or newer | configuring the build |
 | **Ninja** | any | building |
 | **A C++17 compiler** | Clang, GCC or MSVC | |
-| **Node.js and npm** | any current LTS | only with rooms or web videos: installing the P2P core's dependencies, including the Bare runtime they run on (only needed while building) |
+| **Node.js and npm** | any current LTS | only with rooms, web videos or extensions: installing their Bare packages, including the Bare runtime they run on (only needed while building) |
 | **python3** | 3.6 or newer | the feature menu of `make build` (optional: without it, name features in `FEATURES`), and `tests/watch_party.sh` |
 | **ffmpeg** | any | only for `tests/watch_party.sh` |
 
@@ -35,9 +36,15 @@ Qt must be **6.8 or newer**. If your system's Qt is older, install Qt from the
 From the top of the source tree:
 
 ```sh
-npm ci --prefix p2p                     # only with rooms (see Build features): the room core's dependencies
-npm ci --prefix resolver                # only with web videos: the resolver's dependencies
-cmake -S . -B build -G Ninja -DOPENRAVE_ROOMS=ON -DOPENRAVE_WEB_VIDEO=ON -DOPENRAVE_LIBRARY=ON   # see Build features; add -DCMAKE_PREFIX_PATH=... if Qt isn't found
+npm ci --prefix p2p                     # only with rooms or extensions: the room core and the Bare runtime
+npm ci --prefix resolver                # only with web videos: the resolver
+make build                              # asks which features to include, builds a package in dist/
+```
+
+Or with CMake directly, naming the features as options (see [Build features](#build-features)):
+
+```sh
+cmake -S . -B build -G Ninja -DOPENRAVE_ROOMS=ON -DOPENRAVE_LIBRARY=ON   # add -DCMAKE_PREFIX_PATH=... if Qt isn't found
 cmake --build build
 ```
 
@@ -53,11 +60,12 @@ Some parts of OpenRave are optional and **left out unless you name them**:
 | `iptv` | `-DOPENRAVE_IPTV=ON` | The library's IPTV section (needs `library`) |
 | `available` | `-DOPENRAVE_AVAILABLE=ON` | The library's Available section (needs `library`) |
 | `requests` | `-DOPENRAVE_REQUESTS=ON` | The library's Requests section (needs `library`) |
-| `extensions` | `-DOPENRAVE_EXTENSIONS=ON` | Extensions from `~/.openrave/extensions`, each turned on in Settings (see the README) |
+| `extensions` | `-DOPENRAVE_EXTENSIONS=ON` | Extensions from `~/.openrave/extensions`, each turned on in Settings: mpv scripts, video sources, UI ([README](../README.md#extensions)) |
 
-`rooms` and `web-video` run on the Bare runtime, each from its own package (`p2p/` and `resolver/`, each with its own
-`npm ci`). A build ships only the packages of its features, and the runtime once; with neither, the app has no Bare
-inside and you can skip `npm ci`.
+`rooms`, `web-video` and `extensions` run on the Bare runtime. Rooms and web videos each have their own package
+(`p2p/` and `resolver/`, each with its own `npm ci`); extensions take the runtime from whichever of the two is
+installed. A build ships only the packages of its features, and the runtime once; with none of the three, the app has
+no Bare inside and you can skip `npm ci`.
 
 A plain `make build` asks: a checkbox menu opens in the terminal (↑/↓ to move, Space to select, `a` all, `n` none,
 Enter to build, `q` to cancel), and the build goes on with what you picked. Picking a library section picks the library
@@ -90,14 +98,15 @@ make build     # a self-contained package for this machine, in dist/ (asks which
 make clean
 ```
 
-`make build` puts everything the app needs inside the package (Qt, libmpv, ffmpeg and the P2P core) and tunes it for
+`make build` puts everything the app needs inside the package (Qt, libmpv, ffmpeg, and the Bare runtime and packages
+of the features you chose) and tunes it for
 this exact CPU (`-march`/`-mcpu=native` and link-time optimisation), so it may not start on an older CPU of the same
 kind. It's meant for your own machines: build it on the oldest one you'll run it on.
 
 ### Tests
 
 ```sh
-ctest --test-dir build                  # C++ unit tests
+ctest --test-dir build                  # unit tests: C++, extension manifests, and the feature menu (with Python)
 cd p2p && npx bare test.js --offline    # P2P core, quick checks; `npm test` runs the full one over the real DHT
 cd resolver && npm test                 # web-video stream pick, offline
 sh tests/watch_party.sh [host|free|video|request] build/test   # two app copies in one room (needs `make test`, with rooms and web-video)
@@ -165,7 +174,9 @@ make build CODESIGN_ID='Developer ID Application: Your Name (TEAMID)' NOTARY_PRO
 ```
 
 That signs everything inside, the P2P core's binaries included, with the hardened runtime and only the JIT permission
-the two JavaScript engines need (`scripts/macos.entitlements`). To try a hardened app without an ID:
+the two JavaScript engines need (`scripts/macos.entitlements`). The hardened runtime stops LuaJIT, so in such a
+build extensions' Lua scripts don't run (their JavaScript ones do), and native add-ons inside an extension's folder
+aren't signed. To try a hardened app without an ID:
 `HARDENED=1 scripts/sign-macos-bundle.sh dist/darwin/openrave.app -`.
 
 ## Windows
