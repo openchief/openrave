@@ -248,9 +248,10 @@ if(NOT ANDROID AND NOT IOS)
     target_link_libraries(extensions_test PRIVATE Qt6::Core)
     add_test(NAME extensions COMMAND extensions_test)
 
-    # The build's feature menu (scripts/choose_features.py), where Python is around.
+    # The build's feature menu and requirement checks (scripts/choose_features.py, setup.py), where Python is around.
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
         add_test(NAME choose_features COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tests/choose_features_test.py)
+        add_test(NAME setup COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tests/setup_test.py) # scripts/setup.py's rules
     endif()
 endif()

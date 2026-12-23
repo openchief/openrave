@@ -21,7 +21,7 @@ and extensions are [build features](#build-features) you choose.
 | **Ninja** | any | building |
 | **A C++17 compiler** | Clang, GCC or MSVC | |
 | **Node.js and npm** | any current LTS | only with rooms, web videos or extensions: installing their Bare packages, including the Bare runtime they run on (only needed while building) |
-| **python3** | 3.6 or newer | the feature menu of `make build` (optional: without it, name features in `FEATURES`), and `tests/watch_party.sh` |
+| **python3** | 3.6 or newer | `make build` and `make test`: the feature menu and the checks of everything else here (`scripts/setup.py`); also `tests/watch_party.sh` |
 | **ffmpeg** | any | only for `tests/watch_party.sh` |
 
 Qt must be **6.8 or newer**. If your system's Qt is older, install Qt from the
@@ -30,15 +30,27 @@ Qt must be **6.8 or newer**. If your system's Qt is older, install Qt from the
 
 ### Steps
 
-From the top of the source tree:
+From the top of the source tree, one command:
 
 ```sh
-npm ci --prefix p2p                     # only with rooms or extensions: the room core and the Bare runtime
-npm ci --prefix resolver                # only with web videos: the resolver
-make build                              # asks which features to include, builds a package in dist/
+make build
 ```
 
-Or with CMake directly, naming the features as options (see [Build features](#build-features)):
+1. It asks which features to include, with a checkbox menu (`make build FEATURES="rooms library"` skips it).
+2. It checks what those features need (`scripts/setup.py`): the compiler, CMake, Ninja, Qt 6.8+ with its QML
+   modules, libmpv, and Node.js with npm for rooms, web videos and extensions.
+3. What's missing and your package manager (Homebrew, apt, dnf or pacman) can install, it shows as one command and
+   runs only if you say yes. What it can't install for you, it explains: the Xcode command line tools on macOS
+   (`xcode-select --install`), a Qt older than 6.8 from your distribution (use the Qt online installer and
+   `CMAKE_PREFIX_PATH`), Homebrew itself, and on Windows everything (see [Windows](#windows)). Without a terminal it
+   only checks.
+4. It installs the features' Bare packages itself (`npm ci` in `p2p/` for rooms and extensions, `resolver/` for web
+   videos), when they aren't installed or are out of date.
+5. It builds and packages the app in `dist/`.
+
+`make test` does the same checks for its dev build. Or with CMake directly, after installing what's above and running
+`npm ci --prefix p2p` / `npm ci --prefix resolver` yourself, naming the features as options (see
+[Build features](#build-features)):
 
 ```sh
 cmake -S . -B build -G Ninja -DOPENRAVE_ROOMS=ON -DOPENRAVE_LIBRARY=ON   # add -DCMAKE_PREFIX_PATH=... if Qt isn't found

@@ -85,17 +85,17 @@ What you leave out isn't in the app at all.
 
 ## Build
 
-OpenRave is source only, so you build it yourself. **[docs/build.md](docs/build.md)** has the full steps for Linux,
-macOS and Windows. In short, with Qt 6.8+, libmpv, CMake and Ninja installed (and Node.js for rooms, web videos or
-extensions):
+OpenRave is source only, so you build it yourself, with one command:
 
 ```sh
-npm ci --prefix p2p        # for rooms (and extensions' sources)
-npm ci --prefix resolver   # for web videos
-make build                 # asks which features to include, then builds a package in dist/
+make build
 ```
 
-`make build` opens a checkbox menu of the features; `make build FEATURES="rooms library extensions"` skips it.
+It asks which features to include (a checkbox menu; `make build FEATURES="rooms library extensions"` skips it), checks
+what they need (a compiler, CMake, Ninja, Qt 6.8+, libmpv, and Node.js for rooms, web videos and extensions), offers
+to install what's missing with your package manager (Homebrew, apt, dnf or pacman) and only does so if you say yes,
+explains anything it can't install for you, installs the features' Bare packages, and builds a package in `dist/`.
+**[docs/build.md](docs/build.md)** has the details for Linux, macOS and Windows.
 With plain CMake, turn each on with its option, e.g. `-DOPENRAVE_ROOMS=ON`. Every feature is left out unless you ask
 for it: with none, the app is just the player. Rooms, web videos and extensions run on the Bare runtime; a build
 without them has no Bare inside. See [docs/build.md](docs/build.md#build-features) for the full list.

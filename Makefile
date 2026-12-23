@@ -1,14 +1,17 @@
 # OpenRave builds.
 #
-#   make build    a fully packaged app for this machine, optimised for its CPU (in dist/)
-#                 asks which optional parts to include, or FEATURES="rooms web-video library ..." skips the menu
-#   make test     a quick dev build (dev hooks on, not packaged, every feature unless FEATURES says otherwise)
+#   make build    a fully packaged app for this machine, optimised for its CPU (in dist/). One command does it all:
+#                 asks which optional parts to include (or FEATURES="rooms web-video library ..." skips the menu),
+#                 checks what they need, offers to install what's missing, installs the Bare packages, and builds
+#   make test     a quick dev build (hooks on, not packaged, every feature unless FEATURES says otherwise)
 #   make mobile   coming soon
 #   make clean
 #
 # build packages for the system it runs on: macOS gives a .dmg, Linux a .tar.gz, Windows a .zip (from Git Bash/MSYS2
 # in an MSVC developer shell). Everything the app needs is inside it: Qt, libmpv and ffmpeg, and the P2P core.
-# Needs Qt 6.8+, CMake 3.21+, Ninja, libmpv, and once: `npm ci --prefix p2p` for rooms, `npm ci --prefix resolver` for web videos.
+# Needs Qt 6.8+, CMake 3.21+, Ninja, libmpv and python3 (and Node.js for the Bare-based features): scripts/setup.py
+# checks them before each build, installs what's missing with this system's package manager if you say yes, and runs
+# `npm ci` in p2p/ and resolver/ as the features need.
 #
 # The build is tuned for this exact CPU (-mcpu/-march=native) with link-time optimisation, so it may not start on an
 # older CPU of the same kind: build on the machine, or the oldest kind of machine, you'll run it on.
@@ -47,8 +50,8 @@ KNOWN_FEATURES := rooms web-video library iptv available requests extensions hoo
 $(if $(filter-out $(KNOWN_FEATURES),$(FEATURES)),$(error unknown FEATURES: $(filter-out $(KNOWN_FEATURES),$(FEATURES)) (known: $(KNOWN_FEATURES))))
 # -DOPENRAVE_<NAME>=ON|OFF for every known feature, ON for those in $(1); web-video -> OPENRAVE_WEB_VIDEO
 feature_flags = $(foreach f,$(KNOWN_FEATURES),-DOPENRAVE_$(shell echo $(f) | tr a-z- A-Z_)=$(if $(filter $(f),$(1)),ON,OFF))
-# Each Bare package must be installed before a build with its feature: $(call need_npm,<target>,<features>)
-need_npm = $(foreach p,$(if $(filter rooms,$(2)),p2p) $(if $(filter web-video,$(2)),resolver),test -d $(p)/node_modules || { echo "make $(1): run 'npm ci --prefix $(p)' first"; exit 1; };) $(if $(filter extensions,$(2)),{ test -d p2p/node_modules || test -d resolver/node_modules || { echo "make $(1): extensions need the Bare runtime: run 'npm ci --prefix p2p' (or resolver) first"; exit 1; }; };) true
+# What these features need, checked (and, if you say yes, installed) before building: $(call setup,<features>)
+setup = command -v python3 >/dev/null || { echo "make: python3 is needed to check what the build needs: install it (macOS: xcode-select --install; Linux: your package manager's python3)"; exit 1; }; python3 scripts/setup.py $(1)
 TEST_FEATURES := $(if $(filter undefined,$(origin FEATURES)),$(KNOWN_FEATURES),$(FEATURES))
 
 .PHONY: help build test mobile clean
@@ -68,7 +71,7 @@ ifeq ($(origin FEATURES),undefined)
 	fi
 else
 	@test -n "$(OS)" || { echo "make build: don't know how to package for $(UNAME)"; exit 1; }
-	@$(call need_npm,build,$(FEATURES))
+	@$(call setup,$(FEATURES))
 	$(CMAKE) -S . -B $(BUILD) -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENRAVE_NATIVE=ON $(call feature_flags,$(FEATURES))
 	$(CMAKE) --build $(BUILD)
 	rm -rf $(DIST)/$(OS)
@@ -106,7 +109,7 @@ package-windows:
 # Dev build for trying features by hand. OPENRAVE_HOME=/some/dir make test keeps your real ~/.openrave out of it.
 TEST_BUILD := build/test
 test:
-	@$(call need_npm,test,$(TEST_FEATURES))
+	@$(call setup,$(TEST_FEATURES) hooks)
 	$(CMAKE) -S . -B $(TEST_BUILD) -G Ninja -DCMAKE_BUILD_TYPE=Debug $(call feature_flags,$(TEST_FEATURES) hooks)
 	$(CMAKE) --build $(TEST_BUILD)
 	ctest --test-dir $(TEST_BUILD) --output-on-failure
