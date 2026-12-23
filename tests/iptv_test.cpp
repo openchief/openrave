@@ -69,6 +69,29 @@ int main()
     expect(IptvCatalog::web("http://a.test/x") && IptvCatalog::web("https://a.test/x"), "http and https are fine");
     expect(!IptvCatalog::web("ftp://a.test/x") && !IptvCatalog::web("http:///x") && !IptvCatalog::web(""), "nothing else");
 
+    // Natural order: "1TV" before "11 TV".
+    const IptvCatalog n = IptvCatalog::build(R"([{"id": "a", "name": "11 TV", "country": "AF"}, {"id": "b", "name": "1TV", "country": "AF"}])",
+                                             "[]", "[]", countries, "[]", "[]");
+    expect(n.channels.size() == 2 && n.channels[0].name == "1TV", "numbers sort naturally");
+
+    // A channel's state from its streams' checks.
+    IptvStream plain, geo;
+    geo.labels = QStringList{"Geo-blocked"};
+    expect(IptvCatalog::channelState({}, {}) == "none", "no streams: none");
+    expect(IptvCatalog::channelState({plain, plain}, {"offline", "online"}) == "online", "one working: online");
+    expect(IptvCatalog::channelState({plain, plain}, {"offline", ""}).isEmpty(), "one still unchecked: not known yet");
+    expect(IptvCatalog::channelState({plain, plain}, {"offline", "offline"}) == "offline", "all dead: offline");
+    expect(IptvCatalog::channelState({geo, geo}, {"offline", "offline"}) == "limited", "dead but geo-blocked: limited");
+    expect(IptvCatalog::channelState({geo, plain}, {"offline", "offline"}) == "offline", "one unlabelled dead stream: offline");
+
+    // What a check counts as a working stream.
+    expect(IptvCatalog::looksLive(200, "application/vnd.apple.mpegurl", "#EXTM3U\n#EXT-X-VERSION:3"), "an HLS playlist");
+    expect(IptvCatalog::looksLive(200, "text/plain", "\n#EXTM3U"), "a playlist served as text");
+    expect(IptvCatalog::looksLive(200, "video/mp2t", "x"), "MPEG-TS by type");
+    expect(IptvCatalog::looksLive(200, "application/octet-stream", QByteArray(1, 0x47)), "MPEG-TS by its sync byte");
+    expect(!IptvCatalog::looksLive(404, "application/vnd.apple.mpegurl", "#EXTM3U"), "not a 200");
+    expect(!IptvCatalog::looksLive(200, "text/html", "<html>blocked</html>"), "a web page isn't a stream");
+
     if (failures == 0)
         std::printf("iptv: ok\n");
     return failures == 0 ? 0 : 1;

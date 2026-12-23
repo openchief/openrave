@@ -12,6 +12,8 @@ public:
     QQuickImageResponse *requestImageResponse(const QString &id, const QSize &requestedSize) override;
 
 private:
-    void fetch(QQuickImageResponse *response, const QString &dir, const QString &name, const QUrl &url, const QSize &requestedSize);
+    // quiet: a failure is an empty picture, not an error (iptv-org lists many logos that are gone; the row shows a letter)
+    void fetch(QQuickImageResponse *response, const QString &dir, const QString &name, const QUrl &url, const QSize &requestedSize,
+               bool quiet = false);
     QNetworkAccessManager m_net; // lives on the main thread, where the provider is made; used only from there
 };

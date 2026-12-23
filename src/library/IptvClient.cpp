@@ -5,7 +5,11 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLocale>
+#include <QTimer>
 #include <QNetworkReply>
 #include <QQmlEngine>
 #include <QSaveFile>
@@ -16,6 +20,11 @@ namespace {
 const QStringList Files{QStringLiteral("channels"), QStringLiteral("streams"), QStringLiteral("logos"),
                         QStringLiteral("countries"), QStringLiteral("categories"), QStringLiteral("blocklist")};
 constexpr qint64 FreshSecs = 24 * 60 * 60; // iptv-org rebuilds its data about once a day
+constexpr qint64 CheckMs = 3 * 60 * 60 * 1000; // a stream's check holds this long
+constexpr int MaxChecks = 4; // at once
+constexpr int MaxQueued = 40; // channels waiting; older asks (rows long scrolled past) are dropped
+constexpr int CheckTimeoutMs = 5000;
+constexpr qint64 CheckBytes = 4096; // enough to see a playlist or video start; the rest is never read
 
 QString dir() { return AppHome::path() + QStringLiteral("/iptv"); }
 QString file(const QString &name) { return dir() + QLatin1Char('/') + name + QStringLiteral(".json"); }
@@ -106,6 +115,13 @@ void IptvClient::fetched()
             read(QStringLiteral("countries")), read(QStringLiteral("categories")), read(QStringLiteral("blocklist"))));
         QMetaObject::invokeMethod(this, [this, catalog] {
             m_catalog = catalog;
+            // Checks from earlier runs that still hold.
+            const qint64 now = QDateTime::currentMSecsSinceEpoch();
+            for (const QJsonValue &v : QJsonDocument::fromJson(read(QStringLiteral("checks"))).array()) {
+                const qint64 at = qint64(v[QLatin1String("at")].toDouble());
+                if (now - at < CheckMs)
+                    m_checks.insert(v[QLatin1String("url")].toString(), {v[QLatin1String("online")].toBool(), at});
+            }
             m_byId.clear();
             for (int i = 0; i < catalog->channels.size(); ++i)
                 m_byId.insert(catalog->channels[i].id, i);
@@ -122,6 +138,7 @@ void IptvClient::rebuild()
 {
     beginResetModel();
     m_rows.clear();
+    m_rowOf.clear();
     m_matches = 0;
     if (m_catalog) {
         const QString search = m_search.trimmed();
@@ -139,8 +156,10 @@ void IptvClient::rebuild()
             }
             ++m_rows[header].count;
             ++m_matches;
-            if (!m_collapsed.contains(c.country))
+            if (!m_collapsed.contains(c.country)) {
+                m_rowOf.insert(i, int(m_rows.size()));
                 m_rows.append({i, c.country, 0, i});
+            }
         }
     }
     endResetModel();
@@ -203,6 +222,7 @@ QVariant IptvClient::data(const QModelIndex &index, int role) const
     case Flag: return c.flag;
     case Feeds: return c.feeds;
     case HasStreams: return !c.streams.isEmpty();
+    case State: return IptvCatalog::channelState(c.streams, streamStates(c));
     default: return {};
     }
 }
@@ -211,7 +231,7 @@ QHash<int, QByteArray> IptvClient::roleNames() const
 {
     return {{Kind, "kind"}, {Id, "channelId"}, {Name, "name"}, {AltName, "altName"}, {Country, "country"},
             {CountryName, "countryName"}, {Flag, "flag"}, {Feeds, "feeds"}, {HasStreams, "hasStreams"},
-            {Collapsed, "collapsed"}, {Count, "count"}};
+            {Collapsed, "collapsed"}, {Count, "count"}, {State, "streamState"}};
 }
 
 QVariantList IptvClient::categories() const
@@ -228,13 +248,128 @@ QVariantList IptvClient::streams(const QString &channelId) const
     QVariantList out;
     if (!m_catalog || !m_byId.contains(channelId))
         return out;
-    for (const IptvStream &s : m_catalog->channels[m_byId.value(channelId)].streams)
+    const IptvChannel &c = m_catalog->channels[m_byId.value(channelId)];
+    const QStringList states = streamStates(c);
+    for (int i = 0; i < c.streams.size(); ++i) {
+        const IptvStream &s = c.streams[i];
         out << QVariantMap{{"title", s.title}, {"url", s.url}, {"referrer", s.referrer}, {"userAgent", s.userAgent},
-                           {"quality", s.quality}, {"labels", s.labels}};
+                           {"quality", s.quality}, {"labels", s.labels}, {"state", states[i]}};
+    }
+    std::stable_sort(out.begin(), out.end(), [](const QVariant &a, const QVariant &b) { // working first, dead last
+        const auto rank = [](const QVariant &v) { const QString s = v.toMap().value("state").toString(); return s == "online" ? 0 : s.isEmpty() ? 1 : 2; };
+        return rank(a) < rank(b);
+    });
     return out;
 }
 
 QString IptvClient::logoUrl(const QString &channelId) const
 {
     return m_catalog && m_byId.contains(channelId) ? m_catalog->channels[m_byId.value(channelId)].logo : QString();
+}
+
+QStringList IptvClient::streamStates(const IptvChannel &c) const
+{
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    QStringList out;
+    for (const IptvStream &s : c.streams) {
+        const auto it = m_checks.constFind(s.url);
+        out << (it == m_checks.cend() || now - it->at >= CheckMs ? QString()
+                : it->online ? QStringLiteral("online") : QStringLiteral("offline"));
+    }
+    return out;
+}
+
+void IptvClient::check(const QString &channelId)
+{
+    if (!m_catalog || !m_byId.contains(channelId))
+        return;
+    const int index = m_byId.value(channelId);
+    const QStringList states = streamStates(m_catalog->channels[index]);
+    if (!states.contains(QString()))
+        return; // none to check: all checked lately, or no streams
+    m_queue.removeAll(index);
+    m_queue.append(index);
+    while (m_queue.size() > MaxQueued)
+        m_queue.removeFirst();
+    pump();
+}
+
+void IptvClient::pump()
+{
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    while (m_running.size() < MaxChecks && !m_queue.isEmpty()) {
+        const int index = m_queue.takeLast();
+        const IptvChannel &c = m_catalog->channels[index];
+        for (const IptvStream &s : c.streams) {
+            const auto it = m_checks.constFind(s.url);
+            if ((it != m_checks.cend() && now - it->at < CheckMs) || m_running.contains(s.url))
+                continue;
+            if (m_running.size() >= MaxChecks) { // the rest of this channel later
+                m_queue.append(index);
+                break;
+            }
+            m_running.insert(s.url);
+            QNetworkRequest request{QUrl(s.url)};
+            request.setTransferTimeout(CheckTimeoutMs);
+            // HTTP/1.1, as mpv asks: some stream hosts get HTTP/2 wrong, and a check must see what the player will.
+            request.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
+            if (!s.referrer.isEmpty())
+                request.setRawHeader("Referer", s.referrer.toUtf8().replace('\r', "").replace('\n', ""));
+            if (!s.userAgent.isEmpty())
+                request.setHeader(QNetworkRequest::UserAgentHeader, s.userAgent);
+            QNetworkReply *reply = m_net.get(request);
+            auto done = std::make_shared<bool>(false);
+            const QString url = s.url;
+            const auto judge = [this, reply, done, url] {
+                if (*done)
+                    return;
+                *done = true;
+                const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+                const bool online = reply->error() == QNetworkReply::NoError || reply->bytesAvailable() > 0
+                    ? IptvCatalog::looksLive(status, reply->rawHeader("Content-Type"), reply->peek(CheckBytes))
+                    : false;
+                reply->abort(); // a live stream never ends on its own: stop reading here
+                reply->deleteLater();
+                checked(url, online);
+            };
+            connect(reply, &QNetworkReply::readyRead, this, [reply, judge] {
+                if (reply->bytesAvailable() >= CheckBytes)
+                    judge();
+            });
+            connect(reply, &QNetworkReply::finished, this, judge);
+        }
+    }
+}
+
+void IptvClient::checked(const QString &url, bool online)
+{
+    m_running.remove(url);
+    m_checks.insert(url, {online, QDateTime::currentMSecsSinceEpoch()});
+    for (int i = 0; m_catalog && i < m_catalog->channels.size(); ++i) { // the rows showing a channel with this stream
+        if (!m_rowOf.contains(i))
+            continue;
+        for (const IptvStream &s : m_catalog->channels[i].streams) {
+            if (s.url == url) {
+                const QModelIndex row = index(m_rowOf.value(i));
+                emit dataChanged(row, row, {State});
+                break;
+            }
+        }
+    }
+    if (!m_saveQueued) { // one write for a burst of checks
+        m_saveQueued = true;
+        QTimer::singleShot(2000, this, &IptvClient::saveChecks);
+    }
+    pump();
+}
+
+void IptvClient::saveChecks()
+{
+    m_saveQueued = false;
+    QJsonArray out;
+    for (auto it = m_checks.cbegin(); it != m_checks.cend(); ++it)
+        out.append(QJsonObject{{"url", it.key()}, {"online", it->online}, {"at", double(it->at)}});
+    QSaveFile f(file(QStringLiteral("checks")));
+    if (f.open(QIODevice::WriteOnly) && f.write(QJsonDocument(out).toJson(QJsonDocument::Compact)) >= 0)
+        f.commit();
 }

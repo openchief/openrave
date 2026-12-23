@@ -59,10 +59,10 @@ QQuickImageResponse *ArtworkProvider::requestImageResponse(const QString &id, co
     if (const auto m = iptv.match(id); m.hasMatch()) {
         const QString url = IptvClient::instance()->logoUrl(m.captured(1));
         if (url.isEmpty()) {
-            response->finish({}, QStringLiteral("no logo"));
+            response->finish({}, {}); // none listed: quietly nothing
             return response;
         }
-        fetch(response, AppHome::metadataDir() + QStringLiteral("/iptv"), m.captured(1), QUrl(url), requestedSize);
+        fetch(response, AppHome::metadataDir() + QStringLiteral("/iptv"), m.captured(1), QUrl(url), requestedSize, true);
         return response;
     }
 
@@ -85,11 +85,12 @@ QQuickImageResponse *ArtworkProvider::requestImageResponse(const QString &id, co
 }
 
 // From <dir>/<name> if it's there, else downloaded from url and saved there (only if it's a real picture).
-void ArtworkProvider::fetch(QQuickImageResponse *r, const QString &dir, const QString &name, const QUrl &url, const QSize &requestedSize)
+void ArtworkProvider::fetch(QQuickImageResponse *r, const QString &dir, const QString &name, const QUrl &url, const QSize &requestedSize,
+                            bool quiet)
 {
     auto *response = static_cast<ArtResponse *>(r);
     const QString file = dir + QLatin1Char('/') + name;
-    QThreadPool::globalInstance()->start([this, response, file, dir, url, requestedSize] {
+    QThreadPool::globalInstance()->start([this, response, file, dir, url, requestedSize, quiet] {
         QFile cached(file);
         if (cached.open(QIODevice::ReadOnly)) {
             const QImage image = decode(cached.readAll(), requestedSize);
@@ -99,14 +100,14 @@ void ArtworkProvider::fetch(QQuickImageResponse *r, const QString &dir, const QS
             }
         }
         // Not on disk yet: download on the main thread (where m_net lives), then decode and save off it.
-        QMetaObject::invokeMethod(&m_net, [this, response, file, dir, url, requestedSize] {
+        QMetaObject::invokeMethod(&m_net, [this, response, file, dir, url, requestedSize, quiet] {
             QNetworkReply *reply = m_net.get(QNetworkRequest(url));
-            QObject::connect(reply, &QNetworkReply::finished, reply, [reply, response, file, dir, requestedSize] {
+            QObject::connect(reply, &QNetworkReply::finished, reply, [reply, response, file, dir, requestedSize, quiet] {
                 reply->deleteLater();
                 const QByteArray bytes = reply->readAll();
                 const bool ok = reply->error() == QNetworkReply::NoError;
                 const QString error = reply->errorString();
-                QThreadPool::globalInstance()->start([response, bytes, ok, error, file, dir, requestedSize] {
+                QThreadPool::globalInstance()->start([response, bytes, ok, error, file, dir, requestedSize, quiet] {
                     const QImage image = ok ? decode(bytes, requestedSize) : QImage();
                     if (!image.isNull()) { // only real pictures are kept
                         QDir().mkpath(dir);
@@ -114,7 +115,7 @@ void ArtworkProvider::fetch(QQuickImageResponse *r, const QString &dir, const QS
                         if (out.open(QIODevice::WriteOnly) && out.write(bytes) == bytes.size())
                             out.commit();
                     }
-                    response->finish(image, image.isNull() ? (ok ? QStringLiteral("not an image") : error) : QString());
+                    response->finish(image, image.isNull() && !quiet ? (ok ? QStringLiteral("not an image") : error) : QString());
                 });
             });
         }, Qt::QueuedConnection);

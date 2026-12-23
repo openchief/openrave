@@ -358,6 +358,7 @@ FocusScope {
                 // Speed is the room's; the others are this viewer's own.
                 ToolButton {
                     id: speedButton
+                    visible: !view.live // live TV runs at its own pace
                     enabled: sync.canControl
                     implicitHeight: 40
                     text: sync.rate + "×"

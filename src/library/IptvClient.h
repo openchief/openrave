@@ -28,7 +28,7 @@ class IptvClient : public QAbstractListModel
     Q_PROPERTY(QVariantList categories READ categories NOTIFY statusChanged) // [{ id, name }]
 
 public:
-    enum Role { Kind = Qt::UserRole + 1, Id, Name, AltName, Country, CountryName, Flag, Feeds, HasStreams, Collapsed, Count };
+    enum Role { Kind = Qt::UserRole + 1, Id, Name, AltName, Country, CountryName, Flag, Feeds, HasStreams, Collapsed, Count, State };
 
     static IptvClient *instance();
     static IptvClient *create(QQmlEngine *, QJSEngine *);
@@ -46,8 +46,11 @@ public:
 
     Q_INVOKABLE void load(); // download what's stale, then read it all; once per run, unless it failed
     Q_INVOKABLE void toggleCountry(const QString &country);
-    // A channel's streams: [{ title, url, referrer, userAgent, quality, labels }]
+    // A channel's streams, working ones first: [{ title, url, referrer, userAgent, quality, labels, state }]
     Q_INVOKABLE QVariantList streams(const QString &channelId) const;
+    // Check this channel's streams (a row on screen asks): those not checked in the last few hours, a few at a time,
+    // the latest asked first. Each check reads the start of the stream, never the video itself.
+    Q_INVOKABLE void check(const QString &channelId);
     QString logoUrl(const QString &channelId) const; // for image://art/iptv/<id> (ArtworkProvider)
 
 signals:
@@ -59,6 +62,10 @@ private:
     void setStatus(const QString &status, const QString &error = {});
     void fetched(); // a download finished: when all have, read the files (off the main thread)
     void rebuild(); // the rows, from the catalogue, filters and collapsed countries
+    QStringList streamStates(const IptvChannel &c) const; // per stream: "online", "offline" or ""
+    void pump(); // start queued checks while there's room
+    void checked(const QString &url, bool online);
+    void saveChecks();
 
     struct Row { int channel; QString country; int count; int first; }; // channel -1: the country's header
     QNetworkAccessManager m_net;
@@ -69,4 +76,10 @@ private:
     QString m_status, m_error, m_search, m_category;
     int m_matches = 0;
     int m_pending = 0;
+    QHash<int, int> m_rowOf; // channel index -> its row, while shown
+    struct Check { bool online; qint64 at; };
+    QHash<QString, Check> m_checks; // stream url -> last check (kept in <home>/iptv/checks.json)
+    QList<int> m_queue; // channels to check, latest asked last
+    QSet<QString> m_running; // stream urls being checked
+    bool m_saveQueued = false;
 };

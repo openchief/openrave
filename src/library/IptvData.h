@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QCollator>
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -106,15 +107,48 @@ struct IptvCatalog
             c.feeds = int(feeds.size());
             out.channels << c;
         }
-        std::sort(out.channels.begin(), out.channels.end(), [](const IptvChannel &a, const IptvChannel &b) {
-            const int byCountry = a.countryName.compare(b.countryName, Qt::CaseInsensitive);
-            return byCountry != 0 ? byCountry < 0 : a.name.compare(b.name, Qt::CaseInsensitive) < 0;
+        QCollator natural; // "1TV" before "11 TV", as on iptv-org's site
+        natural.setNumericMode(true);
+        natural.setCaseSensitivity(Qt::CaseInsensitive);
+        std::sort(out.channels.begin(), out.channels.end(), [&natural](const IptvChannel &a, const IptvChannel &b) {
+            const int byCountry = natural.compare(a.countryName, b.countryName);
+            return byCountry != 0 ? byCountry < 0 : natural.compare(a.name, b.name) < 0;
         });
         for (const QString &id : usedCategories)
             out.categories.append({id, categoryNames.value(id, id)});
         std::sort(out.categories.begin(), out.categories.end(),
                   [](const auto &a, const auto &b) { return a.second.compare(b.second, Qt::CaseInsensitive) < 0; });
         return out;
+    }
+
+    // A channel's status from its streams' checks (IptvClient): "online" if one works, "limited" if none works but all
+    // are marked geo-blocked or not 24/7 (they may work elsewhere, or later), "offline" if all failed, "" while not all
+    // are known, "none" with no streams. states: per stream, "online", "offline" or "" (not checked yet).
+    static QString channelState(const QList<IptvStream> &streams, const QStringList &states)
+    {
+        if (streams.isEmpty())
+            return QStringLiteral("none");
+        bool unknown = false, limited = true;
+        for (int i = 0; i < streams.size(); ++i) {
+            const QString s = states.value(i);
+            if (s == QLatin1String("online"))
+                return QStringLiteral("online");
+            unknown = unknown || s.isEmpty();
+            limited = limited && !streams[i].labels.isEmpty();
+        }
+        return unknown ? QString() : limited ? QStringLiteral("limited") : QStringLiteral("offline");
+    }
+
+    // A check's answer: a 200 with an HLS playlist, or with video, is a working stream.
+    static bool looksLive(int httpStatus, const QByteArray &contentType, const QByteArray &firstBytes)
+    {
+        if (httpStatus != 200)
+            return false;
+        if (firstBytes.trimmed().startsWith("#EXTM3U"))
+            return true;
+        const QByteArray type = contentType.toLower();
+        return type.startsWith("video/") || type.contains("mp2t") || type.contains("mpegurl") || type.startsWith("audio/")
+            || (!firstBytes.isEmpty() && firstBytes.at(0) == 0x47); // an MPEG-TS sync byte
     }
 
     // Stream and logo URLs: http or https only (many IPTV hosts have no https), nothing local or odd.

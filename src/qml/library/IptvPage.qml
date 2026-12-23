@@ -4,14 +4,23 @@ import QtQuick.Layouts
 import OpenRave
 
 // IPTV: iptv-org's channels by country (IptvClient), with search and a category. A channel with streams opens a list
-// of them to pick from; the pick plays in the main player. The dot is green when iptv-org lists a stream for the
-// channel and red when it lists none (as on iptv-org's own site); it doesn't check the stream itself.
+// of them to pick from; the pick plays in the main player. Each row on screen has its streams checked (IptvClient.check):
+// the dot is green when one works, amber when none does but they're marked geo-blocked or not 24/7, red when they're
+// all dead or there are none, and grey until checked.
 Item {
     id: page
     readonly property bool hasHero: false
     property real sidePadding: 48
     property real topInset: 72
     signal playStream(var stream, string title)
+
+    function stateColor(s) {
+        return s === "online" ? Theme.accent : s === "limited" ? "#ffb74d" : s === "offline" || s === "none" ? Theme.danger : Theme.textTertiary
+    }
+    function stateText(s) {
+        return s === "online" ? qsTr("Working") : s === "limited" ? qsTr("Not answering, but marked geo-blocked or not 24/7")
+             : s === "offline" ? qsTr("Not answering") : s === "none" ? qsTr("No stream listed") : qsTr("Checking…")
+    }
 
     Component.onCompleted: IptvClient.load()
 
@@ -76,7 +85,11 @@ Item {
                 required property bool hasStreams
                 required property bool collapsed
                 required property int count
+                required property string streamState
                 readonly property bool header: kind === "country"
+                function ask() { if (!header && hasStreams) IptvClient.check(channelId) } // on screen: check its streams
+                Component.onCompleted: ask()
+                onChannelIdChanged: ask() // reused for another channel
                 width: ListView.view.width
                 height: header ? 52 : 68
                 hoverEnabled: true
@@ -122,9 +135,9 @@ Item {
                                 fillMode: Image.PreserveAspectFit
                                 asynchronous: true
                             }
-                            Label { // no logo: its first letter
+                            Label { // no logo, or one that's gone (an empty picture): its first letter
                                 anchors.centerIn: parent
-                                visible: logo.status !== Image.Ready
+                                visible: logo.status !== Image.Ready || logo.implicitWidth <= 0
                                 text: row.name.slice(0, 1)
                                 color: Theme.textTertiary
                                 font.pixelSize: 22
@@ -165,9 +178,10 @@ Item {
                             implicitWidth: 10
                             implicitHeight: 10
                             radius: 5
-                            color: row.hasStreams ? Theme.accent : Theme.danger
+                            color: page.stateColor(row.streamState)
+                            Behavior on color { ColorAnimation { duration: Theme.duration } }
                             ToolTip.visible: dotHover.hovered
-                            ToolTip.text: row.hasStreams ? qsTr("Has a stream") : qsTr("No stream listed")
+                            ToolTip.text: page.stateText(row.streamState)
                             HoverHandler { id: dotHover }
                         }
                     }
@@ -209,6 +223,12 @@ Item {
                     required property var modelData
                     Layout.fillWidth: true
                     spacing: 12
+                    Rectangle {
+                        implicitWidth: 8
+                        implicitHeight: 8
+                        radius: 4
+                        color: page.stateColor(streamRow.modelData.state)
+                    }
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 2
@@ -222,7 +242,7 @@ Item {
                         Label {
                             Layout.fillWidth: true
                             visible: text !== ""
-                            text: [streamRow.modelData.quality].concat(streamRow.modelData.labels).filter((s) => s).join(" · ")
+                            text: [page.stateText(streamRow.modelData.state), streamRow.modelData.quality].concat(streamRow.modelData.labels).filter((s) => s).join(" · ")
                             color: Theme.textTertiary
                             font.pixelSize: Theme.fontSmall
                             textFormat: Text.PlainText
