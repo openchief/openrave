@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
+import OpenRave
 
 // The room: join or create when outside one; invite code, Disconnect and chat inside one.
 // Main.qml docks it on the right (resizable) on desktop and gives it the full width on mobile.
@@ -59,7 +60,7 @@ Item {
                 id: roomMenuButton
                 visible: panel.inRoom
                 large: true
-                icon.source: "icons/dots-three-vertical.svg" // Phosphor "dots-three-vertical": room actions, not app settings
+                icon.source: "../../assets/icons/dots-three-vertical.svg" // Phosphor "dots-three-vertical": room actions, not app settings
                 Accessible.name: qsTr("Room settings")
                 ToolTip.visible: hovered && !roomMenu.visible
                 ToolTip.text: qsTr("Room settings")
@@ -118,7 +119,7 @@ Item {
                                 id: copyButton
                                 property bool copied: false
                                 large: true
-                                icon.source: copied ? "icons/check.svg" : "icons/copy.svg" // Phosphor "copy" / "check" (regular)
+                                icon.source: copied ? "../../assets/icons/check.svg" : "../../assets/icons/copy.svg" // Phosphor "copy" / "check" (regular)
                                 Accessible.name: copied ? qsTr("Invite code copied") : qsTr("Copy invite code")
                                 ToolTip.visible: hovered
                                 ToolTip.text: copied ? qsTr("Copied") : qsTr("Copy")
@@ -174,7 +175,7 @@ Item {
                                 }
                                 IconButton {
                                     visible: panel.bridge.isHost
-                                    icon.source: "icons/user-switch.svg"
+                                    icon.source: "../../assets/icons/user-switch.svg"
                                     Accessible.name: qsTr("Make %1 the host").arg(member.modelData.label)
                                     ToolTip.visible: hovered
                                     ToolTip.text: qsTr("Make host")
@@ -182,7 +183,7 @@ Item {
                                 }
                                 IconButton {
                                     visible: panel.bridge.isHost
-                                    icon.source: "icons/user-circle-minus.svg"
+                                    icon.source: "../../assets/icons/user-circle-minus.svg"
                                     icon.color: Theme.danger
                                     Accessible.name: qsTr("Remove %1 from the room").arg(member.modelData.label)
                                     ToolTip.visible: hovered

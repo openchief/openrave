@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
+import OpenRave
 
 // A title as a wide backdrop card: the picture, its name on a fade, and a corner badge for new or upcoming titles.
 AbstractButton {

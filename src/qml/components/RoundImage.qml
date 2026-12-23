@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Effects
+import OpenRave
 
 // An image cropped to fill, with rounded corners (Image itself can't round them). Fades in once loaded.
 Item {

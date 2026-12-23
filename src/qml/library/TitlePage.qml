@@ -254,7 +254,7 @@ Flickable {
                     }
                     IconImage {
                         visible: (page.details?.vote_average ?? 0) > 0
-                        source: "icons/star-fill.svg" // Phosphor "star-fill"
+                        source: "../../assets/icons/star-fill.svg" // Phosphor "star-fill"
                         sourceSize: Qt.size(14, 14)
                         color: Theme.olive500
                     }
@@ -284,7 +284,7 @@ Flickable {
                     Layout.topMargin: 4
                     accent: true
                     text: qsTr("Watch trailer")
-                    icon.source: "icons/play.svg" // Phosphor "play-fill"
+                    icon.source: "../../assets/icons/play.svg" // Phosphor "play-fill"
                     onClicked: {
                         page.trailerOpened = true // the background one stops: no two trailers at once
                         page.playTrailer(page.trailer, page.name)
@@ -306,7 +306,7 @@ Flickable {
                 opacity: background.rolling && !background.dismissed ? 1 : 0
                 visible: opacity > 0
                 Behavior on opacity { NumberAnimation { duration: Theme.duration } }
-                icon.source: page.backgroundMuted ? "icons/speaker-x.svg" : "icons/speaker-high.svg" // Phosphor "speaker-x" / "speaker-high"
+                icon.source: page.backgroundMuted ? "../../assets/icons/speaker-x.svg" : "../../assets/icons/speaker-high.svg" // Phosphor "speaker-x" / "speaker-high"
                 Accessible.name: page.backgroundMuted ? qsTr("Unmute trailer") : qsTr("Mute trailer")
                 ToolTip.visible: hovered
                 ToolTip.text: Accessible.name
@@ -665,7 +665,7 @@ Flickable {
                     anchors.verticalCenter: parent.verticalCenter
                     shown: episodeHover.hovered
                     enabled: !episodeList.atXBeginning
-                    icon.source: "icons/caret-left.svg" // Phosphor "caret-left"
+                    icon.source: "../../assets/icons/caret-left.svg" // Phosphor "caret-left"
                     Accessible.name: qsTr("Previous episodes")
                     onClicked: episodeList.page(-1)
                 }
@@ -674,7 +674,7 @@ Flickable {
                     anchors.verticalCenter: parent.verticalCenter
                     shown: episodeHover.hovered
                     enabled: !episodeList.atXEnd
-                    icon.source: "icons/caret-right.svg" // Phosphor "caret-right"
+                    icon.source: "../../assets/icons/caret-right.svg" // Phosphor "caret-right"
                     Accessible.name: qsTr("Next episodes")
                     onClicked: episodeList.page(1)
                 }

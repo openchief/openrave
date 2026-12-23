@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Controls.impl // IconImage
+import OpenRave
 
 // A round previous/next arrow over pictures: fades in while `shown` (on hover), out when disabled.
 AbstractButton {

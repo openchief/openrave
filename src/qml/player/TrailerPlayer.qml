@@ -105,7 +105,7 @@ Popup {
                     BarButton {
                         id: closeButton
                         anchors { right: parent.right; rightMargin: 16; top: parent.top; topMargin: 16 }
-                        icon.source: "icons/x.svg" // Phosphor "x"
+                        icon.source: "../../assets/icons/x.svg" // Phosphor "x"
                         tip: qsTr("Close (Esc)")
                         onClicked: popup.close()
                     }
@@ -123,7 +123,7 @@ Popup {
                         spacing: 4
                         BarButton {
                             enabled: player.loaded
-                            icon.source: player.paused ? "icons/play.svg" : "icons/pause.svg" // Phosphor "play-fill" / "pause-fill"
+                            icon.source: player.paused ? "../../assets/icons/play.svg" : "../../assets/icons/pause.svg" // Phosphor "play-fill" / "pause-fill"
                             tip: player.paused ? qsTr("Play (Space)") : qsTr("Pause (Space)")
                             onClicked: player.setPaused(!player.paused)
                         }
@@ -150,7 +150,7 @@ Popup {
                             font.features: { "tnum": 1 }
                         }
                         BarButton {
-                            icon.source: player.muted || player.volume === 0 ? "icons/speaker-x.svg" : "icons/speaker-high.svg" // Phosphor "speaker-x" / "speaker-high"
+                            icon.source: player.muted || player.volume === 0 ? "../../assets/icons/speaker-x.svg" : "../../assets/icons/speaker-high.svg" // Phosphor "speaker-x" / "speaker-high"
                             tip: player.muted ? qsTr("Unmute (M)") : qsTr("Mute (M)")
                             onClicked: player.muted = !player.muted
                         }

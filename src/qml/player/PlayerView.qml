@@ -213,7 +213,7 @@ FocusScope {
                     contentItem: RowLayout {
                         spacing: 10
                         Image {
-                            source: "icons/check.svg"
+                            source: "../../assets/icons/check.svg"
                             sourceSize: Qt.size(16, 16)
                             opacity: choice.modelData.checked ? 1 : 0
                             Accessible.ignored: true
@@ -282,25 +282,25 @@ FocusScope {
 
                 BarButton {
                     // Always usable: without control of the room, it pauses just this player (SyncController.localPause).
-                    icon.source: sync.playing ? "icons/pause.svg" : "icons/play.svg" // Phosphor "play-fill" / "pause-fill"
+                    icon.source: sync.playing ? "../../assets/icons/pause.svg" : "../../assets/icons/play.svg" // Phosphor "play-fill" / "pause-fill"
                     tip: sync.playing ? qsTr("Pause (Space)") : qsTr("Play (Space)")
                     onClicked: view.togglePlay()
                 }
                 BarButton {
                     enabled: sync.canControl
-                    icon.source: "icons/rewind.svg" // Phosphor "rewind"
+                    icon.source: "../../assets/icons/rewind.svg" // Phosphor "rewind"
                     tip: qsTr("Back 10 seconds (←)")
                     onClicked: view.skip(-10)
                 }
                 BarButton {
                     enabled: sync.canControl
-                    icon.source: "icons/fast-forward.svg" // Phosphor "fast-forward"
+                    icon.source: "../../assets/icons/fast-forward.svg" // Phosphor "fast-forward"
                     tip: qsTr("Forward 10 seconds (→)")
                     onClicked: view.skip(10)
                 }
                 BarButton {
                     visible: sync.canSyncToHost
-                    icon.source: "icons/arrow-counter-clockwise.svg" // Phosphor "arrow-counter-clockwise"
+                    icon.source: "../../assets/icons/arrow-counter-clockwise.svg" // Phosphor "arrow-counter-clockwise"
                     tip: qsTr("Sync to host: jump to where the host is")
                     onClicked: sync.syncToHost()
                 }
@@ -394,7 +394,7 @@ FocusScope {
                 }
                 BarButton {
                     visible: view.tracksOf("audio").length > 1
-                    icon.source: "icons/translate.svg"
+                    icon.source: "../../assets/icons/translate.svg"
                     tip: qsTr("Audio track")
                     onClicked: audioList.open()
                     PickList {
@@ -405,7 +405,7 @@ FocusScope {
                     }
                 }
                 BarButton {
-                    icon.source: "icons/frame-corners.svg" // Phosphor "frame-corners"
+                    icon.source: "../../assets/icons/frame-corners.svg" // Phosphor "frame-corners"
                     tip: qsTr("Aspect ratio")
                     onClicked: aspectList.open()
                     PickList {
@@ -419,7 +419,7 @@ FocusScope {
                     }
                 }
                 BarButton {
-                    icon.source: "icons/crop.svg" // Phosphor "crop"
+                    icon.source: "../../assets/icons/crop.svg" // Phosphor "crop"
                     tip: qsTr("Crop")
                     onClicked: cropList.open()
                     PickList {
@@ -433,7 +433,7 @@ FocusScope {
                     }
                 }
                 BarButton {
-                    icon.source: "icons/subtitles.svg"
+                    icon.source: "../../assets/icons/subtitles.svg"
                     tip: qsTr("Subtitles")
                     onClicked: subList.open()
                     PickList {
@@ -447,7 +447,7 @@ FocusScope {
                     }
                 }
                 BarButton {
-                    icon.source: player.muted || player.volume === 0 ? "icons/speaker-x.svg" : "icons/speaker-high.svg"
+                    icon.source: player.muted || player.volume === 0 ? "../../assets/icons/speaker-x.svg" : "../../assets/icons/speaker-high.svg"
                     tip: player.muted ? qsTr("Unmute (M)") : qsTr("Mute (M)")
                     onClicked: player.muted = !player.muted
                 }
@@ -457,7 +457,7 @@ FocusScope {
                     target: player
                 }
                 BarButton {
-                    icon.source: "icons/folder-open.svg"
+                    icon.source: "../../assets/icons/folder-open.svg"
                     tip: qsTr("Open video")
                     onClicked: openDialog.open()
                 }
@@ -485,13 +485,13 @@ FocusScope {
                 }
                 BarButton {
                     visible: Features.rooms
-                    icon.source: "icons/chat-circle-text.svg" // Phosphor "chat-circle-text"
+                    icon.source: "../../assets/icons/chat-circle-text.svg" // Phosphor "chat-circle-text"
                     checked: view.roomOpen // shown, not toggled by the click: the window owns roomOpen
                     tip: view.roomOpen ? qsTr("Hide room and chat") : qsTr("Show room and chat")
                     onClicked: view.toggleRoom()
                 }
                 BarButton {
-                    icon.source: view.fullscreen ? "icons/corners-in.svg" : "icons/corners-out.svg"
+                    icon.source: view.fullscreen ? "../../assets/icons/corners-in.svg" : "../../assets/icons/corners-out.svg"
                     tip: view.fullscreen ? qsTr("Exit full screen (F)") : qsTr("Full screen (F)")
                     onClicked: view.toggleFullscreen()
                 }

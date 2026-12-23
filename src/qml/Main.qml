@@ -265,7 +265,7 @@ ApplicationWindow {
                     IconButton {
                         visible: window.playerMode === "mini" && miniHover.hovered
                         anchors { top: parent.top; right: parent.right; margins: 8 }
-                        icon.source: "icons/x.svg" // Phosphor "x"
+                        icon.source: "../assets/icons/x.svg" // Phosphor "x"
                         Accessible.name: qsTr("Close player")
                         ToolTip.visible: hovered
                         ToolTip.text: qsTr("Close (keeps playing; the player button brings it back)")
@@ -334,7 +334,7 @@ ApplicationWindow {
             RowLayout {
                 spacing: 10
                 Image {
-                    source: "logo.svg" // our mark: a circle running on into an alpha
+                    source: "../assets/images/logo.svg" // our mark: a circle running on into an alpha
                     sourceSize: Qt.size(28, 28)
                     Accessible.ignored: true // the name next to it says it
                 }
@@ -406,7 +406,7 @@ ApplicationWindow {
                 onTextEdited: { window.showPlayer = false; window.showSettings = false }
                 IconImage {
                     anchors.verticalCenter: parent.verticalCenter
-                    source: "icons/magnifying-glass.svg" // Phosphor "magnifying-glass"
+                    source: "../assets/icons/magnifying-glass.svg" // Phosphor "magnifying-glass"
                     sourceSize: Qt.size(18, 18)
                     color: Theme.gray300
                 }
@@ -415,7 +415,7 @@ ApplicationWindow {
             IconButton {
                 visible: Features.library // without it the player is always the main view
                 large: true
-                icon.source: "icons/monitor-play.svg" // Phosphor "monitor-play": the theatre
+                icon.source: "../assets/icons/monitor-play.svg" // Phosphor "monitor-play": the theatre
                 Accessible.name: qsTr("Player")
                 ToolTip.visible: hovered
                 ToolTip.text: window.playerMode === "full" ? qsTr("Back to the library") : qsTr("Player")
@@ -430,7 +430,7 @@ ApplicationWindow {
 
             IconButton {
                 large: true
-                icon.source: "icons/gear.svg" // Phosphor "gear" (regular)
+                icon.source: "../assets/icons/gear.svg" // Phosphor "gear" (regular)
                 Accessible.name: qsTr("Settings")
                 ToolTip.visible: hovered
                 ToolTip.text: qsTr("Settings")
@@ -448,7 +448,7 @@ ApplicationWindow {
                 id: roomButton
                 visible: Features.rooms
                 large: true
-                icon.source: "icons/door.svg" // Phosphor "door" (regular)
+                icon.source: "../assets/icons/door.svg" // Phosphor "door" (regular)
                 Accessible.name: qsTr("Room")
                 ToolTip.visible: hovered
                 ToolTip.text: qsTr("Room (%1)").arg(roomShortcut.nativeText)

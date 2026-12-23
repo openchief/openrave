@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls.Basic
+import OpenRave
 
 // A round icon button for a player's control bar, white on the video.
 ToolButton {

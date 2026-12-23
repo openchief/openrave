@@ -1,4 +1,5 @@
 import QtQuick
+import OpenRave
 
 // Loads one QML file of a UI extension (Extensions.list entry's ui: button, settings or section). The extension's
 // root item gets `extension` ({ id, name, folder, dataDir }) if it declares that property; through `import OpenRave`

@@ -20,7 +20,10 @@ option(OPENRAVE_REQUESTS "The library's Requests section" OFF)
 option(OPENRAVE_EXTENSIONS "Extensions from <OpenRave home>/extensions, each turned on in Settings: mpv scripts and video sources (ships the Bare runtime)" OFF)
 set(OPENRAVE_FEATURES ROOMS WEB_VIDEO LIBRARY IPTV AVAILABLE REQUESTS EXTENSIONS)
 
-qt_add_executable(openrave src/main.cpp)
+# src/ is grouped by area; headers include each other by name, so every area is on the include path.
+set(OPENRAVE_SRC_DIRS src/app src/player src/room src/library src/extensions)
+
+qt_add_executable(openrave src/app/main.cpp)
 
 set_source_files_properties(src/qml/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 
@@ -29,60 +32,60 @@ qt_add_qml_module(openrave
     QML_FILES
         src/qml/Main.qml
         src/qml/Theme.qml
-        src/qml/IconButton.qml
-        src/qml/FlatButton.qml
-        src/qml/UnderlineField.qml
-        src/qml/ThemedDialog.qml
-        src/qml/SettingsPage.qml
-        src/qml/RoomPanel.qml
-        src/qml/PlayerView.qml
-        src/qml/LibraryView.qml
-        src/qml/BrowsePage.qml
-        src/qml/TitlePage.qml
-        src/qml/SearchPage.qml
-        src/qml/HeroCarousel.qml
-        src/qml/MediaRow.qml
-        src/qml/MediaCard.qml
-        src/qml/RoundImage.qml
-        src/qml/EmptyState.qml
-        src/qml/TmdbAttribution.qml
-        src/qml/BarButton.qml
-        src/qml/SeekBar.qml
-        src/qml/VolumeBar.qml
-        src/qml/OpenVideoForm.qml
-        src/qml/NavArrow.qml
-        src/qml/SettingSwitch.qml
-        src/qml/TrailerPlayer.qml
-        src/qml/ExtensionLoader.qml
-    SOURCES src/Features.h src/P2PBridge.h src/P2PBridge.cpp src/AppHome.h src/NodeKey.h src/BareRuntime.h src/VideoLink.h
-        src/MpvPlayer.h src/MpvPlayer.cpp src/SyncController.h src/SyncController.cpp src/Drift.h src/DevHooks.h
-        src/TmdbClient.h src/TmdbClient.cpp src/ArtworkProvider.h src/ArtworkProvider.cpp
-        src/ExtensionManifest.h src/Extensions.h src/Extensions.cpp
-    RESOURCES src/qml/icons/door.svg src/qml/icons/gear.svg src/qml/icons/copy.svg src/qml/icons/check.svg
-        src/qml/icons/user-switch.svg src/qml/icons/user-circle-minus.svg src/qml/icons/dots-three-vertical.svg src/qml/logo.svg src/qml/tmdb-logo.svg
-        src/qml/icons/chat-circle-text.svg
-        src/qml/icons/play.svg src/qml/icons/pause.svg src/qml/icons/folder-open.svg
-        src/qml/icons/arrow-counter-clockwise.svg src/qml/icons/rewind.svg src/qml/icons/fast-forward.svg src/qml/icons/frame-corners.svg src/qml/icons/crop.svg src/qml/icons/subtitles.svg
-        src/qml/icons/translate.svg src/qml/icons/speaker-high.svg src/qml/icons/speaker-x.svg
-        src/qml/icons/corners-out.svg src/qml/icons/corners-in.svg
-        src/qml/icons/trend-up.svg src/qml/icons/info.svg src/qml/icons/magnifying-glass.svg src/qml/icons/monitor-play.svg
-        src/qml/icons/x.svg src/qml/icons/caret-left.svg src/qml/icons/caret-right.svg src/qml/icons/arrow-left.svg
-        src/qml/icons/star-fill.svg
+        src/qml/components/IconButton.qml
+        src/qml/components/FlatButton.qml
+        src/qml/components/UnderlineField.qml
+        src/qml/components/ThemedDialog.qml
+        src/qml/settings/SettingsPage.qml
+        src/qml/room/RoomPanel.qml
+        src/qml/player/PlayerView.qml
+        src/qml/library/LibraryView.qml
+        src/qml/library/BrowsePage.qml
+        src/qml/library/TitlePage.qml
+        src/qml/library/SearchPage.qml
+        src/qml/library/HeroCarousel.qml
+        src/qml/library/MediaRow.qml
+        src/qml/library/MediaCard.qml
+        src/qml/components/RoundImage.qml
+        src/qml/components/EmptyState.qml
+        src/qml/library/TmdbAttribution.qml
+        src/qml/components/BarButton.qml
+        src/qml/components/SeekBar.qml
+        src/qml/components/VolumeBar.qml
+        src/qml/player/OpenVideoForm.qml
+        src/qml/components/NavArrow.qml
+        src/qml/components/SettingSwitch.qml
+        src/qml/player/TrailerPlayer.qml
+        src/qml/extensions/ExtensionLoader.qml
+    SOURCES src/app/Features.h src/room/P2PBridge.h src/room/P2PBridge.cpp src/app/AppHome.h src/room/NodeKey.h src/app/BareRuntime.h src/player/VideoLink.h
+        src/player/MpvPlayer.h src/player/MpvPlayer.cpp src/room/SyncController.h src/room/SyncController.cpp src/room/Drift.h src/app/DevHooks.h
+        src/library/TmdbClient.h src/library/TmdbClient.cpp src/library/ArtworkProvider.h src/library/ArtworkProvider.cpp
+        src/extensions/ExtensionManifest.h src/extensions/Extensions.h src/extensions/Extensions.cpp
+    RESOURCES src/assets/icons/door.svg src/assets/icons/gear.svg src/assets/icons/copy.svg src/assets/icons/check.svg
+        src/assets/icons/user-switch.svg src/assets/icons/user-circle-minus.svg src/assets/icons/dots-three-vertical.svg src/assets/images/logo.svg src/assets/images/tmdb-logo.svg
+        src/assets/icons/chat-circle-text.svg
+        src/assets/icons/play.svg src/assets/icons/pause.svg src/assets/icons/folder-open.svg
+        src/assets/icons/arrow-counter-clockwise.svg src/assets/icons/rewind.svg src/assets/icons/fast-forward.svg src/assets/icons/frame-corners.svg src/assets/icons/crop.svg src/assets/icons/subtitles.svg
+        src/assets/icons/translate.svg src/assets/icons/speaker-high.svg src/assets/icons/speaker-x.svg
+        src/assets/icons/corners-out.svg src/assets/icons/corners-in.svg
+        src/assets/icons/trend-up.svg src/assets/icons/info.svg src/assets/icons/magnifying-glass.svg src/assets/icons/monitor-play.svg
+        src/assets/icons/x.svg src/assets/icons/caret-left.svg src/assets/icons/caret-right.svg src/assets/icons/arrow-left.svg
+        src/assets/icons/star-fill.svg
 )
 
 # Be Vietnam Pro (SIL OFL 1.1), the UI font; registered at startup in main.cpp.
 qt_add_resources(openrave fonts
     PREFIX /
-    FILES src/fonts/BeVietnamPro-Regular.ttf src/fonts/BeVietnamPro-SemiBold.ttf
+    FILES src/assets/fonts/BeVietnamPro-Regular.ttf src/assets/fonts/BeVietnamPro-SemiBold.ttf
 )
 
 # App icon: the window icon on every platform (main.cpp), and openrave.icns in the macOS bundle.
 # The .icns is made from app-icon.svg on macOS: qlmanage -t -s 1024 app-icon.svg, sips to 16-1024 px, iconutil -c icns.
 qt_add_resources(openrave appicon
     PREFIX /
-    FILES src/icons/app-icon.svg
+    FILES src/assets/app-icon/app-icon.svg
 )
-set(OPENRAVE_ICNS ${CMAKE_CURRENT_SOURCE_DIR}/src/icons/openrave.icns)
+set(OPENRAVE_ICNS ${CMAKE_CURRENT_SOURCE_DIR}/src/assets/app-icon/openrave.icns)
 set_source_files_properties(${OPENRAVE_ICNS} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
 target_sources(openrave PRIVATE ${OPENRAVE_ICNS})
 
@@ -97,7 +100,7 @@ target_link_libraries(openrave PRIVATE Qt6::Quick Qt6::Svg Qt6::OpenGL Qt6::Netw
 target_include_directories(openrave PRIVATE ${MPV_INCLUDE_DIR})
 
 # The generated QML type registration includes P2PBridge.h by name.
-target_include_directories(openrave PRIVATE src)
+target_include_directories(openrave PRIVATE ${OPENRAVE_SRC_DIRS})
 
 # Where p2p/ and resolver/ live in the source tree (dev builds run them from there; BareRuntime.h).
 target_compile_definitions(openrave PRIVATE OPENRAVE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
@@ -202,31 +205,31 @@ if(NOT ANDROID AND NOT IOS)
     enable_testing()
     qt_add_executable(peername_test tests/peername_test.cpp)
     set_target_properties(peername_test PROPERTIES MACOSX_BUNDLE FALSE WIN32_EXECUTABLE FALSE)
-    target_include_directories(peername_test PRIVATE src)
+    target_include_directories(peername_test PRIVATE ${OPENRAVE_SRC_DIRS})
     target_link_libraries(peername_test PRIVATE Qt6::Core)
     add_test(NAME peername COMMAND peername_test)
 
     qt_add_executable(nodekey_test tests/nodekey_test.cpp)
     set_target_properties(nodekey_test PROPERTIES MACOSX_BUNDLE FALSE WIN32_EXECUTABLE FALSE)
-    target_include_directories(nodekey_test PRIVATE src)
+    target_include_directories(nodekey_test PRIVATE ${OPENRAVE_SRC_DIRS})
     target_link_libraries(nodekey_test PRIVATE Qt6::Core)
     add_test(NAME nodekey COMMAND nodekey_test)
 
     qt_add_executable(drift_test tests/drift_test.cpp)
     set_target_properties(drift_test PROPERTIES MACOSX_BUNDLE FALSE WIN32_EXECUTABLE FALSE)
-    target_include_directories(drift_test PRIVATE src)
+    target_include_directories(drift_test PRIVATE ${OPENRAVE_SRC_DIRS})
     target_link_libraries(drift_test PRIVATE Qt6::Core)
     add_test(NAME drift COMMAND drift_test)
 
     qt_add_executable(videolink_test tests/videolink_test.cpp)
     set_target_properties(videolink_test PROPERTIES MACOSX_BUNDLE FALSE WIN32_EXECUTABLE FALSE)
-    target_include_directories(videolink_test PRIVATE src)
+    target_include_directories(videolink_test PRIVATE ${OPENRAVE_SRC_DIRS})
     target_link_libraries(videolink_test PRIVATE Qt6::Core)
     add_test(NAME videolink COMMAND videolink_test)
 
     qt_add_executable(extensions_test tests/extensions_test.cpp)
     set_target_properties(extensions_test PROPERTIES MACOSX_BUNDLE FALSE WIN32_EXECUTABLE FALSE)
-    target_include_directories(extensions_test PRIVATE src)
+    target_include_directories(extensions_test PRIVATE ${OPENRAVE_SRC_DIRS})
     target_link_libraries(extensions_test PRIVATE Qt6::Core)
     add_test(NAME extensions COMMAND extensions_test)
 

@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
+import OpenRave
 
 // A centred message for a page with nothing to show, with an optional button.
 Item {

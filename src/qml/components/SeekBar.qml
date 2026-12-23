@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls.Basic
+import OpenRave
 
 // A player's position bar. Follows `playhead` except while dragged; `seek` fires on release.
 Slider {

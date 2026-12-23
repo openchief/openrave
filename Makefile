@@ -34,7 +34,7 @@ PACKAGE := $(DIST)/$(APP)-$(VERSION)-$(OS)-$(ARCH)
 CODESIGN_ID    ?= -
 NOTARY_PROFILE ?=
 
-# Optional parts, compiled in only when named (src/Features.h): make build FEATURES="rooms web-video library".
+# Optional parts, compiled in only when named (src/app/Features.h): make build FEATURES="rooms web-video library".
 #   rooms      watch together, peer to peer
 #   web-video  video links and trailers
 #   library    the TMDB media library; without it the app opens to the player

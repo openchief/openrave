@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls.Basic
+import OpenRave
 
 // Modal dialog on the app surface with a 1px divider border and a large title.
 Dialog {

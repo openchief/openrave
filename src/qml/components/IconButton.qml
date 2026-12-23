@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls.Basic
+import OpenRave
 
 // Round outline icon button (.icon-button in the reference): fills and gains a ring on hover or focus.
 Button {

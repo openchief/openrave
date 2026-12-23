@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Controls.impl // IconImage
+import OpenRave
 
 // Flat button (.flat-button): gray, 6px corners. `accent` makes it the mint primary action.
 Button {

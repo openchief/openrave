@@ -1,5 +1,5 @@
 #!/bin/sh
-# Two real app instances watch together over the public DHT, driven by the dev hooks (src/DevHooks.h); afterwards the
+# Two real app instances watch together over the public DHT, driven by the dev hooks (src/app/DevHooks.h); afterwards the
 # guest's position is compared with the host's, phase by phase. Needs a dev build
 # with rooms, and web videos for video/request (cmake -B build-dev -DOPENRAVE_DEV_OVERRIDES=ON -DOPENRAVE_ROOMS=ON
 # -DOPENRAVE_WEB_VIDEO=ON) and ffmpeg. Windows will open. KEEP=1 keeps the logs.

@@ -70,7 +70,7 @@ ColumnLayout {
             anchors.verticalCenter: parent.verticalCenter
             shown: rowHover.hovered
             enabled: !list.atXBeginning
-            icon.source: "icons/caret-left.svg" // Phosphor "caret-left"
+            icon.source: "../../assets/icons/caret-left.svg" // Phosphor "caret-left"
             Accessible.name: qsTr("Previous")
             onClicked: list.page(-1)
         }
@@ -79,7 +79,7 @@ ColumnLayout {
             anchors.verticalCenter: parent.verticalCenter
             shown: rowHover.hovered
             enabled: !list.atXEnd
-            icon.source: "icons/caret-right.svg" // Phosphor "caret-right"
+            icon.source: "../../assets/icons/caret-right.svg" // Phosphor "caret-right"
             Accessible.name: qsTr("Next")
             onClicked: list.page(1)
         }

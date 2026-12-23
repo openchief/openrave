@@ -137,8 +137,13 @@ person to every room), `metadata/` for TMDB artwork, and `video/` for recent web
 
 | Path | What |
 |---|---|
-| `src/` | Qt app: `main.cpp`, `P2PBridge` (runs the P2P core), `MpvPlayer` (libmpv in QML), `SyncController` + `Drift` (watching in step), `PeerName` (cleans names from peers), `AppHome` (data folder), `NodeKey` (identity file) |
-| `src/qml/` | UI: `Main.qml`, `PlayerView.qml`, `RoomPanel.qml`, `SettingsPage.qml`, theme and components |
+| `src/app/` | `main.cpp`, `AppHome` (data folder), `Features` (build features), `BareRuntime` (finding Bare), `DevHooks` (test hooks) |
+| `src/player/` | `MpvPlayer` (libmpv in QML, web-video lookups), `VideoLink` (video IDs from links) |
+| `src/room/` | `P2PBridge` (runs the P2P core), `SyncController` + `Drift` (watching in step), `NodeKey` (identity file), `PeerName` (cleans names from peers) |
+| `src/library/` | `TmdbClient` (TMDB requests, cached), `ArtworkProvider` (artwork cache) |
+| `src/extensions/` | `Extensions` (the folder, switches, sources), `ExtensionManifest` (reading and checking `extension.json`) |
+| `src/qml/` | UI: `Main.qml` and `Theme.qml`, then `components/` (buttons, fields, dialogs), `player/`, `room/`, `library/`, `settings/`, `extensions/` |
+| `src/assets/` | `icons/` (Phosphor), `images/` (logos), `fonts/` (Be Vietnam Pro), `app-icon/` |
 | `p2p/` | P2P core (Bare package, `rooms`): rooms, invite codes, authentication, join approval, signed room ledger (`roomstate.js`) |
 | `resolver/` | Web-video lookup (Bare package, `web-video`): `resolve.mjs` and `playlist.js`, run in its own process |
 | `docs/` | `build.md`: building on Linux, macOS and Windows |
@@ -158,6 +163,6 @@ A stronger code exchange (PAKE) is planned. Details and known limits are in `ide
 
 This product uses the TMDB API but is not endorsed or certified by TMDB.
 
-Third-party assets: [Phosphor Icons](https://phosphoricons.com) (MIT, `src/qml/icons/LICENSE-phosphor`),
-[Be Vietnam Pro](https://github.com/bettergui/BeVietnamPro) (SIL OFL 1.1, `src/fonts/LICENSE-BeVietnamPro.txt`), and the
+Third-party assets: [Phosphor Icons](https://phosphoricons.com) (MIT, `src/assets/icons/LICENSE-phosphor`),
+[Be Vietnam Pro](https://github.com/bettergui/BeVietnamPro) (SIL OFL 1.1, `src/assets/fonts/LICENSE-BeVietnamPro.txt`), and the
 BIP39 English wordlist from [bitcoin/bips](https://github.com/bitcoin/bips/tree/master/bip-0039).

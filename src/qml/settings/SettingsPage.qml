@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
+import OpenRave
 
 // Settings: the username peers see as "name (a1b2c3)", the TMDB key (write-only: never shown back), and whether
 // web videos (off by default) and title pages' background trailers (both apply at once, like Remove).

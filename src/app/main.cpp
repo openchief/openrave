@@ -31,10 +31,10 @@ int main(int argc, char *argv[])
     QGuiApplication app(argc, argv);
     std::setlocale(LC_NUMERIC, "C"); // libmpv refuses to start otherwise (it parses numbers itself)
     app.setApplicationName("OpenRave");
-    app.setWindowIcon(QIcon(QStringLiteral(":/src/icons/app-icon.svg"))); // title bars and taskbars; macOS uses the bundle's .icns
+    app.setWindowIcon(QIcon(QStringLiteral(":/src/assets/app-icon/app-icon.svg"))); // title bars and taskbars; macOS uses the bundle's .icns
 
     // The bundled UI font (Theme.fontFamily); without it Qt falls back to the system font.
-    for (QDirIterator it(QStringLiteral(":/src/fonts"), {QStringLiteral("*.ttf")}); it.hasNext();) {
+    for (QDirIterator it(QStringLiteral(":/src/assets/fonts"), {QStringLiteral("*.ttf")}); it.hasNext();) {
         if (QFontDatabase::addApplicationFont(it.next()) < 0)
             qWarning("could not load font %s", qPrintable(it.filePath()));
     }

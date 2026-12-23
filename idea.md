@@ -187,10 +187,10 @@ blockchain, the room needs **no voting**: the host signs the room's rules and ev
 
 #### Identity
 
-- **Master key file:** `<OpenRave home>/node_priv_key.json` (see `src/AppHome.h`), created on first launch, mode `0600`,
+- **Master key file:** `<OpenRave home>/node_priv_key.json` (see `src/app/AppHome.h`), created on first launch, mode `0600`,
   plain JSON: `{"version": 1, "seed": "<64 hex>"}` (32 bytes from the CSPRNG). Never overwritten: a file that exists
   but can't be read or parsed is an error the app shows, not a reason to make a new key. The Qt app owns the file
-  (`src/NodeKey.h`, so the sidecar needs no file access) and hands the seed to the sidecar as its first stdin line.
+  (`src/room/NodeKey.h`, so the sidecar needs no file access) and hands the seed to the sidecar as its first stdin line.
 - **Per-room key:** `roomSeed = BLAKE2b(key = seed, "openrave/room-key/v1" ‖ inviteCode)`, then
   `crypto_sign_seed_keypair(roomSeed)`. Hyperswarm gets this key pair, so the Noise handshake proves it on every link.
   - Derived from the **invite code** because a guest only knows the code before joining. The code stays fixed for the
@@ -368,7 +368,7 @@ Everything lives under `~/.openrave/metadata/`, readable only by the user:
 ### Storage
 SQLite through Qt SQL (`QSQLITE` ships with Qt, so no new dependency), at `~/.openrave/library.db`.
 
-Everything OpenRave saves lives in one folder, **`~/.openrave`** (override with `OPENRAVE_HOME`), created readable only by the user: `config.ini` (settings, e.g. username) and `library.db`. Paths come from `src/AppHome.h`.
+Everything OpenRave saves lives in one folder, **`~/.openrave`** (override with `OPENRAVE_HOME`), created readable only by the user: `config.ini` (settings, e.g. username) and `library.db`. Paths come from `src/app/AppHome.h`.
 
 ```sql
 CREATE TABLE titles (
@@ -430,7 +430,7 @@ Every connection starts with one JSON line before any room traffic. Today the wh
 | `{invite: 1, name}` | guest with a code | Asks to join; becomes a join request on every member it reaches (§6.1). |
 | `{secret}` / `{denied: 1}` | member → guest | The first member's answer to an invite. |
 
-`name` is a self-chosen display name (≤ 24 characters). It is untrusted: the app strips control and invisible formatting characters before showing it as `name (a1b2c3)` (`src/PeerName.h`, unit-tested). A label that matches one already seen in this room for a different key (a 6-character prefix takes seconds to grind) is shown with 12 characters instead. Chat text gets the same cleaning (capped at 4,000 characters); each member may send 20 messages per 5 s and the app keeps the last 500 lines.
+`name` is a self-chosen display name (≤ 24 characters). It is untrusted: the app strips control and invisible formatting characters before showing it as `name (a1b2c3)` (`src/room/PeerName.h`, unit-tested). A label that matches one already seen in this room for a different key (a 6-character prefix takes seconds to grind) is shown with 12 characters instead. Chat text gets the same cleaning (capped at 4,000 characters); each member may send 20 messages per 5 s and the app keeps the last 500 lines.
 
 ### Playback (built, Phase 1)
 

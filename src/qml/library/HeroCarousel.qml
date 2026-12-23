@@ -118,7 +118,7 @@ Item {
                 RowLayout {
                     visible: hero.rankLabel !== ""
                     spacing: 8
-                    IconImage { source: "icons/trend-up.svg"; sourceSize: Qt.size(20, 20); color: Theme.accent } // Phosphor "trend-up"
+                    IconImage { source: "../../assets/icons/trend-up.svg"; sourceSize: Qt.size(20, 20); color: Theme.accent } // Phosphor "trend-up"
                     Label {
                         text: "#" + (slide.index + 1) + " " + hero.rankLabel
                         color: Theme.accent
@@ -134,7 +134,7 @@ Item {
                     }
                     IconImage {
                         visible: slide.modelData.vote_average > 0
-                        source: "icons/star-fill.svg" // Phosphor "star-fill"
+                        source: "../../assets/icons/star-fill.svg" // Phosphor "star-fill"
                         sourceSize: Qt.size(14, 14)
                         color: Theme.olive500
                     }
@@ -157,7 +157,7 @@ Item {
                 FlatButton {
                     Layout.topMargin: 6
                     accent: true
-                    icon.source: "icons/info.svg" // Phosphor "info"
+                    icon.source: "../../assets/icons/info.svg" // Phosphor "info"
                     text: qsTr("More info")
                     onClicked: hero.open(slide.modelData.media_type, slide.modelData.id)
                 }
@@ -169,14 +169,14 @@ Item {
     NavArrow {
         anchors { left: parent.left; leftMargin: 16; verticalCenter: parent.verticalCenter }
         shown: hover.hovered && hero.items.length > 1
-        icon.source: "icons/caret-left.svg" // Phosphor "caret-left"
+        icon.source: "../../assets/icons/caret-left.svg" // Phosphor "caret-left"
         Accessible.name: qsTr("Previous")
         onClicked: hero.current = (hero.current - 1 + hero.items.length) % hero.items.length
     }
     NavArrow {
         anchors { right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter }
         shown: hover.hovered && hero.items.length > 1
-        icon.source: "icons/caret-right.svg" // Phosphor "caret-right"
+        icon.source: "../../assets/icons/caret-right.svg" // Phosphor "caret-right"
         Accessible.name: qsTr("Next")
         onClicked: hero.current = (hero.current + 1) % hero.items.length
     }

@@ -168,7 +168,7 @@ Item {
         x: library.sidePadding
         y: library.topInset + 8
         large: true
-        icon.source: "icons/arrow-left.svg" // Phosphor "arrow-left"
+        icon.source: "../../assets/icons/arrow-left.svg" // Phosphor "arrow-left"
         Accessible.name: qsTr("Back")
         ToolTip.visible: hovered
         ToolTip.text: qsTr("Back (Esc)")
