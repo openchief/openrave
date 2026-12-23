@@ -48,6 +48,30 @@ FocusScope {
     }
     // Live TV (IPTV) and other streams with no length: no seek bar or skipping, a LIVE mark instead.
     readonly property bool live: player.loaded && (player.live || !(player.duration > 0))
+    // How far behind the live edge we are (after a pause: play goes on from there). A live stream's length grows as
+    // the edge moves, a segment at a time, and playback runs a few segments back from it: the largest gap over the
+    // first seconds of play is "live" (it wobbles by a segment as they arrive), and anything well past it is behind.
+    // Jumping to live seeks back to that gap, just for this player (a room shares only play and pause of live TV).
+    property real liveGap: -1 // measured
+    property real gapSeen: 0 // while measuring: the largest so far
+    property real gapFrom: -1 // the position measuring started at
+    readonly property real behindLive: live && liveGap >= 0 && player.duration > 0 ? Math.max(0, player.duration - player.position - liveGap) : 0
+    readonly property bool atLive: behindLive < 10
+    function goLive() { if (liveGap >= 0) player.seek(player.duration - liveGap) }
+    Connections {
+        target: player
+        function onLoadedChanged() { view.liveGap = -1; view.gapSeen = 0; view.gapFrom = -1 } // a new stream: measure again
+        function onPausedChanged() { if (view.liveGap < 0) { view.gapSeen = 0; view.gapFrom = -1 } } // paused while measuring
+        function onPositionChanged() {
+            if (view.liveGap >= 0 || !view.live || player.paused || !(player.position > 0) || !(player.duration > 0))
+                return
+            if (view.gapFrom < 0)
+                view.gapFrom = player.position
+            view.gapSeen = Math.max(view.gapSeen, player.duration - player.position)
+            if (player.position - view.gapFrom >= 8)
+                view.liveGap = view.gapSeen
+        }
+    }
     function skip(seconds) { sync.seek(Math.min(Math.max(0, player.position + seconds), player.duration)) }
     function tracksOf(type) { return player.tracks.filter((t) => t.type === type) }
 
@@ -328,8 +352,32 @@ FocusScope {
                     Layout.fillWidth: true
                     Layout.leftMargin: 8
                     spacing: 6
-                    Rectangle { implicitWidth: 8; implicitHeight: 8; radius: 4; color: "#ff4d4d" }
-                    Label { text: qsTr("LIVE"); color: "white"; font.weight: Font.DemiBold; font.pixelSize: Theme.fontSmall }
+                    // Red at the live edge; grey with how far behind after a pause, and then a click jumps to live.
+                    AbstractButton {
+                        id: liveButton
+                        enabled: !view.atLive
+                        hoverEnabled: true
+                        padding: 6
+                        Accessible.name: view.atLive ? qsTr("Live") : qsTr("Jump to live")
+                        ToolTip.visible: hovered && enabled
+                        ToolTip.text: qsTr("Jump to live")
+                        background: Rectangle {
+                            radius: Theme.radiusButton
+                            color: liveButton.hovered && liveButton.enabled ? Qt.rgba(1, 1, 1, 0.12) : "transparent"
+                        }
+                        contentItem: RowLayout {
+                            spacing: 6
+                            Rectangle { implicitWidth: 8; implicitHeight: 8; radius: 4; color: view.atLive ? "#ff4d4d" : Theme.gray300 }
+                            Label {
+                                text: view.atLive ? qsTr("LIVE") : qsTr("LIVE  −%1").arg(view.time(view.behindLive))
+                                color: view.atLive ? "white" : Theme.gray300
+                                font.weight: Font.DemiBold
+                                font.pixelSize: Theme.fontSmall
+                                font.features: { "tnum": 1 }
+                            }
+                        }
+                        onClicked: view.goLive()
+                    }
                     Item { Layout.fillWidth: true }
                 }
                 Label {
