@@ -9,9 +9,6 @@ and extensions are [build features](#build-features) you choose.
 - [macOS](#macos)
 - [Windows](#windows)
 
-> **What's been checked:** the macOS steps have been tested. The Linux and Windows steps follow the same build and
-> should work, but haven't been tested yet: if something's off, please open an issue.
-
 ## General
 
 ### What you need
