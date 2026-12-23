@@ -18,7 +18,10 @@ option(OPENRAVE_IPTV "The library's IPTV section" OFF)
 option(OPENRAVE_AVAILABLE "The library's Available section" OFF)
 option(OPENRAVE_REQUESTS "The library's Requests section" OFF)
 option(OPENRAVE_EXTENSIONS "Extensions from <OpenRave home>/extensions, each turned on in Settings: mpv scripts and video sources (ships the Bare runtime)" OFF)
-set(OPENRAVE_FEATURES ROOMS WEB_VIDEO LIBRARY IPTV AVAILABLE REQUESTS EXTENSIONS)
+# Testing and automation only (src/app/DevHooks.h): a local socket and environment variables that drive the app, and
+# Bare code taken from the environment. Off unless asked for, so no other build runs what the environment points at.
+option(OPENRAVE_HOOKS "Hooks: control the app from tests and agents (a local socket with a token, OPENRAVE_* variables)" OFF)
+set(OPENRAVE_FEATURES ROOMS WEB_VIDEO LIBRARY IPTV AVAILABLE REQUESTS EXTENSIONS HOOKS)
 
 # src/ is grouped by area; headers include each other by name, so every area is on the include path.
 set(OPENRAVE_SRC_DIRS src/app src/player src/room src/library src/extensions)
@@ -140,13 +143,6 @@ if(OPENRAVE_NATIVE)
     else()
         message(STATUS "Link-time optimisation not available: ${ipo_error}")
     endif()
-endif()
-
-# Dev only: lets OPENRAVE_BARE / OPENRAVE_P2P_DIR / OPENRAVE_RESOLVER_DIR pick the Bare code and OPENRAVE_GRAB save a screenshot. Off by default,
-# so no build (debug or not) runs code the environment points it at unless asked for.
-option(OPENRAVE_DEV_OVERRIDES "Honour the OPENRAVE_BARE, OPENRAVE_P2P_DIR, OPENRAVE_RESOLVER_DIR and OPENRAVE_GRAB dev overrides" OFF)
-if(OPENRAVE_DEV_OVERRIDES)
-    target_compile_definitions(openrave PRIVATE OPENRAVE_DEV_OVERRIDES)
 endif()
 
 # `cmake --install` produces a self-contained app with Qt bundled on Windows/Linux.

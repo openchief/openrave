@@ -43,7 +43,7 @@ NOTARY_PROFILE ?=
 # rooms (p2p/) and web-video (resolver/) run on the Bare runtime; with neither, the app has no Bare inside.
 # make build asks with a checkbox menu (scripts/choose_features.py) when FEATURES isn't given and it runs in a
 # terminal; otherwise it builds with none. make test defaults to all of them.
-KNOWN_FEATURES := rooms web-video library iptv available requests extensions
+KNOWN_FEATURES := rooms web-video library iptv available requests extensions hooks
 $(if $(filter-out $(KNOWN_FEATURES),$(FEATURES)),$(error unknown FEATURES: $(filter-out $(KNOWN_FEATURES),$(FEATURES)) (known: $(KNOWN_FEATURES))))
 # -DOPENRAVE_<NAME>=ON|OFF for every known feature, ON for those in $(1); web-video -> OPENRAVE_WEB_VIDEO
 feature_flags = $(foreach f,$(KNOWN_FEATURES),-DOPENRAVE_$(shell echo $(f) | tr a-z- A-Z_)=$(if $(filter $(f),$(1)),ON,OFF))
@@ -107,7 +107,7 @@ package-windows:
 TEST_BUILD := build/test
 test:
 	@$(call need_npm,test,$(TEST_FEATURES))
-	$(CMAKE) -S . -B $(TEST_BUILD) -G Ninja -DCMAKE_BUILD_TYPE=Debug -DOPENRAVE_DEV_OVERRIDES=ON $(call feature_flags,$(TEST_FEATURES))
+	$(CMAKE) -S . -B $(TEST_BUILD) -G Ninja -DCMAKE_BUILD_TYPE=Debug $(call feature_flags,$(TEST_FEATURES) hooks)
 	$(CMAKE) --build $(TEST_BUILD)
 	ctest --test-dir $(TEST_BUILD) --output-on-failure
 	$(if $(filter darwin,$(OS)),$(TEST_BUILD)/$(APP).app/Contents/MacOS/$(APP),$(TEST_BUILD)/$(APP))

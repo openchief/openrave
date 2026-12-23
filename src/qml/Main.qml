@@ -105,6 +105,7 @@ ApplicationWindow {
         Component.onCompleted: {
             window.backgroundTrailers = window.setting("backgroundTrailers", true)
             window.webVideo = Features.webVideo && window.setting("webVideo", false) // the saved choice stays for a build with it
+            window.hooksAllowed = window.setting("hooks", true)
         }
     }
     // On/off settings, kept outside Settings' own properties: its ini file holds them as the text "true"/"false",
@@ -119,6 +120,10 @@ ApplicationWindow {
     property bool webVideo: false
     onBackgroundTrailersChanged: settings.setValue("backgroundTrailers", backgroundTrailers)
     onWebVideoChanged: settings.setValue("webVideo", webVideo)
+    // Hooks builds only (Features.hooks): tests and agents may control the app. Off, the hooks socket closes (DevHooks.h).
+    // Only Settings changes it; no hook can.
+    property bool hooksAllowed: true
+    onHooksAllowedChanged: settings.setValue("hooks", hooksAllowed)
     Binding { target: TmdbClient; property: "token"; value: settings.tmdbKey }
 
     color: Theme.page
@@ -229,6 +234,8 @@ ApplicationWindow {
                     onTmdbKeyRemoved: settings.tmdbKey = ""
                     backgroundTrailers: window.backgroundTrailers
                     onBackgroundTrailersToggled: (on) => window.backgroundTrailers = on
+                    hooksAllowed: window.hooksAllowed
+                    onHooksAllowedToggled: (on) => window.hooksAllowed = on
                     webVideo: window.webVideo
                     onWebVideoToggled: (on) => window.webVideo = on
                     onClosed: window.showSettings = false
@@ -626,6 +633,7 @@ ApplicationWindow {
     // buttons answer the request that was shown.
     ThemedDialog {
         id: approveDialog
+        objectName: "approveDialog" // DevHooks: the hooks' state
         property var queue: [] // [{ id, label }], waiting to be shown
         property var current: null // the request on screen: fixed while the dialog is up, even as it fades out
         width: Math.min(400, window.width - 32)

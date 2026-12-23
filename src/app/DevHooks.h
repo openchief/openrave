@@ -1,9 +1,12 @@
 #pragma once
 
-#include <functional>
-// Dev aids, compiled only with -DOPENRAVE_DEV_OVERRIDES=ON (never in normal builds). They let the app be checked and
-// driven without anyone clicking: screenshots, and two instances watching together (tests/watch_party.sh).
+// Hooks (build feature "hooks", -DOPENRAVE_HOOKS=ON; make test always has it, normal builds never): the app driven
+// without anyone at it, for tests and agents. Two ways in:
 //
+// The hooks socket, while the app runs: see listen() below and scripts/hooks.py. Commands as for OPENRAVE_STEPS
+// (state, key=, click=, ...), one per line, each answered with one line.
+//
+// Environment variables, read at start:
 // OPENRAVE_GRAB=<file.png>      save the window after 3 s (or OPENRAVE_GRAB_MS), then quit
 // OPENRAVE_OPEN=<video>         open it once the first frame is drawn (and play it, outside a room with no script)
 // OPENRAVE_CREATE=<codefile>    create a room (OPENRAVE_MEDIA=host|all|free, default host), write its code to
@@ -11,9 +14,10 @@
 // OPENRAVE_JOIN=<codefile>      wait for the file, then join the room in it
 // OPENRAVE_SCRIPT=<steps>       e.g. "2:play,15:pause,20:seek=100,30:rate=1.5,32:aspect=4:3,45:quit": seconds after the first peer
 //                               connects (or after start, outside a room); steps go through SyncController like clicks
+//                               (also video=<link>, channel=<id>#<stream>, quality=, crop=, sync); prints "media" lines
 // OPENRAVE_OPEN_VIDEO=<link>    open a web video link in the room's player (MpvPlayer::loadVideo), like OPENRAVE_OPEN
-// OPENRAVE_OPEN_LINK=<link>     open a link the way the link field does (SyncController::openVideo): extensions' sources
-// OPENRAVE_SECTION=<name>       start on that nav section (discover, movies, series, iptv, available, requests)
+// OPENRAVE_OPEN_LINK=<link>     open a link the way the link field does (SyncController::openVideo)
+// OPENRAVE_SECTION=<name>       start on that nav section (discover, movies, series, iptv, favorites, available, requests)
 // OPENRAVE_CATEGORY=<id>        and pick that category there (a TMDB genre id, or an iptv-org category like news)
 // OPENRAVE_TITLE=movie/<id>     open that title page in the library (tv/<id> for a series)
 // OPENRAVE_SCROLL=<s>[:<px>]    then scroll that title page down (400 px by default), that long after start
@@ -21,11 +25,16 @@
 // OPENRAVE_PLAY_CHANNEL=<id>    play that IPTV channel's default stream (in a room: for the room, like the IPTV page),
 //                               OPENRAVE_PLAY_CHANNEL_MS after start (default 1000)
 // OPENRAVE_WATCH_TRAILER=<s>    press the open title page's Watch trailer that many seconds after start
-// OPENRAVE_STEPS=<steps>       e.g. "8:key=Right,9:key=Enter,20:key=Escape,21:shot=/tmp/a.png": seconds after start, a key
-//                               pressed on the window (Left Right Up Down Enter I Space; Escape runs back(), as the Esc shortcut
-//                               does), "player" (open the full player) or a screenshot; prints "step ..." lines, and one each time the player opens something
+// OPENRAVE_STEPS=<steps>        e.g. "8:key=Right,9:key=Enter,12:click=favoritesButton,21:shot=/tmp/a.png": seconds after
+//                               start, each a command as act() takes them; prints a "step ..." line for each, and one
+//                               each time the player opens something or fails
 // OPENRAVE_TRACE=1              mute, and print "trace <epoch ms> <position> <paused>" every 250 ms to stderr
+// Also (BareRuntime.h, MpvPlayer.cpp): OPENRAVE_BARE, OPENRAVE_P2P_DIR and OPENRAVE_RESOLVER_DIR pick the Bare runtime and
+// code, and the resolver also takes the local test server's links.
 
+#include "AppHome.h"
+#include "Favorites.h"
+#include "Features.h"
 #include "IptvClient.h"
 #include "MpvPlayer.h"
 #include "P2PBridge.h"
@@ -34,14 +43,441 @@
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QKeyEvent>
+#include <QLocalServer>
+#include <QLocalSocket>
 #include <QMouseEvent>
+#include <QPointer>
+#include <QRandomGenerator>
+#include <QSaveFile>
 #include <QQmlApplicationEngine>
+#include <QQmlEngine>
 #include <QQuickWindow>
 #include <QTimer>
 #include <cstdio>
+#include <functional>
+#include <memory>
 
 namespace DevHooks {
+
+// One command, from OPENRAVE_STEPS or the hooks socket: "name" or "name=argument". Answers exactly once, through
+// reply(ok, text); a click answers when its release is done (about 0.4 s later).
+using Reply = std::function<void(bool ok, const QString &text)>;
+
+// An item by its objectName: the object tree first, then the visual tree (list delegates, e.g. IPTV tiles, hang off
+// that only), the first visible one.
+inline QQuickItem *findItem(QObject *root, QQuickWindow *window, const QString &name)
+{
+    auto *item = root->findChild<QQuickItem *>(name);
+    std::function<QQuickItem *(QQuickItem *)> visual = [&](QQuickItem *at) -> QQuickItem * {
+        for (QQuickItem *c : at->childItems()) {
+            if (c->objectName() == name && c->isVisible())
+                return c;
+            if (QQuickItem *found = visual(c))
+                return found;
+        }
+        return nullptr;
+    };
+    if ((!item || !item->isVisible()) && window)
+        if (QQuickItem *found = visual(window->contentItem()))
+            item = found;
+    return item;
+}
+
+inline QString focusOf(QQuickWindow *window)
+{
+    QQuickItem *focus = window ? window->activeFocusItem() : nullptr;
+    if (!focus)
+        return QStringLiteral("none");
+    const QString type = QString::fromLatin1(focus->metaObject()->className()).section(QLatin1Char('_'), 0, 0);
+    return focus->objectName().isEmpty() ? type : type + QLatin1Char('#') + focus->objectName();
+}
+
+inline void act(QObject *root, const QString &what, const Reply &reply)
+{
+    auto *window = qobject_cast<QQuickWindow *>(root);
+    auto *player = root->findChild<MpvPlayer *>();
+    auto *sync = root->findChild<SyncController *>();
+    QObject *view = root->findChild<QObject *>(QStringLiteral("playerView"));
+    const QString name = what.section(QLatin1Char('='), 0, 0).trimmed();
+    const QString arg = what.section(QLatin1Char('='), 1);
+    const auto mode = [root] { return root->property("playerMode").toString(); };
+
+    // Settings are the user's: while they're open, nothing that types, clicks or changes things (switches included).
+    static const QStringList readOnly{QStringLiteral("state"), QStringLiteral("tracks"), QStringLiteral("favorites"),
+                                      QStringLiteral("channels"), QStringLiteral("peers"), QStringLiteral("shot"), QStringLiteral("live"),
+                                      QStringLiteral("quit")};
+    if (root->property("showSettings").toBool() && !readOnly.contains(name))
+        return reply(false, QStringLiteral("%1: Settings are open, and they're only for the user; close them first").arg(name));
+
+    if (name == QLatin1String("state")) { // where things stand, as one JSON line
+        QObject *search = root->findChild<QObject *>(QStringLiteral("searchField"));
+        QJsonObject s{{"section", root->property("section").toString()}, {"playerMode", mode()}, {"focus", focusOf(window)},
+                      {"roomOpen", root->property("roomOpen").toBool()}, {"fullscreen", root->property("fullscreen").toBool()},
+                      {"settingsOpen", root->property("showSettings").toBool()},
+                      {"joinDialog", [root] { QObject *d = root->findChild<QObject *>(QStringLiteral("approveDialog"));
+                                              return d && d->property("visible").toBool(); }()},
+                      {"search", search ? search->property("text").toString() : QString()},
+                      {"category", root->property("categories").toMap().value(root->property("section").toString()).toString()}};
+        if (player)
+            s.insert("player", QJsonObject{{"loaded", player->loaded()}, {"opening", player->opening()}, {"paused", player->paused()},
+                                           {"name", player->fileName()}, {"channel", player->channelId()}, {"stream", player->channelStream()},
+                                           {"live", player->live()}, {"position", player->position()}, {"duration", player->duration()},
+                                           {"video", player->videoWidth() > 0 ? QStringLiteral("%1x%2").arg(player->videoWidth()).arg(player->videoHeight()) : QString()},
+                                           {"quality", player->quality()}, {"volume", player->volume()}, {"muted", player->muted()},
+                                           {"rate", sync ? sync->rate() : 1.0}, {"aspect", player->aspect()}, {"crop", player->crop()},
+                                           {"error", player->error()}});
+        if (auto *p2p = root->findChild<P2PBridge *>())
+            s.insert("room", QJsonObject{{"state", p2p->state()}, {"code", p2p->code()}, {"host", p2p->isHost()}, {"peers", p2p->peerCount()}});
+        if (QObject *iptv = root->findChild<QObject *>(QStringLiteral("iptvScreen")))
+            s.insert("iptv", QJsonObject{{"country", IptvClient::instance()->country()}, {"showAll", iptv->property("showAll").toBool()}});
+        reply(true, QString::fromUtf8(QJsonDocument(s).toJson(QJsonDocument::Compact)));
+    } else if (name == QLatin1String("click")) { // the mouse over an item (hover first), then a click at a hand's pace
+        QQuickItem *item = findItem(root, window, arg);
+        if (!item || !window)
+            return reply(false, QStringLiteral("click %1: no such item").arg(arg));
+        const QPointF at = item->mapToScene(QPointF(item->width() / 2, item->height() / 2));
+        for (const QPointF &p : {at - QPointF(item->width(), -item->height()), at}) { // around it first: hover-only items appear
+            QMouseEvent move(QEvent::MouseMove, p, p, window->mapToGlobal(p), Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(window, &move);
+            QCoreApplication::processEvents();
+        }
+        const bool hovered = item->property("hovered").toBool();
+        QPointer<QQuickItem> target(item);
+        QTimer::singleShot(300, window, [root, window, target, at, hovered, arg, reply, mode] {
+            QMouseEvent press(QEvent::MouseButtonPress, at, at, window->mapToGlobal(at), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(window, &press);
+            const bool pressed = target && target->property("pressed").toBool();
+            QString grabbed; // who took the press: tells a click that landed from one that something else ate
+            for (auto *p = qobject_cast<QQuickItem *>(press.exclusiveGrabber(press.points().first())); p; p = p->parentItem())
+                grabbed += QString::fromLatin1(p->metaObject()->className()).section(QLatin1Char('_'), 0, 0)
+                           + (p->objectName().isEmpty() ? QString() : QLatin1Char('#') + p->objectName()) + QStringLiteral(" < ");
+            QTimer::singleShot(120, window, [root, window, at, hovered, pressed, grabbed, arg, reply, mode] {
+                QMouseEvent release(QEvent::MouseButtonRelease, at, at, window->mapToGlobal(at), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+                QCoreApplication::sendEvent(window, &release);
+                reply(true, QStringLiteral("click %1 (hovered %2, pressed %3) -> player: %4, room: %5; press went to: %6")
+                                .arg(arg).arg(hovered).arg(pressed).arg(mode()).arg(root->property("roomOpen").toBool())
+                                .arg(grabbed.isEmpty() ? QStringLiteral("nothing") : grabbed));
+            });
+        });
+    } else if (name == QLatin1String("drag")) { // press in an item's middle, move 200 px left, release
+        QQuickItem *item = findItem(root, window, arg);
+        if (!item || !window)
+            return reply(false, QStringLiteral("drag %1: no such item").arg(arg));
+        const QPointF at = item->mapToScene(QPointF(item->width() / 2, item->height() / 2));
+        const auto send = [window](QEvent::Type type, QPointF p, Qt::MouseButton b, Qt::MouseButtons bs) {
+            QMouseEvent e(type, p, p, window->mapToGlobal(p), b, bs, Qt::NoModifier);
+            QCoreApplication::sendEvent(window, &e);
+        };
+        send(QEvent::MouseMove, at, Qt::NoButton, Qt::NoButton);
+        send(QEvent::MouseButtonPress, at, Qt::LeftButton, Qt::LeftButton);
+        for (int i = 1; i <= 10; ++i)
+            send(QEvent::MouseMove, at - QPointF(20 * i, 0), Qt::NoButton, Qt::LeftButton);
+        send(QEvent::MouseButtonRelease, at - QPointF(200, 0), Qt::LeftButton, Qt::NoButton);
+        reply(true, QStringLiteral("drag %1 -> player: %2").arg(arg, mode()));
+    } else if (name == QLatin1String("type")) { // letters typed one by one, where the focus is
+        for (const QChar c : arg) {
+            QKeyEvent press(QEvent::KeyPress, 0, Qt::NoModifier, QString(c)), release(QEvent::KeyRelease, 0, Qt::NoModifier, QString(c));
+            QCoreApplication::sendEvent(window, &press);
+            QCoreApplication::sendEvent(window, &release);
+        }
+        reply(true, QStringLiteral("type %1 (focus: %2)").arg(arg, focusOf(window)));
+    } else if (name == QLatin1String("key")) {
+        if (arg == QLatin1String("Escape")) { // as the Esc shortcut does
+            QMetaObject::invokeMethod(root, "back");
+            return reply(true, QStringLiteral("back (player: %1)").arg(mode()));
+        }
+        static const QHash<QString, int> keys{{"Left", Qt::Key_Left}, {"Right", Qt::Key_Right}, {"Up", Qt::Key_Up},
+                                              {"Down", Qt::Key_Down}, {"Enter", Qt::Key_Return}, {"I", Qt::Key_I},
+                                              {"Space", Qt::Key_Space}, {"F", Qt::Key_F}, {"M", Qt::Key_M}, {"Tab", Qt::Key_Tab}};
+        if (!keys.contains(arg))
+            return reply(false, QStringLiteral("key %1: not one of %2").arg(arg, QStringList(keys.keys()).join(QLatin1Char(' '))));
+        if (window) { // a user types into the front window; ours may have opened behind another app
+            window->raise();
+            window->requestActivate();
+        }
+        QKeyEvent press(QEvent::KeyPress, keys.value(arg), Qt::NoModifier), release(QEvent::KeyRelease, keys.value(arg), Qt::NoModifier);
+        QCoreApplication::sendEvent(window, &press);
+        QCoreApplication::sendEvent(window, &release);
+        reply(true, QStringLiteral("key %1 (focus: %2, player: %3)").arg(arg, focusOf(window), mode()));
+    } else if (name == QLatin1String("open") && sync) { // as if pasted in the link field
+        sync->openVideo(arg);
+        reply(true, QStringLiteral("open %1").arg(arg));
+    } else if (name == QLatin1String("section")) { // a tab in the header (discover, movies, series, iptv, favorites, ...)
+        QMetaObject::invokeMethod(root, "openSection", QVariant(arg));
+        reply(true, QStringLiteral("section %1").arg(root->property("section").toString()));
+    } else if (name == QLatin1String("title")) { // movie/<id> or tv/<id>: its page in the library
+        QObject *library = root->findChild<QObject *>(QStringLiteral("library"));
+        if (!library || !arg.contains(QLatin1Char('/')))
+            return reply(false, QStringLiteral("title %1: give movie/<id> or tv/<id>").arg(arg));
+        QMetaObject::invokeMethod(library, "openTitle", QVariant(arg.section('/', 0, 0)), QVariant(arg.section('/', 1).toInt()));
+        reply(true, QStringLiteral("title %1").arg(arg));
+    } else if (name == QLatin1String("channel") && view) { // an IPTV channel's default stream, once the list is in
+        IptvClient::instance()->load();
+        auto *poll = new QTimer(root);
+        QObject::connect(poll, &QTimer::timeout, root, [root, view, arg, poll, reply] {
+            const QString status = IptvClient::instance()->status();
+            if (status != QLatin1String("ready") && status != QLatin1String("error"))
+                return;
+            poll->deleteLater();
+            if (status == QLatin1String("error"))
+                return reply(false, QStringLiteral("channel %1: the channel list couldn't be loaded").arg(arg));
+            QMetaObject::invokeMethod(view, "playChannel", QVariant(arg), QVariant(IptvClient::instance()->bestStream(arg)));
+            root->setProperty("showPlayer", true);
+            reply(true, QStringLiteral("channel %1 (opening)").arg(arg));
+        });
+        poll->start(200);
+    } else if (name == QLatin1String("stream") && view && player) { // switch the open channel's stream, as its menu does
+        QMetaObject::invokeMethod(view, "playChannel", QVariant(player->channelId()), QVariant(arg.toInt()));
+        reply(true, QStringLiteral("stream %1").arg(arg));
+    } else if ((name == QLatin1String("live") || name == QLatin1String("golive")) && view && player) { // the LIVE mark; or click it
+        if (name == QLatin1String("golive"))
+            QMetaObject::invokeMethod(view, "goLive");
+        reply(true, QStringLiteral("%1: pos %2 dur %3 paused %4 | behind %5 atLive %6").arg(name).arg(player->position(), 0, 'f', 1)
+                        .arg(player->duration(), 0, 'f', 1).arg(player->paused()).arg(view->property("behindLive").toDouble(), 0, 'f', 1)
+                        .arg(view->property("atLive").toBool()));
+    } else if (name == QLatin1String("player")) { // the full player, as picking something to watch opens it
+        root->setProperty("showPlayer", true);
+        reply(true, QStringLiteral("player"));
+    } else if (name == QLatin1String("shot")) {
+        const bool saved = window && !arg.isEmpty() && window->grabWindow().save(arg);
+        reply(saved, QStringLiteral("shot %1 %2").arg(arg, saved ? QStringLiteral("saved") : QStringLiteral("failed")));
+    } else if (name == QLatin1String("quit")) {
+        reply(true, QStringLiteral("quit"));
+        QTimer::singleShot(0, qApp, &QCoreApplication::quit);
+    } else if (name == QLatin1String("play") && sync) { // playback, through the room's controller as the buttons go
+        sync->play();
+        reply(true, QStringLiteral("play"));
+    } else if (name == QLatin1String("pause") && sync) {
+        sync->pause();
+        reply(true, QStringLiteral("pause"));
+    } else if (name == QLatin1String("toggle") && sync) {
+        sync->playing() ? sync->pause() : sync->play();
+        reply(true, sync->playing() ? QStringLiteral("playing") : QStringLiteral("paused"));
+    } else if ((name == QLatin1String("seek") || name == QLatin1String("skip")) && sync && player) { // seconds; skip: from here
+        if (view && view->property("live").toBool()) // as on screen: live TV has no seeking, only a jump to live
+            return reply(false, QStringLiteral("%1: live TV can't seek; golive jumps to the live edge").arg(name));
+        const double to = name == QLatin1String("skip") ? player->position() + arg.toDouble() : arg.toDouble();
+        sync->seek(qBound(0.0, to, player->duration() > 0 ? player->duration() : to));
+        reply(true, QStringLiteral("seek %1").arg(to, 0, 'f', 1));
+    } else if (name == QLatin1String("rate") && sync) {
+        sync->setRate(arg.toDouble());
+        reply(true, QStringLiteral("rate %1").arg(arg));
+    } else if (name == QLatin1String("volume") && player) { // 0-100
+        const double volume = qBound(0.0, arg.toDouble(), 100.0);
+        player->setVolume(volume);
+        reply(true, QStringLiteral("volume %1").arg(volume)); // what was asked: mpv reports it back a moment later
+    } else if (name == QLatin1String("mute") && player) { // on, off, or toggle with nothing
+        const bool muted = arg.isEmpty() ? !player->muted() : arg == QLatin1String("on");
+        player->setMuted(muted);
+        reply(true, muted ? QStringLiteral("muted") : QStringLiteral("unmuted"));
+    } else if ((name == QLatin1String("aspect") || name == QLatin1String("crop")) && player) { // e.g. 16:9, or "" for the source's
+        name == QLatin1String("aspect") ? player->setAspect(arg) : player->setCrop(arg);
+        reply(true, QStringLiteral("%1 %2").arg(name, arg.isEmpty() ? QStringLiteral("off") : arg));
+    } else if (name == QLatin1String("fill") && player) {
+        player->setFill(arg != QLatin1String("off"));
+        reply(true, QStringLiteral("fill %1").arg(arg != QLatin1String("off") ? QStringLiteral("on") : QStringLiteral("off")));
+    } else if (name == QLatin1String("quality") && player) { // a web video's height, e.g. 720
+        player->setQuality(arg.toInt());
+        reply(true, QStringLiteral("quality %1").arg(arg));
+    } else if (name == QLatin1String("tracks") && player) { // audio and subtitle tracks: [{ id, type, label, selected }]
+        reply(true, QString::fromUtf8(QJsonDocument(QJsonArray::fromVariantList(player->tracks())).toJson(QJsonDocument::Compact)));
+    } else if ((name == QLatin1String("audio") || name == QLatin1String("sub")) && player) { // a track's id; sub=0 turns them off
+        player->setTrack(name, arg.toInt());
+        reply(true, QStringLiteral("%1 %2").arg(name, arg));
+    } else if (name == QLatin1String("subfile") && player) { // a subtitle file from this computer
+        player->addSubtitle(QUrl::fromLocalFile(arg));
+        reply(true, QStringLiteral("subfile %1").arg(arg));
+    } else if (name == QLatin1String("file") && player) { // a video from this computer, as the Open dialog does
+        if (!QFileInfo(arg).isFile())
+            return reply(false, QStringLiteral("file %1: no such file").arg(arg));
+        player->load(QUrl::fromLocalFile(arg));
+        root->setProperty("showPlayer", true);
+        reply(true, QStringLiteral("file %1 (opening)").arg(arg));
+    } else if (name == QLatin1String("stop") && player) { // close what plays, as the small player's x
+        player->stop();
+        reply(true, QStringLiteral("stopped"));
+    } else if (name == QLatin1String("fullscreen")) { // on, off, or toggle with nothing
+        root->setProperty("fullscreen", arg.isEmpty() ? !root->property("fullscreen").toBool() : arg == QLatin1String("on"));
+        reply(true, QStringLiteral("fullscreen %1").arg(root->property("fullscreen").toBool()));
+    } else if (name == QLatin1String("back")) { // as Esc: out of full screen, the player, a title page...
+        QMetaObject::invokeMethod(root, "back");
+        reply(true, QStringLiteral("back (player: %1, section: %2)").arg(mode(), root->property("section").toString()));
+    } else if (name == QLatin1String("search")) { // the header's search, for the current section ("" clears it)
+        QObject *field = root->findChild<QObject *>(QStringLiteral("searchField"));
+        if (!field)
+            return reply(false, QStringLiteral("search: not in this build"));
+        root->setProperty("showPlayer", false);
+        field->setProperty("text", arg);
+        reply(true, QStringLiteral("search \"%1\" in %2").arg(arg, root->property("section").toString()));
+    } else if (name == QLatin1String("category")) { // the header's category: a TMDB genre id, an iptv-org category, "" for all
+        QMetaObject::invokeMethod(root, "setCategory", QVariant(arg));
+        reply(true, QStringLiteral("category %1").arg(arg.isEmpty() ? QStringLiteral("all") : arg));
+    } else if (name == QLatin1String("trailer")) { // the open title page's Watch trailer
+        QObject *page = root->findChild<QObject *>(QStringLiteral("titlePage"));
+        if (!page)
+            return reply(false, QStringLiteral("trailer: no title page open"));
+        QMetaObject::invokeMethod(page, "watchTrailer");
+        reply(true, QStringLiteral("trailer"));
+    } else if (name == QLatin1String("favorite")) { // star or unstar: movie/<id>, tv/<id>, channel/<id>; alone: what's showing
+        auto *favorites = qmlEngine(root) ? qmlEngine(root)->singletonInstance<Favorites *>("OpenRave", "Favorites") : nullptr;
+        if (!favorites)
+            return reply(false, QStringLiteral("favorite: not in this build"));
+        QString kind = arg.section('/', 0, 0), id = arg.section('/', 1);
+        QObject *page = root->findChild<QObject *>(QStringLiteral("titlePage"));
+        if (arg.isEmpty() && player && !player->channelId().isEmpty() && mode() == QLatin1String("full")) {
+            kind = QStringLiteral("channel");
+            id = player->channelId();
+        } else if (arg.isEmpty() && page) {
+            kind = page->property("mediaType").toString();
+            id = QString::number(page->property("tmdbId").toInt());
+        }
+        if (kind.isEmpty() || id.isEmpty())
+            return reply(false, QStringLiteral("favorite: give movie/<id>, tv/<id> or channel/<id>, or open one"));
+        QVariantMap info; // what the Favourites page shows of it, as the star buttons save it
+        if (kind == QLatin1String("channel"))
+            info = IptvClient::instance()->channel(id);
+        else if (page && page->property("tmdbId").toInt() == id.toInt())
+            info = page->property("details").toMap();
+        favorites->toggle(kind, id, info);
+        reply(true, QStringLiteral("favorite %1/%2 %3").arg(kind, id, favorites->has(kind, id) ? QStringLiteral("added") : QStringLiteral("removed")));
+    } else if (name == QLatin1String("favorites")) { // what's starred, newest first
+        auto *favorites = qmlEngine(root) ? qmlEngine(root)->singletonInstance<Favorites *>("OpenRave", "Favorites") : nullptr;
+        if (!favorites)
+            return reply(false, QStringLiteral("favorites: not in this build"));
+        reply(true, QString::fromUtf8(QJsonDocument(QJsonArray::fromVariantList(favorites->items())).toJson(QJsonDocument::Compact)));
+    } else if (name == QLatin1String("channels")) { // IPTV channels anywhere whose name has this text (at most 50)
+        reply(true, QString::fromUtf8(QJsonDocument(QJsonArray::fromVariantList(IptvClient::instance()->find(arg, true, 50))).toJson(QJsonDocument::Compact)));
+    } else if (name == QLatin1String("country")) { // the IPTV screen's country, e.g. IN
+        IptvClient::instance()->setCountry(arg.toUpper());
+        reply(true, QStringLiteral("country %1").arg(IptvClient::instance()->country()));
+    } else if (name == QLatin1String("showall")) { // the IPTV screen's "Show all channels": on or off
+        QObject *iptv = root->findChild<QObject *>(QStringLiteral("iptvScreen"));
+        if (!iptv)
+            return reply(false, QStringLiteral("showall: open the IPTV tab first"));
+        iptv->setProperty("showAll", arg != QLatin1String("off"));
+        reply(true, QStringLiteral("showall %1").arg(iptv->property("showAll").toBool()));
+    } else if (name == QLatin1String("room") || name == QLatin1String("peers")) {
+        auto *p2p = root->findChild<P2PBridge *>();
+        if (!p2p || !BuildFeatures::Rooms)
+            return reply(false, QStringLiteral("%1: no rooms in this build").arg(name));
+        if (name == QLatin1String("peers")) // who's in the room: [{ id, name, ... }]
+            return reply(true, QString::fromUtf8(QJsonDocument(QJsonArray::fromVariantList(p2p->peers())).toJson(QJsonDocument::Compact)));
+        // As the room panel does: room=create[:host|all|free], join:<code>, leave, chat:<text>, approve:<id>, deny:<id>,
+        // kick:<id>, host:<id>, end, sync, panel:on|off
+        const QString verb = arg.section(':', 0, 0), rest = arg.section(':', 1);
+        if (verb == QLatin1String("create")) p2p->create(true, rest.isEmpty() ? QStringLiteral("host") : rest);
+        else if (verb == QLatin1String("join")) p2p->join(rest);
+        else if (verb == QLatin1String("leave")) p2p->leave();
+        else if (verb == QLatin1String("chat")) p2p->sendChat(rest);
+        else if (verb == QLatin1String("approve") || verb == QLatin1String("deny")) p2p->approve(rest, verb == QLatin1String("approve"));
+        else if (verb == QLatin1String("kick")) p2p->kick(rest);
+        else if (verb == QLatin1String("host")) p2p->makeHost(rest);
+        else if (verb == QLatin1String("end")) p2p->endRoom();
+        else if (verb == QLatin1String("sync") && sync) sync->syncToHost();
+        else if (verb == QLatin1String("panel")) root->setProperty("roomOpen", rest != QLatin1String("off"));
+        else return reply(false, QStringLiteral("room=%1: create[:host|all|free], join:<code>, leave, chat:<text>, approve:<id>, deny:<id>, kick:<id>, host:<id>, end, sync, panel:on|off").arg(verb));
+        reply(true, QStringLiteral("room %1 (state: %2)").arg(verb, p2p->state()));
+    } else {
+        reply(false, QStringLiteral("unknown command \"%1\". Reading: state, tracks, favorites, channels=<text>, peers, live, shot=<png>. "
+                                    "Input: key=, click=, drag=, type=. Playing: open=, file=, channel=, stream=, play, pause, toggle, "
+                                    "seek=, skip=, rate=, volume=, mute, audio=, sub=, subfile=, quality=, aspect=, crop=, fill=, golive, "
+                                    "stop, fullscreen, player. Library: section=, search=, category=, title=, trailer, favorite[=kind/id], "
+                                    "back, country=, showall=. Rooms: room=... Also quit").arg(name));
+    }
+}
+
+// The hooks socket: a local socket (not the network) that only this user can open, named openrave-hooks-<pid>. Its full
+// name and a random token are in <home>/hooks.json (only this user can read it) while the app runs. A client sends the
+// token as its first line, then one command per line (as act() takes them); each gets one line back, "ok ..." or
+// "error ...". scripts/hooks.py is such a client.
+inline void listen(QObject *root)
+{
+    auto *server = new QLocalServer(root);
+    server->setSocketOptions(QLocalServer::UserAccessOption);
+    const QString serverName = QStringLiteral("openrave-hooks-%1").arg(QCoreApplication::applicationPid());
+    const QString file = AppHome::path() + QStringLiteral("/hooks.json");
+    auto token = std::make_shared<QByteArray>();
+
+    const auto start = [server, serverName, file, token] {
+        if (server->isListening())
+            return;
+        QLocalServer::removeServer(serverName); // a socket file left by a crashed run with this pid
+        if (!server->listen(serverName)) {
+            qWarning("hooks: couldn't listen: %s", qPrintable(server->errorString()));
+            return;
+        }
+        QByteArray secret(16, Qt::Uninitialized); // a new token each time: one seen before is no use now
+        QRandomGenerator::system()->fillRange(reinterpret_cast<quint32 *>(secret.data()), secret.size() / 4);
+        *token = secret.toHex();
+        QSaveFile out(file);
+        if (!AppHome::ensure() || !out.open(QIODevice::WriteOnly)
+            || out.write(QJsonDocument(QJsonObject{{"socket", server->fullServerName()}, {"token", QString::fromLatin1(*token)},
+                                                   {"pid", QCoreApplication::applicationPid()}}).toJson()) < 0
+            || !out.commit()) {
+            qWarning("hooks: couldn't write %s", qPrintable(file));
+            server->close();
+            return;
+        }
+        QFile::setPermissions(file, QFile::ReadOwner | QFile::WriteOwner);
+        std::fprintf(stderr, "hooks: listening on %s (token in %s)\n", qPrintable(server->fullServerName()), qPrintable(file));
+    };
+    const auto stop = [server, file, token] {
+        if (!server->isListening())
+            return;
+        server->close();
+        token->clear();
+        for (QLocalSocket *socket : server->findChildren<QLocalSocket *>()) // whoever is connected goes too
+            socket->disconnectFromServer();
+        QFile::remove(file);
+        std::fprintf(stderr, "hooks: off (Settings)\n");
+    };
+    // Settings' "Allow hooks" (Main.qml hooksAllowed), which no hook can change. shortcut: checked twice a second
+    // rather than through its change signal (this header has no moc for a slot); fine for a switch flipped by hand.
+    const auto follow = [root, start, stop] { root->property("hooksAllowed").toBool() ? start() : stop(); };
+    follow();
+    auto *watch = new QTimer(server);
+    QObject::connect(watch, &QTimer::timeout, server, follow);
+    watch->start(500);
+    QObject::connect(qApp, &QCoreApplication::aboutToQuit, server, [file, server] {
+        if (server->isListening())
+            QFile::remove(file);
+    });
+
+    QObject::connect(server, &QLocalServer::newConnection, server, [root, server, token] {
+        while (QLocalSocket *socket = server->nextPendingConnection()) {
+            QObject::connect(socket, &QLocalSocket::disconnected, socket, &QObject::deleteLater);
+            auto authed = std::make_shared<bool>(false);
+            QObject::connect(socket, &QLocalSocket::readyRead, socket, [root, socket, token, authed] {
+                if (!socket->canReadLine() && socket->bytesAvailable() > 64 * 1024) // a line this long isn't a command
+                    return socket->disconnectFromServer();
+                while (socket->canReadLine()) {
+                    const QByteArray line = socket->readLine().trimmed();
+                    if (!*authed) {
+                        if (token->isEmpty() || line != *token) {
+                            socket->write("error bad token\n");
+                            return socket->disconnectFromServer();
+                        }
+                        *authed = true;
+                        socket->write("ok ready\n");
+                        continue;
+                    }
+                    if (line.isEmpty())
+                        continue;
+                    QPointer<QLocalSocket> to(socket);
+                    act(root, QString::fromUtf8(line), [to](bool ok, const QString &text) {
+                        if (to)
+                            to->write((ok ? "ok " : "error ") + text.toUtf8().replace('\n', ' ') + '\n');
+                    });
+                }
+            });
+        }
+    });
+}
 
 inline void run(QQmlApplicationEngine &engine)
 {
@@ -55,6 +491,7 @@ inline void run(QQmlApplicationEngine &engine)
     if (!player || !sync || !p2p)
         return;
     const auto env = [](const char *name) { return qEnvironmentVariable(name); };
+    listen(root);
 
     if (const QString grab = env("OPENRAVE_GRAB"); !grab.isEmpty()) {
         const int after = env("OPENRAVE_GRAB_MS").toInt();
@@ -198,136 +635,14 @@ inline void run(QQmlApplicationEngine &engine)
     }
 
     if (const QString steps = env("OPENRAVE_STEPS"); !steps.isEmpty()) {
-        auto *window = qobject_cast<QQuickWindow *>(root);
         for (const QString &step : steps.split(QLatin1Char(','))) {
             const int at = int(step.section(QLatin1Char(':'), 0, 0).toDouble() * 1000);
             const QString what = step.section(QLatin1Char(':'), 1);
-            QTimer::singleShot(at, root, [root, window, what] {
-                const QString arg = what.section(QLatin1Char('='), 1);
-                if (what.startsWith(QLatin1String("drag="))) { // press in an item's middle, move 200 px left, release
-                    auto *item = root->findChild<QQuickItem *>(arg);
-                    auto *frame = root->findChild<QQuickItem *>(QStringLiteral("playerFrame"));
-                    if (!item || !window || !frame)
-                        return;
-                    const QPointF at = item->mapToScene(QPointF(item->width() / 2, item->height() / 2));
-                    const qreal before = frame->x();
-                    const auto send = [window](QEvent::Type type, QPointF p, Qt::MouseButton b, Qt::MouseButtons bs) {
-                        QMouseEvent e(type, p, p, window->mapToGlobal(p), b, bs, Qt::NoModifier);
-                        QCoreApplication::sendEvent(window, &e);
-                    };
-                    send(QEvent::MouseMove, at, Qt::NoButton, Qt::NoButton);
-                    send(QEvent::MouseButtonPress, at, Qt::LeftButton, Qt::LeftButton);
-                    for (int i = 1; i <= 10; ++i)
-                        send(QEvent::MouseMove, at - QPointF(20 * i, 0), Qt::NoButton, Qt::LeftButton);
-                    send(QEvent::MouseButtonRelease, at - QPointF(200, 0), Qt::LeftButton, Qt::NoButton);
-                    std::printf("step drag %s: player moved from x=%.0f to x=%.0f, player: %s\n", qPrintable(arg), before, frame->x(),
-                                qPrintable(root->property("playerMode").toString()));
-                } else if (what.startsWith(QLatin1String("click="))) { // the mouse over an item (hover first), then a click
-                    auto *item = root->findChild<QQuickItem *>(arg);
-                    // List delegates (e.g. IPTV tiles) hang off the visual tree only: the first visible one there.
-                    std::function<QQuickItem *(QQuickItem *)> visual = [&](QQuickItem *at) -> QQuickItem * {
-                        for (QQuickItem *c : at->childItems()) {
-                            if (c->objectName() == arg && c->isVisible())
-                                return c;
-                            if (QQuickItem *found = visual(c))
-                                return found;
-                        }
-                        return nullptr;
-                    };
-                    if ((!item || !item->isVisible()) && window)
-                        if (QQuickItem *found = visual(window->contentItem()))
-                            item = found;
-                    if (!item || !window) {
-                        std::printf("step click %s: no such item\n", qPrintable(arg));
-                        std::fflush(stdout);
-                        return;
-                    }
-                    const QPointF at = item->mapToScene(QPointF(item->width() / 2, item->height() / 2));
-                    // Like a real pointer: first over what's around it (so hover-only items appear), then onto it.
-                    for (const QPointF &p : {at - QPointF(item->width(), -item->height()), at}) {
-                        QMouseEvent move(QEvent::MouseMove, p, p, window->mapToGlobal(p), Qt::NoButton, Qt::NoButton, Qt::NoModifier);
-                        QCoreApplication::sendEvent(window, &move);
-                        QCoreApplication::processEvents();
-                    }
-                    const bool hovered = item->property("hovered").toBool();
-                    // At a hand's pace: press a moment after arriving, release a moment later.
-                    QTimer::singleShot(300, window, [root, window, item, at, hovered, arg] {
-                        QMouseEvent press(QEvent::MouseButtonPress, at, at, window->mapToGlobal(at), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
-                        QCoreApplication::sendEvent(window, &press);
-                        const bool pressed = item->property("pressed").toBool();
-                        QObject *grabber = press.exclusiveGrabber(press.points().first());
-                        QString chain;
-                        for (auto *p = qobject_cast<QQuickItem *>(grabber); p; p = p->parentItem())
-                            chain += QString::fromLatin1(p->metaObject()->className()).section(QLatin1Char('_'), 0, 0)
-                                     + (p->objectName().isEmpty() ? QString() : QLatin1Char('#') + p->objectName()) + QStringLiteral(" < ");
-                        std::printf("step press grabbed by: %s %s\n", grabber ? grabber->metaObject()->className() : "nothing", qPrintable(chain));
-                        QTimer::singleShot(120, window, [root, window, item, at, hovered, pressed, arg] {
-                            QMouseEvent release(QEvent::MouseButtonRelease, at, at, window->mapToGlobal(at), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
-                            QCoreApplication::sendEvent(window, &release);
-                            auto *player = root->findChild<MpvPlayer *>();
-                            std::printf("step click %s (visible %d, hovered %d, pressed %d) -> player: %s, room: %d\n", qPrintable(arg), item->isVisible(),
-                                        hovered, pressed, qPrintable(root->property("playerMode").toString()), root->property("roomOpen").toBool());
-                            QTimer::singleShot(1500, root, [root, player] { // once mpv has answered
-                                std::printf("step after: player %s, loaded %d, opening %d\n", qPrintable(root->property("playerMode").toString()),
-                                            player && player->loaded(), player && player->opening());
-                                std::fflush(stdout);
-                            });
-                            std::fflush(stdout);
-                        });
-                    });
-                } else if (what.startsWith(QLatin1String("type="))) { // letters typed one by one, where the focus is
-                    for (const QChar c : arg) {
-                        QKeyEvent press(QEvent::KeyPress, 0, Qt::NoModifier, QString(c)), release(QEvent::KeyRelease, 0, Qt::NoModifier, QString(c));
-                        QCoreApplication::sendEvent(window, &press);
-                        QCoreApplication::sendEvent(window, &release);
-                    }
-                    QQuickItem *focus = window ? window->activeFocusItem() : nullptr;
-                    std::printf("step type %s (focus now: %s %s)\n", qPrintable(arg), focus ? focus->metaObject()->className() : "none",
-                                focus ? qPrintable(focus->objectName()) : "");
-                } else if (what.startsWith(QLatin1String("open="))) { // as if pasted in the link field
-                    if (auto *sync = root->findChild<SyncController *>())
-                        sync->openVideo(arg);
-                    std::printf("step open %s\n", qPrintable(arg));
-                } else if (what.startsWith(QLatin1String("stream="))) { // switch the open channel's stream, as its menu does
-                    auto *player = root->findChild<MpvPlayer *>();
-                    if (QObject *view = root->findChild<QObject *>(QStringLiteral("playerView")); view && player)
-                        QMetaObject::invokeMethod(view, "playChannel", QVariant(player->channelId()), QVariant(arg.toInt()));
-                    std::printf("step stream %s\n", qPrintable(arg));
-                } else if (what == QLatin1String("live") || what == QLatin1String("golive")) { // the LIVE mark's state; or click it
-                    auto *player = root->findChild<MpvPlayer *>();
-                    QObject *view = root->findChild<QObject *>(QStringLiteral("playerView"));
-                    if (!view || !player)
-                        return;
-                    if (what == QLatin1String("golive"))
-                        QMetaObject::invokeMethod(view, "goLive");
-                    std::printf("step %s: pos %.1f dur %.1f paused %d | stopped %.0f behind %.1f atLive %d\n", qPrintable(what), player->position(),
-                                player->duration(), player->paused(), view->property("stoppedSince").toDouble() > 0 ? 1.0 : 0.0,
-                                view->property("behindLive").toDouble(), view->property("atLive").toBool());
-                } else if (what == QLatin1String("player")) { // the full player, as picking something to watch opens it
-                    root->setProperty("showPlayer", true);
-                    std::printf("step player\n");
-                } else if (what.startsWith(QLatin1String("shot="))) {
-                    std::printf("step shot %s %s\n", qPrintable(arg), window && window->grabWindow().save(arg) ? "saved" : "failed");
-                } else if (arg == QLatin1String("Escape")) {
-                    QMetaObject::invokeMethod(root, "back");
-                    std::printf("step back\n");
-                } else {
-                    static const QHash<QString, int> keys{{"Left", Qt::Key_Left}, {"Right", Qt::Key_Right}, {"Up", Qt::Key_Up},
-                                                          {"Down", Qt::Key_Down}, {"Enter", Qt::Key_Return}, {"I", Qt::Key_I},
-                                                          {"Space", Qt::Key_Space}, {"F", Qt::Key_F}};
-                    const int key = keys.value(arg);
-                    if (window) { // a user types into the front window; a test's may have opened behind another app
-                        window->raise();
-                        window->requestActivate();
-                    }
-                    QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier), release(QEvent::KeyRelease, key, Qt::NoModifier);
-                    QCoreApplication::sendEvent(window, &press);
-                    QCoreApplication::sendEvent(window, &release);
-                    QQuickItem *focus = window ? window->activeFocusItem() : nullptr;
-                    std::printf("step key %s (focus: %s, player: %s)\n", qPrintable(arg), focus ? focus->metaObject()->className() : "none",
-                                qPrintable(root->property("playerMode").toString()));
-                }
-                std::fflush(stdout);
+            QTimer::singleShot(at, root, [root, what] {
+                act(root, what, [](bool ok, const QString &text) {
+                    std::printf("step %s%s\n", ok ? "" : "error ", qPrintable(text));
+                    std::fflush(stdout);
+                });
             });
         }
         QObject::connect(player, &MpvPlayer::loadedChanged, root, [player] {

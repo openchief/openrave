@@ -66,6 +66,8 @@ public:
     QString fileName() const { return m_fileName; }
     qint64 fileSize() const { return m_fileSize; }
     QString videoId() const { return m_videoId; }
+    qint64 videoWidth() const { return m_videoWidth; } // the picture's size in pixels; 0 before one is out
+    qint64 videoHeight() const { return m_videoHeight; }
     bool opening() const { return m_opening; }
     QVariantList qualities() const;
     int quality() const { return m_quality; }

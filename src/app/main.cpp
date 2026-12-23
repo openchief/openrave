@@ -1,7 +1,7 @@
 #include "AppHome.h"
 #include "ArtworkProvider.h"
 #include "Features.h"
-#ifdef OPENRAVE_DEV_OVERRIDES
+#ifdef OPENRAVE_HOOKS
 #include "DevHooks.h"
 #endif
 
@@ -63,7 +63,7 @@ int main(int argc, char *argv[])
         });
     }
 
-#ifdef OPENRAVE_DEV_OVERRIDES
+#ifdef OPENRAVE_HOOKS
     DevHooks::run(engine); // opt-in builds only: screenshots and scripted watch parties (DevHooks.h)
 #endif
 

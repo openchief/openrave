@@ -107,6 +107,7 @@ without them has no Bare inside. See [docs/build.md](docs/build.md#build-feature
 | `library` | The TMDB media library |
 | `iptv`, `available`, `requests` | Those library sections |
 | `extensions` | Extensions from `~/.openrave/extensions` |
+| `hooks` | **Experimental**, things can break. For testing and automation: tests and agents control the running app over a local socket (`scripts/hooks.py`, [docs/build.md](docs/build.md#controlling-the-app-hooks)). Not for everyday builds |
 
 ## Web videos
 

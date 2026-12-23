@@ -313,7 +313,7 @@ void MpvPlayer::loadVideo(const QString &linkOrId)
 // Web stream URLs: https only. Dev builds also take the local test server (tests/watch_party.sh).
 static bool streamUrl(const QUrl &url)
 {
-#ifdef OPENRAVE_DEV_OVERRIDES
+#ifdef OPENRAVE_HOOKS
     if (url.scheme() == QLatin1String("http") && url.host() == QLatin1String("127.0.0.1"))
         return true;
 #endif
@@ -324,7 +324,7 @@ void MpvPlayer::resolve(const QString &id, bool fresh)
 {
     const QString dir = BareRuntime::scriptsDir(QStringLiteral("resolver"));
     QString script = dir + QStringLiteral("/resolve.mjs");
-#ifdef OPENRAVE_DEV_OVERRIDES
+#ifdef OPENRAVE_HOOKS
     if (const QString env = qEnvironmentVariable("OPENRAVE_RESOLVER"); !env.isEmpty())
         script = env; // a stand-in that never asks the site (tests/fake_resolve.mjs)
 #endif

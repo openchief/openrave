@@ -42,6 +42,11 @@ constexpr bool Extensions = true;
 #else
 constexpr bool Extensions = false;
 #endif
+#ifdef OPENRAVE_HOOKS
+constexpr bool Hooks = true;
+#else
+constexpr bool Hooks = false;
+#endif
 } // namespace BuildFeatures
 
 // The same to QML, as the Features singleton. The section flags are named like the library's section keys (Main.qml).
@@ -57,6 +62,7 @@ class Features : public QObject
     Q_PROPERTY(bool available READ available CONSTANT)
     Q_PROPERTY(bool requests READ requests CONSTANT)
     Q_PROPERTY(bool extensions READ extensions CONSTANT)
+    Q_PROPERTY(bool hooks READ hooks CONSTANT) // Settings shows the "Allow hooks" switch
 
 public:
     using QObject::QObject;
@@ -67,4 +73,5 @@ public:
     bool available() const { return BuildFeatures::Library && BuildFeatures::Available; }
     bool requests() const { return BuildFeatures::Library && BuildFeatures::Requests; }
     bool extensions() const { return BuildFeatures::Extensions; }
+    bool hooks() const { return BuildFeatures::Hooks; }
 };

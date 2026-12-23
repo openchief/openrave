@@ -22,6 +22,7 @@ FocusScope {
     property string category: ""
     signal playChannel(string channelId, int stream)
 
+    objectName: "iptvScreen" // DevHooks: showall=, the hooks' state
     property bool showAll: false
     property var rows: [] // IptvClient.rows
     property var results: [] // IptvClient.find, while searching

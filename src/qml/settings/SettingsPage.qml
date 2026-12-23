@@ -15,6 +15,8 @@ ColumnLayout {
     signal backgroundTrailersToggled(bool on)
     property bool webVideo: false
     signal webVideoToggled(bool on)
+    property bool hooksAllowed: true
+    signal hooksAllowedToggled(bool on)
     signal closed()
 
     spacing: 24
@@ -88,6 +90,27 @@ ColumnLayout {
             wrapMode: Text.Wrap
         }
         TmdbAttribution { Layout.fillWidth: true; Layout.topMargin: 8 }
+    }
+
+    ColumnLayout {
+        visible: Features.hooks // only in builds made with the hooks feature (testing and automation)
+        Layout.fillWidth: true
+        Layout.maximumWidth: 480
+        spacing: 8
+
+        SettingSwitch {
+            Layout.fillWidth: true
+            text: qsTr("Allow hooks")
+            checked: page.hooksAllowed
+            onToggled: page.hooksAllowedToggled(checked)
+        }
+        Label {
+            Layout.fillWidth: true
+            text: qsTr("Experimental. Lets tests and agents on this computer control OpenRave through a local socket (scripts/hooks.py). Off, nothing can, until you turn it back on. Hooks can't change Settings.")
+            color: Theme.textTertiary
+            font.pixelSize: Theme.fontSmall
+            wrapMode: Text.Wrap
+        }
     }
 
     ColumnLayout {

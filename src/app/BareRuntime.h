@@ -23,8 +23,8 @@ inline QString appDir()
 // A package's folder ("p2p" or "resolver"): inside the app, else the source tree (dev builds).
 inline QString scriptsDir(const QString &name)
 {
-#ifdef OPENRAVE_DEV_OVERRIDES
-    // Opt-in dev override (cmake -DOPENRAVE_DEV_OVERRIDES=ON): OPENRAVE_P2P_DIR, OPENRAVE_RESOLVER_DIR. Normal builds
+#ifdef OPENRAVE_HOOKS
+    // Hooks build only (build feature "hooks"): OPENRAVE_P2P_DIR, OPENRAVE_RESOLVER_DIR. Normal builds
     // never take the code they run from the environment, debug or not.
     if (const QString env = qEnvironmentVariable(qPrintable(QStringLiteral("OPENRAVE_%1_DIR").arg(name.toUpper())));
         !env.isEmpty())
@@ -42,7 +42,7 @@ inline QString scriptsDir(const QString &name)
 // node_modules/.bin/bare is a Node wrapper, not this). dir: the package or extension folder being run.
 inline QString binary(const QString &dir)
 {
-#ifdef OPENRAVE_DEV_OVERRIDES
+#ifdef OPENRAVE_HOOKS
     if (const QString env = qEnvironmentVariable("OPENRAVE_BARE"); !env.isEmpty())
         return env;
 #endif

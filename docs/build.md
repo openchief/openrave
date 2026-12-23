@@ -58,6 +58,7 @@ Some parts of OpenRave are optional and **left out unless you name them**:
 | `available` | `-DOPENRAVE_AVAILABLE=ON` | The library's Available section (needs `library`) |
 | `requests` | `-DOPENRAVE_REQUESTS=ON` | The library's Requests section (needs `library`) |
 | `extensions` | `-DOPENRAVE_EXTENSIONS=ON` | Extensions from `~/.openrave/extensions`, each turned on in Settings: mpv scripts, video sources, UI ([README](../README.md#extensions)) |
+| `hooks` | `-DOPENRAVE_HOOKS=ON` | **Experimental**, things can break. Testing and automation: tests and agents control the running app over a local socket ([below](#controlling-the-app-hooks)). Never in a build for everyday use. `make test` always has it |
 
 `rooms`, `web-video` and `extensions` run on the Bare runtime. Rooms and web videos each have their own package
 (`p2p/` and `resolver/`, each with its own `npm ci`); extensions take the runtime from whichever of the two is
@@ -106,8 +107,38 @@ kind. It's meant for your own machines: build it on the oldest one you'll run it
 ctest --test-dir build                  # unit tests: C++ (including IPTV's list, stream pick and tile colours), extension manifests, and the feature menu (with Python)
 cd p2p && npx bare test.js --offline    # P2P core, quick checks; `npm test` runs the full one over the real DHT
 cd resolver && npm test                 # web-video stream pick, offline
-sh tests/watch_party.sh [host|free|video|request] build/test   # two app copies in one room (needs `make test`, with rooms and web-video)
+sh tests/watch_party.sh [host|free|video|request|channel] build/test   # two app copies in one room (needs `make test`)
 ```
+
+### Controlling the app (hooks)
+
+A build with the `hooks` feature (every `make test` build) can be driven by tests and agents while it runs. It
+listens on a local socket that only your user can open, and writes the socket's name and a random token to
+`~/.openrave/hooks.json` (or `$OPENRAVE_HOME/hooks.json`), readable only by you, removed when the app quits.
+`scripts/hooks.py` sends commands and prints one answer for each:
+
+```sh
+build/test/openrave.app/Contents/MacOS/openrave &          # or build/test/openrave on Linux and Windows
+python3 scripts/hooks.py state                             # {"section":"discover","playerMode":"hidden",...}
+python3 scripts/hooks.py section=iptv "key=Down" "key=Enter" "shot=/tmp/now.png"
+python3 scripts/hooks.py channel=CGTN.cn live quit
+```
+
+Commands (`name` or `name=value`), everything the app does except Settings:
+
+| Kind | Commands |
+|---|---|
+| Reading | `state` (section, focus, player with its video size, e.g. `704x396`, room, IPTV), `tracks`, `favorites`, `channels=<text>`, `peers`, `live`, `shot=<file.png>` |
+| Input | `key=` (Left Right Up Down Enter Space Tab I F M Escape), `click=<objectName>`, `drag=<objectName>`, `type=<text>` |
+| Playing | `open=<link>`, `file=<path>`, `channel=<iptv-org id>`, `stream=<n>`, `play`, `pause`, `toggle`, `seek=<s>`, `skip=<±s>` (not on live TV), `golive`, `rate=`, `volume=<0-100>`, `mute[=on\|off]`, `audio=<id>`, `sub=<id>`, `subfile=<path>`, `quality=<height>`, `aspect=`, `crop=`, `fill=on\|off`, `fullscreen[=on\|off]`, `player`, `stop` |
+| Library | `section=<tab>`, `search=<text>`, `category=<id>`, `title=movie/<id>` or `tv/<id>`, `trailer`, `favorite` (what's showing) or `favorite=movie/<id>`, `tv/<id>`, `channel/<id>`, `back`, `country=<code>`, `showall=on\|off` |
+| Rooms | `room=create[:host\|all\|free]`, `room=join:<code>`, `room=leave`, `room=chat:<text>`, `room=approve:<id>`, `room=deny:<id>`, `room=kick:<id>`, `room=host:<id>`, `room=end`, `room=sync`, `room=panel:on\|off` |
+| App | `quit` |
+
+Settings stay the user's. While they're open, every command except the reading ones is refused, and **Allow hooks**
+there (on by default) closes the socket and removes `hooks.json` the moment it's turned off. The same commands work at
+set times from start through `OPENRAVE_STEPS`, and `src/app/DevHooks.h` lists the other `OPENRAVE_*` variables (rooms,
+scripted playback, screenshots). Builds without `hooks` have none of this.
 
 ## Linux
 

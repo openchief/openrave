@@ -166,6 +166,9 @@ void P2PBridge::leave()
 void P2PBridge::approve(const QString &id, bool allow)
 {
     send({{"type", "approve"}, {"id", id}, {"allow", allow}});
+    // Answered here, by the dialog's buttons or anything else (hooks): its dialog goes. The P2P core only reports a
+    // request closed when someone else answers it or the guest gives up.
+    emit joinRequestClosed(id);
 }
 
 void P2PBridge::sendChat(const QString &text)
