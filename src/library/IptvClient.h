@@ -76,7 +76,7 @@ private:
     void setStatus(const QString &status, const QString &error = {});
     void fetched(); // a download finished: when all have, read the files (off the main thread)
     QStringList streamStates(const IptvChannel &c) const; // per stream: "online", "offline" or ""
-    bool shown(const IptvChannel &c, bool all) const; // on the TV screen: all, or a stream not known to be dead
+    bool shown(const IptvChannel &c, bool all) const; // listed: has a stream, and (unless all) one not known to be dead
     QVariantMap tile(const IptvChannel &c) const;
     void bump(); // revision + 1, once per event loop pass
     void pump(); // start queued checks while there's room

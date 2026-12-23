@@ -222,7 +222,8 @@ FocusScope {
         width: Math.min(440, view.width - 32)
         title: qsTr("Couldn't play this")
         // Closed for good (not on to another video): a channel picked on the IPTV screen goes back there.
-        onClosed: if (view.channelPicked && !openDialog.visible) { view.channelPicked = false; view.leave() }
+        // Not when it closed because something new is opening (the error went with it): that isn't the user leaving.
+        onClosed: if (view.channelPicked && !openDialog.visible && player.error !== "") { view.channelPicked = false; view.leave() }
         ColumnLayout {
             anchors.fill: parent
             spacing: 20

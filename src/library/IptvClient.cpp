@@ -197,7 +197,9 @@ bool IptvClient::stream(const QString &channelId, int index, IptvStream *out, QS
 
 bool IptvClient::shown(const IptvChannel &c, bool all) const
 {
-    if (all)
+    if (c.streams.isEmpty()) // nothing to play: not even "Show all channels" lists it (iptv-org keeps such entries)
+        return false;
+    if (all) // also those whose streams failed their check: they may come back
         return true;
     const QString state = IptvCatalog::channelState(c.streams, streamStates(c));
     return state != QLatin1String("none") && state != QLatin1String("offline");

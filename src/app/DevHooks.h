@@ -268,13 +268,11 @@ inline void act(QObject *root, const QString &what, const Reply &reply)
         sync->setRate(arg.toDouble());
         reply(true, QStringLiteral("rate %1").arg(arg));
     } else if (name == QLatin1String("volume") && player) { // 0-100
-        const double volume = qBound(0.0, arg.toDouble(), 100.0);
-        player->setVolume(volume);
-        reply(true, QStringLiteral("volume %1").arg(volume)); // what was asked: mpv reports it back a moment later
+        player->setVolume(arg.toDouble());
+        reply(true, QStringLiteral("volume %1").arg(player->volume()));
     } else if (name == QLatin1String("mute") && player) { // on, off, or toggle with nothing
-        const bool muted = arg.isEmpty() ? !player->muted() : arg == QLatin1String("on");
-        player->setMuted(muted);
-        reply(true, muted ? QStringLiteral("muted") : QStringLiteral("unmuted"));
+        player->setMuted(arg.isEmpty() ? !player->muted() : arg == QLatin1String("on"));
+        reply(true, player->muted() ? QStringLiteral("muted") : QStringLiteral("unmuted"));
     } else if ((name == QLatin1String("aspect") || name == QLatin1String("crop")) && player) { // e.g. 16:9, or "" for the source's
         name == QLatin1String("aspect") ? player->setAspect(arg) : player->setCrop(arg);
         reply(true, QStringLiteral("%1 %2").arg(name, arg.isEmpty() ? QStringLiteral("off") : arg));

@@ -370,13 +370,13 @@ void MpvPlayer::loadChannelStream(const QString &url, const QString &referrer, c
 void MpvPlayer::loadChannel(const QString &channelId, int stream)
 {
     QObject::disconnect(m_waitForChannels);
-    stopCurrent();
     IptvClient *iptv = IptvClient::instance();
     if (iptv->status() != QLatin1String("ready")) { // e.g. a room's channel before we ever opened the IPTV tab
         if (iptv->status() == QLatin1String("error")) {
             setError(tr("The IPTV channel list couldn't be loaded."));
             return;
         }
+        stopCurrent(); // the list may take a while: nothing old plays meanwhile
         m_waitForChannels = connect(iptv, &IptvClient::statusChanged, this, [this, channelId, stream] {
             const QString status = IptvClient::instance()->status();
             if (status == QLatin1String("ready") || status == QLatin1String("error"))
@@ -386,11 +386,13 @@ void MpvPlayer::loadChannel(const QString &channelId, int stream)
         iptv->load();
         return;
     }
+    // Looked up before anything stops: a channel that can't be played leaves what's playing alone (loadChannelStream
+    // stops it once there's something to open).
     IptvStream s;
     QString name;
     if (!iptv->stream(channelId, stream, &s, &name)) {
         setOpening(false);
-        setError(tr("That channel isn't in this IPTV list."));
+        setError(tr("That channel isn't in this IPTV list, or has no stream."));
         return;
     }
     loadChannelStream(s.url, s.referrer, s.userAgent, name);
@@ -602,6 +604,10 @@ void MpvPlayer::setSpeed(double speed)
 void MpvPlayer::setVolume(double volume)
 {
     volume = qBound(0.0, volume, 100.0);
+    if (volume != m_volume) { // ours from now: whoever reads it next sees it, before mpv reports it back
+        m_volume = volume;
+        emit volumeChanged();
+    }
     mpv_set_property_async(m_mpv.get(), 0, "volume", MPV_FORMAT_DOUBLE, &volume);
 }
 
@@ -653,6 +659,10 @@ void MpvPlayer::applyCrop()
 
 void MpvPlayer::setMuted(bool muted)
 {
+    if (muted != m_muted) { // as setVolume: read back at once, confirmed when mpv reports it
+        m_muted = muted;
+        emit volumeChanged();
+    }
     int flag = muted;
     mpv_set_property_async(m_mpv.get(), 0, "mute", MPV_FORMAT_FLAG, &flag);
 }
@@ -759,6 +769,11 @@ void MpvPlayer::onEvents()
                 break; // setQuality replacing the stream: still loaded, as far as anyone can tell
             if (end->reason != MPV_END_FILE_REASON_REDIRECT && m_loaded) { // replaced or failed: nothing is open now
                 m_loaded = false;
+                // Nor its name or IDs (they'd say a channel is open that isn't: SyncController compares them); the
+                // next file sets its own when it loads, which mpv always reports after this.
+                m_fileName.clear();
+                m_videoId.clear();
+                m_channelId.clear();
                 emit loadedChanged();
             }
             break;
