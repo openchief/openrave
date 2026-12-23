@@ -349,6 +349,10 @@ inline void act(QObject *root, const QString &what, const Reply &reply)
             return reply(false, QStringLiteral("favorites: not in this build"));
         reply(true, QString::fromUtf8(QJsonDocument(QJsonArray::fromVariantList(favorites->items())).toJson(QJsonDocument::Compact)));
     } else if (name == QLatin1String("channels")) { // IPTV channels anywhere whose name has this text (at most 50)
+        IptvClient::instance()->load(); // once per run; an empty answer must mean none, not "not loaded yet"
+        if (IptvClient::instance()->status() != QLatin1String("ready"))
+            return reply(false, QStringLiteral("channels: the channel list is still loading (%1); ask again in a moment")
+                                    .arg(IptvClient::instance()->status()));
         reply(true, QString::fromUtf8(QJsonDocument(QJsonArray::fromVariantList(IptvClient::instance()->find(arg, true, 50))).toJson(QJsonDocument::Compact)));
     } else if (name == QLatin1String("country")) { // the IPTV screen's country, e.g. IN
         IptvClient::instance()->setCountry(arg.toUpper());
