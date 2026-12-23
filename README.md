@@ -5,11 +5,12 @@ A video player you build the way you want it, and watch together with friends, p
 At its core OpenRave is a fast, plain player: nearly any format through [libmpv](https://mpv.io), with the controls
 over the picture. Everything else is a part you choose when you build it: **rooms** to watch in step with friends
 over [Hyperswarm](https://github.com/holepunchto/hyperswarm) (no accounts, no servers, invites as simple as reading out
-`question-tool-bubble`), a **media library** from TMDB, **web videos**, and **extensions** you write or add yourself.
+`question-tool-bubble`), a **media library** from TMDB, **live TV** from public IPTV channels, **web videos**, and
+**extensions** you write or add yourself.
 What you leave out isn't in the app at all.
 
 > **Status: early.** The player, rooms (invite codes, shared join approval, chat, synced playback of local files), the
-> media library, web videos and extensions work. Torrents are next; see the roadmap in [`idea.md`](idea.md).
+> media library, live TV, web videos and extensions work. Torrents are next; see the roadmap in [`idea.md`](idea.md).
 
 > **Source only.** OpenRave is published as source code under the GPL-3.0. There are no prebuilt downloads or
 > app-store versions: you build it yourself (below), and you choose which of its parts go in.
@@ -47,6 +48,20 @@ What you leave out isn't in the app at all.
   key, in Settings): a trending hero, rows to scroll, title pages with cast, seasons and episodes, and a film's whole
   collection. Without it the app opens straight to the player and never contacts TMDB.
 - IPTV, Available and Requests are sections of their own, each its own feature.
+
+### Live TV (`iptv`, a library section)
+
+- Free-to-air channels from around the world, listed by the community project [iptv-org](https://github.com/iptv-org/iptv).
+  The list is downloaded at most once a day and works offline after that; OpenRave never hosts or relays a stream.
+- A TV-style screen: one country's channels (your region at first, a pill to change it) in rows by category, each a
+  tile with the channel's logo on a colour picked to keep it legible. Move with the arrow keys or the mouse, Enter to
+  watch. The header's search finds channels in every country, its category pill narrows the rows.
+- The streams on screen are checked as you browse, and only working channels are shown unless you turn on **Show all
+  channels**. A channel opens on its highest-quality working stream; the **Stream** menu in the control bar (or
+  <kbd>I</kbd> / right-click on a tile) switches between its others.
+- Pause live TV and it carries on from where you left it; the **LIVE** mark shows how far behind you are and jumps
+  back to the live edge when clicked.
+- In a room, picking a channel tunes everyone in to it.
 
 ### Web videos (`web-video`)
 
@@ -161,7 +176,8 @@ local server through a stand-in for the lookup (`tests/fake_resolve.mjs`), so th
 Everything OpenRave saves lives in `~/.openrave` (override with `OPENRAVE_HOME`), readable only by you:
 `config.ini` for settings (and which extensions are on), `node_priv_key.json` for your identity (keep it private;
 deleting it makes you a new person to every room; only with rooms), `metadata/` for TMDB artwork, `video/` for recent
-web-video lookups and their session (only once web videos are on), `extensions/` for your extensions and
+web-video lookups and their session (only once web videos are on), `iptv/` for the channel list and recent stream
+checks (only with `iptv`), `extensions/` for your extensions and
 `extension-data/` for what they keep. Rooms and chat are kept in memory only.
 
 ## Project layout
@@ -171,9 +187,9 @@ web-video lookups and their session (only once web videos are on), `extensions/`
 | `src/app/` | `main.cpp`, `AppHome` (data folder), `Features` (build features), `BareRuntime` (finding Bare), `DevHooks` (test hooks) |
 | `src/player/` | `MpvPlayer` (libmpv in QML, web-video lookups), `VideoLink` (video IDs from links) |
 | `src/room/` | `P2PBridge` (runs the P2P core), `SyncController` + `Drift` (watching in step), `NodeKey` (identity file), `PeerName` (cleans names from peers) |
-| `src/library/` | `TmdbClient` (TMDB requests, cached), `ArtworkProvider` (artwork cache) |
+| `src/library/` | `TmdbClient` (TMDB requests, cached), `ArtworkProvider` (artwork and logo cache), `IptvClient` and `IptvData` (the channel list, stream checks, tile colours) |
 | `src/extensions/` | `Extensions` (the folder, switches, sources), `ExtensionManifest` (reading and checking `extension.json`) |
-| `src/qml/` | UI: `Main.qml` and `Theme.qml`, then `components/` (buttons, fields, dialogs), `player/`, `room/`, `library/`, `settings/`, `extensions/` |
+| `src/qml/` | UI: `Main.qml` and `Theme.qml`, then `components/` (buttons, fields, dialogs), `player/`, `room/`, `library/`, `iptv/` (the TV screen), `settings/`, `extensions/` |
 | `src/assets/` | `icons/` (Phosphor), `images/` (logos), `fonts/` (Be Vietnam Pro), `app-icon/` |
 | `p2p/` | P2P core (Bare package, `rooms`): rooms, invite codes, authentication, join approval, signed room ledger (`roomstate.js`) |
 | `resolver/` | Web-video lookup (Bare package, `web-video`): `resolve.mjs` and `playlist.js`, run in its own process |
@@ -193,6 +209,9 @@ A stronger code exchange (PAKE) is planned. Details and known limits are in `ide
 [GPL-3.0](LICENSE). Published as source only; see **Source only** and [Web videos](#web-videos) above.
 
 This product uses the TMDB API but is not endorsed or certified by TMDB.
+
+Live TV's channel list comes from [iptv-org](https://github.com/iptv-org/api) (CC0). The streams belong to their
+broadcasters; OpenRave only plays links that list publishes, and is not affiliated with iptv-org or any channel.
 
 Third-party assets: [Phosphor Icons](https://phosphoricons.com) (MIT, `src/assets/icons/LICENSE-phosphor`),
 [Be Vietnam Pro](https://github.com/bettergui/BeVietnamPro) (SIL OFL 1.1, `src/assets/fonts/LICENSE-BeVietnamPro.txt`), and the
