@@ -1,4 +1,5 @@
 #include "SyncController.h"
+#include "Features.h"
 #include "Drift.h"
 #include "VideoLink.h"
 
@@ -53,6 +54,7 @@ void SyncController::setBridge(P2PBridge *bridge)
         connect(bridge, &P2PBridge::mediaReceived, this, &SyncController::onMedia);
         connect(bridge, &P2PBridge::controlRequested, this, &SyncController::onControl);
         connect(bridge, &P2PBridge::videoRequested, this, &SyncController::onVideoRequest);
+        connect(bridge, &P2PBridge::channelRequested, this, &SyncController::onChannelRequest);
         connect(bridge, &P2PBridge::peerReady, this, [this](const QString &id, const QString &state) {
             m_ready.insert(id, state);
             if (leading())
@@ -267,6 +269,10 @@ void SyncController::broadcast(bool force)
     QJsonObject file{{"name", m_player->fileName()}, {"size", m_player->fileSize()}};
     if (!m_player->videoId().isEmpty())
         file.insert("video", m_player->videoId()); // a web video: members open it themselves (onMedia)
+    if (!m_player->channelId().isEmpty()) { // an IPTV channel: by ID, never its address; members tune in (onMedia)
+        file.insert("channel", m_player->channelId());
+        file.insert("stream", m_player->channelStream());
+    }
     QJsonObject state{
         {"playing", m_wantPlay && loaded && waiting.isEmpty()},
         {"rate", m_rate},
@@ -289,6 +295,8 @@ void SyncController::follow(bool force)
     const qint64 t = now();
     if (m_player->paused() == playing)
         m_player->setPaused(!playing);
+    if (m_player->live())
+        return; // live TV: each viewer's stream has its own timeline, so only play and pause are the room's
     if (t < m_settleUntil)
         return;
     const double target = Drift::target(playing, m_remote.value("position").toDouble(),
@@ -323,6 +331,7 @@ void SyncController::onRoomChanged()
     if (!inRoom()) {
         m_remote = {};
         m_hostVideoSeen.clear();
+        m_hostChannelSeen.clear();
         m_ready.clear();
         m_sentReady.clear(); // the next sidecar starts with "none"
     }
@@ -356,8 +365,35 @@ void SyncController::onMedia(const QJsonObject &state)
         if (video != m_player->videoId() && video != m_player->pendingVideoId())
             m_player->loadVideo(video);
     }
+    // The same for an IPTV channel, when this build has IPTV: from our own copy of iptv-org's list.
+    if (const QString channel = hostChannel(); BuildFeatures::Library && BuildFeatures::Iptv && m_player && !channel.isEmpty()) {
+        const int stream = m_remote.value("file").toObject().value("stream").toInt();
+        const QString key = channel + QLatin1Char('#') + QString::number(stream);
+        if (key != m_hostChannelSeen) {
+            m_hostChannelSeen = key;
+            const bool open = m_player->channelId() == channel && m_player->channelStream() == stream;
+            if (!open && m_player->pendingChannel() != channel)
+                m_player->loadChannel(channel, stream);
+        }
+    }
     follow();
     emit changed();
+}
+
+void SyncController::openChannel(const QString &channelId, int stream)
+{
+    if (!m_player)
+        return;
+    if (inRoom() && !leading() && canControl())
+        m_bridge->controlChannel(channelId, stream); // comes back with the host's state, which tunes us in too
+    else
+        m_player->loadChannel(channelId, stream);
+}
+
+void SyncController::onChannelRequest(const QString &, const QString &channelId, int stream)
+{
+    if (leading() && m_player && BuildFeatures::Library && BuildFeatures::Iptv) // only to the host of a media-'all' room
+        m_player->loadChannel(channelId, stream);
 }
 
 void SyncController::onVideoRequest(const QString &, const QString &videoId)

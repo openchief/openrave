@@ -253,13 +253,25 @@ QVariantList IptvClient::streams(const QString &channelId) const
     for (int i = 0; i < c.streams.size(); ++i) {
         const IptvStream &s = c.streams[i];
         out << QVariantMap{{"title", s.title}, {"url", s.url}, {"referrer", s.referrer}, {"userAgent", s.userAgent},
-                           {"quality", s.quality}, {"labels", s.labels}, {"state", states[i]}};
+                           {"quality", s.quality}, {"labels", s.labels}, {"state", states[i]}, {"index", i}};
     }
     std::stable_sort(out.begin(), out.end(), [](const QVariant &a, const QVariant &b) { // working first, dead last
         const auto rank = [](const QVariant &v) { const QString s = v.toMap().value("state").toString(); return s == "online" ? 0 : s.isEmpty() ? 1 : 2; };
         return rank(a) < rank(b);
     });
     return out;
+}
+
+bool IptvClient::stream(const QString &channelId, int index, IptvStream *out, QString *channelName) const
+{
+    if (!m_catalog || !m_byId.contains(channelId))
+        return false;
+    const IptvChannel &c = m_catalog->channels[m_byId.value(channelId)];
+    if (c.streams.isEmpty())
+        return false;
+    *out = c.streams.value(index, c.streams.first());
+    *channelName = c.name;
+    return true;
 }
 
 QString IptvClient::logoUrl(const QString &channelId) const

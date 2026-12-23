@@ -2,6 +2,7 @@
 #include "AppHome.h"
 #include "BareRuntime.h"
 #include "Extensions.h"
+#include "IptvClient.h"
 #include "Features.h"
 #include "VideoLink.h"
 
@@ -212,6 +213,7 @@ void MpvPlayer::load(const QUrl &file)
     m_pendingVideoId.clear();
     setLive(false);
     setOpening(false);
+    m_pendingChannel.clear();
     m_switching = false;
     if (!m_streams.isEmpty()) {
         m_streams.clear();
@@ -279,6 +281,7 @@ void MpvPlayer::loadVideo(const QString &linkOrId)
     setError({});
     m_pendingVideoId = id;
     setLive(false);
+    m_pendingChannel.clear();
     m_retried = false;
     setOpening(true);
     resolve(id, false);
@@ -323,6 +326,7 @@ void MpvPlayer::loadChannelStream(const QString &url, const QString &referrer, c
     setError({});
     m_pendingVideoId.clear(); // not a web video: nothing for the room to open by ID
     setLive(true);
+    m_pendingChannel.clear();
     m_pendingName = title;
     m_pendingSize = 0;
     m_retried = false;
@@ -342,6 +346,36 @@ void MpvPlayer::loadChannelStream(const QString &url, const QString &referrer, c
     openStream(u.toEncoded(), {}, -1, clean(referrer), clean(userAgent));
 }
 
+void MpvPlayer::loadChannel(const QString &channelId, int stream)
+{
+    QObject::disconnect(m_waitForChannels);
+    IptvClient *iptv = IptvClient::instance();
+    if (iptv->status() != QLatin1String("ready")) { // e.g. a room's channel before we ever opened the IPTV tab
+        if (iptv->status() == QLatin1String("error")) {
+            setError(tr("The IPTV channel list couldn't be loaded."));
+            return;
+        }
+        m_waitForChannels = connect(iptv, &IptvClient::statusChanged, this, [this, channelId, stream] {
+            const QString status = IptvClient::instance()->status();
+            if (status == QLatin1String("ready") || status == QLatin1String("error"))
+                loadChannel(channelId, stream);
+        });
+        setOpening(true);
+        iptv->load();
+        return;
+    }
+    IptvStream s;
+    QString name;
+    if (!iptv->stream(channelId, stream, &s, &name)) {
+        setOpening(false);
+        setError(tr("That channel isn't in this IPTV list."));
+        return;
+    }
+    loadChannelStream(s.url, s.referrer, s.userAgent, name);
+    m_pendingChannel = channelId; // after: loadChannelStream starts a fresh open
+    m_pendingStream = stream;
+}
+
 bool MpvPlayer::loadFromExtension(const QString &link)
 {
     const Extensions::Source source = Extensions::instance()->sourceFor(QUrl(link.trimmed()));
@@ -351,6 +385,7 @@ bool MpvPlayer::loadFromExtension(const QString &link)
     setError({});
     m_pendingVideoId.clear(); // never a room's video: nothing to share
     setLive(false);
+    m_pendingChannel.clear();
     m_retried = false;
     setOpening(true);
     if (!AppHome::ensure() || !QDir().mkpath(source.stateDir))
@@ -670,6 +705,8 @@ void MpvPlayer::onEvents()
             m_fileName = m_pendingName;
             m_fileSize = m_pendingSize;
             m_videoId = m_pendingVideoId;
+            m_channelId = m_pendingChannel;
+            m_channelStream = m_pendingStream;
             setOpening(false);
             if (!m_error.isEmpty()) {
                 m_error.clear();

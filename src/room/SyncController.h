@@ -31,6 +31,7 @@ class SyncController : public QObject
     Q_PROPERTY(QString hostFile READ hostFile NOTIFY changed) // what the host plays, as a member; empty otherwise
     Q_PROPERTY(qint64 hostFileSize READ hostFileSize NOTIFY changed)
     Q_PROPERTY(QString hostVideo READ hostVideo NOTIFY changed) // the web video the host plays, as a member: its ID
+    Q_PROPERTY(QString hostChannel READ hostChannel NOTIFY changed) // the IPTV channel the host plays, as a member: its ID
     // Settings: web videos at all. Off, the host's web video isn't opened for us, nor a member's request for the room.
     Q_PROPERTY(bool webVideo READ webVideo WRITE setWebVideo NOTIFY changed)
 
@@ -51,6 +52,7 @@ public:
     QString hostFile() const { return m_remote.value("file").toObject().value("name").toString(); }
     qint64 hostFileSize() const { return m_remote.value("file").toObject().value("size").toInteger(); }
     QString hostVideo() const { return m_remote.value("file").toObject().value("video").toString(); }
+    QString hostChannel() const { return m_remote.value("file").toObject().value("channel").toString(); }
     bool webVideo() const { return m_webVideo; }
     void setWebVideo(bool on);
     bool canSyncToHost() const;
@@ -63,6 +65,8 @@ public:
     // A web video link or ID. With a say over the room it changes for everyone (a member of a media-'all' room asks
     // the host, who opens it and so sends it on); without one, it opens just for us.
     Q_INVOKABLE void openVideo(const QString &linkOrId);
+    // An IPTV channel: for the room if we may, else a request to the host (media 'all'), else just here.
+    Q_INVOKABLE void openChannel(const QString &channelId, int stream);
 
 signals:
     void bridgeChanged();
@@ -84,6 +88,7 @@ private:
     void onMedia(const QJsonObject &state);
     void onControl(const QString &from, const QString &action, double position);
     void onVideoRequest(const QString &from, const QString &videoId);
+    void onChannelRequest(const QString &from, const QString &channelId, int stream);
 
     QPointer<P2PBridge> m_bridge;
     QPointer<MpvPlayer> m_player;
@@ -95,6 +100,7 @@ private:
     qint64 m_catchUpUntil = 0; // free play: after syncToHost, keep closing the gap until then // member: playing faster or slower to close a small gap (Drift::decide)
     QJsonObject m_remote; // member: the host's last state
     QString m_hostVideoSeen; // member: the host's web video we last followed; a new one is opened for us (onMedia)
+    QString m_hostChannelSeen; // the same for IPTV channels: "<id>#<stream>"
     bool m_webVideo = false;
     QHash<QString, QString> m_ready; // member id -> "none" / "ready" / "buffering"
     QString m_sentReady;

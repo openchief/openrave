@@ -12,7 +12,7 @@ Item {
     readonly property bool hasHero: false
     property real sidePadding: 48
     property real topInset: 72
-    signal playStream(var stream, string title)
+    signal playChannel(string channelId, int stream) // stream: its index in iptv-org's list
 
     function stateColor(s) {
         return s === "online" ? Theme.accent : s === "limited" ? "#ffb74d" : s === "offline" || s === "none" ? Theme.danger : Theme.textTertiary
@@ -204,9 +204,11 @@ Item {
     ThemedDialog {
         id: streamsDialog
         property string channel
+        property string channelId
         property var streams: []
         function show(id, name) {
             channel = name
+            channelId = id
             streams = IptvClient.streams(id)
             open()
         }
@@ -253,7 +255,7 @@ Item {
                         text: qsTr("Play")
                         onClicked: {
                             streamsDialog.close()
-                            page.playStream(streamRow.modelData, streamsDialog.channel)
+                            page.playChannel(streamsDialog.channelId, streamRow.modelData.index)
                         }
                     }
                 }

@@ -15,7 +15,8 @@
 // OPENRAVE_TITLE=movie/<id>     open that title page in the library (tv/<id> for a series)
 // OPENRAVE_SCROLL=<s>[:<px>]    then scroll that title page down (400 px by default), that long after start
 // OPENRAVE_TRAILER=<video id>  open the trailer player on it (TrailerPlayer.qml), once the first frame is drawn
-// OPENRAVE_PLAY_CHANNEL=<id>    play that IPTV channel's first stream once the channel list is in (with OPENRAVE_SECTION=iptv)
+// OPENRAVE_PLAY_CHANNEL=<id>    play that IPTV channel's first stream (in a room: for the room, like the IPTV page),
+//                               OPENRAVE_PLAY_CHANNEL_MS after start (default 1000)
 // OPENRAVE_WATCH_TRAILER=<s>    press the open title page's Watch trailer that many seconds after start
 // OPENRAVE_TRACE=1              mute, and print "trace <epoch ms> <position> <paused>" every 250 ms to stderr
 
@@ -77,22 +78,13 @@ inline void run(QQmlApplicationEngine &engine)
     }
 
     if (const QString channel = env("OPENRAVE_PLAY_CHANNEL"); !channel.isEmpty()) {
-        auto *poll = new QTimer(root);
-        QObject::connect(poll, &QTimer::timeout, root, [root, channel, poll] {
-            if (IptvClient::instance()->status() != QLatin1String("ready"))
-                return;
-            poll->deleteLater();
-            const QVariantList streams = IptvClient::instance()->streams(channel);
-            QObject *view = root->findChild<QObject *>(QStringLiteral("playerView"));
-            if (streams.isEmpty() || !view) {
-                qWarning("OPENRAVE_PLAY_CHANNEL: no stream for %s", qPrintable(channel));
-                return;
-            }
-            const QVariantMap s = streams.first().toMap();
-            QMetaObject::invokeMethod(view, "playChannel", s.value("url"), s.value("referrer"), s.value("userAgent"), QVariant(channel));
+        // After OPENRAVE_SCRIPT's room has a peer, if there is one; otherwise once the window is up.
+        const int after = env("OPENRAVE_PLAY_CHANNEL_MS").isEmpty() ? 1000 : env("OPENRAVE_PLAY_CHANNEL_MS").toInt();
+        QTimer::singleShot(after, root, [root, channel] {
+            if (QObject *view = root->findChild<QObject *>(QStringLiteral("playerView")))
+                QMetaObject::invokeMethod(view, "playChannel", QVariant(channel), QVariant(0));
             root->setProperty("showPlayer", true);
         });
-        poll->start(250);
     }
 
     if (const QString after = env("OPENRAVE_WATCH_TRAILER"); !after.isEmpty()) {

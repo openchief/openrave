@@ -101,8 +101,14 @@ public:
     Q_INVOKABLE void loadVideo(const QString &linkOrId);
     // A link a turned-on extension's source plays (Extensions.h): just here, never shared with a room. False if none.
     bool loadFromExtension(const QString &link);
-    // An IPTV channel's stream (IptvClient.streams): http or https, with the referrer and user agent some hosts want.
+    // An IPTV channel's stream: http or https, with the referrer and user agent some hosts want.
     Q_INVOKABLE void loadChannelStream(const QString &url, const QString &referrer, const QString &userAgent, const QString &title);
+    // An IPTV channel by its iptv-org ID and stream index (IptvClient), loading the channel list first if need be. This
+    // is what rooms share (SyncController): never the stream's address, which each member looks up for themselves.
+    Q_INVOKABLE void loadChannel(const QString &channelId, int stream);
+    QString channelId() const { return m_channelId; } // the IPTV channel open; empty otherwise
+    int channelStream() const { return m_channelStream; }
+    QString pendingChannel() const { return m_pendingChannel; } // being opened, or the last that failed
     Q_INVOKABLE void setPaused(bool paused);
     Q_INVOKABLE void seek(double seconds);
     void setSpeed(double speed);
@@ -160,6 +166,9 @@ private:
     QSet<QString> m_loadedScripts; // mpv keeps every script it loaded for the player's life
     bool m_cacheWhole = false;
     bool m_live = false;
+    QString m_channelId, m_pendingChannel;
+    int m_channelStream = 0, m_pendingStream = 0;
+    QMetaObject::Connection m_waitForChannels; // loadChannel before the channel list is in
     void setLive(bool live) { if (live != m_live) { m_live = live; emit liveChanged(); } }
     bool m_retried = false; // and they failed once already, so it was asked again (fresh)
     QUrl m_errorPage;

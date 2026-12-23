@@ -52,6 +52,9 @@ public:
     // the latest asked first. Each check reads the start of the stream, never the video itself.
     Q_INVOKABLE void check(const QString &channelId);
     QString logoUrl(const QString &channelId) const; // for image://art/iptv/<id> (ArtworkProvider)
+    // One stream of a channel by its index in iptv-org's list (what rooms share: MpvPlayer::loadChannel); the first if
+    // the index is out of range. False if the channel isn't known or has no streams.
+    bool stream(const QString &channelId, int index, IptvStream *out, QString *channelName) const;
 
 signals:
     void statusChanged();

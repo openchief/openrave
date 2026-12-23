@@ -14,7 +14,7 @@ Item {
     property real topInset: 72 // the header's height
     signal openSettings()
     signal playTrailer(string videoId, string title, var player)
-    signal playStream(string url, string referrer, string userAgent, string title) // an IPTV channel (IptvPage)
+    signal playChannel(string channelId, int stream) // an IPTV channel (IptvPage)
     property bool backgroundTrailers: true // Settings: trailers behind title pages' backdrops
     property bool webVideo: false // Settings: video links and trailers at all
 
@@ -148,7 +148,7 @@ Item {
         IptvPage {
             sidePadding: library.sidePadding
             topInset: library.topInset
-            onPlayStream: (stream, title) => library.playStream(stream.url, stream.referrer, stream.userAgent, title)
+            onPlayChannel: (channelId, stream) => library.playChannel(channelId, stream)
         }
     }
     Component {

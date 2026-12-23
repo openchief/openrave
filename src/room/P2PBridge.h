@@ -56,6 +56,7 @@ public:
     void sendMedia(const QJsonObject &state);
     void control(const QString &action, double value = 0); // value: position for seek, speed for rate
     void controlVideo(const QString &videoId); // ask the host to open this web video for the room
+    void controlChannel(const QString &channelId, int stream); // ask the host to tune the room to this IPTV channel
     void setReady(const QString &state); // "none" (no file), "ready" or "buffering"
 
 signals:
@@ -75,6 +76,7 @@ signals:
     void mediaReceived(const QJsonObject &state);
     void controlRequested(const QString &from, const QString &action, double value); // we're host; as control()
     void videoRequested(const QString &from, const QString &videoId); // we're host; as controlVideo(), ID checked
+    void channelRequested(const QString &from, const QString &channelId, int stream); // we're host; as controlChannel(), ID checked
     void peerReady(const QString &id, const QString &state);
 
 private:

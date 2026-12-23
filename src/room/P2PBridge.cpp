@@ -13,6 +13,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonDocument>
+#include <QRegularExpression>
 #include <QTimer>
 
 namespace {
@@ -207,6 +208,11 @@ void P2PBridge::controlVideo(const QString &videoId)
     send({{"type", "control"}, {"action", "video"}, {"video", videoId}});
 }
 
+void P2PBridge::controlChannel(const QString &channelId, int stream)
+{
+    send({{"type", "control"}, {"action", "channel"}, {"channel", channelId}, {"stream", stream}});
+}
+
 void P2PBridge::setReady(const QString &state)
 {
     send({{"type", "ready"}, {"state", state}});
@@ -315,6 +321,14 @@ void P2PBridge::handle(const QJsonObject &msg)
         if (action == QLatin1String("video")) {
             if (const QString id = msg.value("video").toString(); VideoLink::isId(id)) // the sidecar checked it too
                 emit videoRequested(msg.value("from").toString(), id);
+            return;
+        }
+        if (action == QLatin1String("channel")) { // the sidecar checked it too
+            static const QRegularExpression channelId(QStringLiteral("^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$"));
+            const QString id = msg.value("channel").toString();
+            const int stream = msg.value("stream").toInt(-1);
+            if (channelId.match(id).hasMatch() && stream >= 0 && stream <= 999)
+                emit channelRequested(msg.value("from").toString(), id, stream);
             return;
         }
         emit controlRequested(msg.value("from").toString(), action, msg.value(action == "rate" ? "rate" : "position").toDouble());

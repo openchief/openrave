@@ -191,8 +191,8 @@ ApplicationWindow {
                     topInset: window.headerHeight
                     onOpenSettings: window.showSettings = true
                     onPlayTrailer: (videoId, title, player) => trailer.play(videoId, title, player)
-                    onPlayStream: (url, referrer, userAgent, title) => {
-                        playerView.playChannel(url, referrer, userAgent, title)
+                    onPlayChannel: (channelId, stream) => {
+                        playerView.playChannel(channelId, stream)
                         window.showSettings = false
                         window.showPlayer = true
                     }

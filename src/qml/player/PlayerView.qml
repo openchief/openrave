@@ -34,11 +34,12 @@ FocusScope {
         hideTimer.restart()
     }
     function togglePlay() { sync.playing ? sync.pause() : sync.play() }
-    // An IPTV channel (IptvPage): opened, then played the way the play button would.
+    // An IPTV channel (IptvPage): for the room when we may (SyncController.openChannel), then played the way the play
+    // button would.
     property bool playWhenOpen: false
-    function playChannel(url, referrer, userAgent, title) {
+    function playChannel(channelId, stream) {
         playWhenOpen = true
-        player.loadChannelStream(url, referrer, userAgent, title)
+        sync.openChannel(channelId, stream)
     }
     Connections {
         target: player
@@ -165,6 +166,8 @@ FocusScope {
         Label {
             Layout.fillWidth: true
             text: player.opening ? qsTr("Opening the video…")
+                  : sync.hostChannel !== "" && !Features.iptv ? qsTr("The host is watching %1, an IPTV channel. This build doesn't have IPTV.").arg(sync.hostFile)
+                  : sync.hostChannel !== "" ? qsTr("The host is watching %1.").arg(sync.hostFile)
                   : sync.hostVideo !== "" && !view.webVideo ? qsTr("The host is playing %1, a web video. Turn on Web videos in Settings to watch along.").arg(sync.hostFile)
                   : sync.hostVideo !== "" ? qsTr("The host is playing %1.").arg(sync.hostFile)
                   : sync.hostFile !== ""
