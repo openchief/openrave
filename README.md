@@ -45,16 +45,23 @@ OpenRave is source only, so you build it yourself. **[docs/build.md](docs/build.
 macOS and Windows; in short, with Qt 6.8+, libmpv, CMake, Ninja and Node.js installed:
 
 ```sh
-npm ci --prefix p2p
-cmake -S . -B build -G Ninja
+npm ci --prefix p2p        # rooms
+npm ci --prefix resolver   # web videos
+cmake -S . -B build -G Ninja -DOPENRAVE_ROOMS=ON -DOPENRAVE_WEB_VIDEO=ON -DOPENRAVE_LIBRARY=ON
 cmake --build build
 ```
 
+**Rooms, web videos and the media library are build features, left out unless you ask for them**
+(`make build` asks with a checkbox menu; or `make build FEATURES="rooms web-video library"`, or the `-D` options above). Without any, the app is just the player.
+Without rooms and web videos there's no P2P core or Bare runtime inside, and Node.js isn't needed. See
+[docs/build.md](docs/build.md#build-features) for the full list.
+
 ## Web videos
 
-Web videos are **off by default**, and while they're off the app never contacts any video site. Turning them on in
+Web videos are **left out of the build by default** (build with `FEATURES=web-video` to include them), and even when
+built in they're **off** until you turn them on; while they're off the app never contacts any video site. Turning them on in
 Settings lets OpenRave look up a pasted link (or a title's trailer, as listed by TMDB) and stream it into the player.
-The lookup runs in its own small process (`p2p/resolve.mjs`) and only ever handles a video's ID; rooms share that ID,
+The lookup runs in its own small process (`resolver/resolve.mjs`) and only ever handles a video's ID; rooms share that ID,
 never a link.
 
 **OpenRave is not affiliated with, endorsed by or connected to any video site.** It is a general-purpose player.
@@ -85,7 +92,8 @@ person to every room), `metadata/` for TMDB artwork, and `video/` for recent web
 |---|---|
 | `src/` | Qt app: `main.cpp`, `P2PBridge` (runs the P2P core), `MpvPlayer` (libmpv in QML), `SyncController` + `Drift` (watching in step), `PeerName` (cleans names from peers), `AppHome` (data folder), `NodeKey` (identity file) |
 | `src/qml/` | UI: `Main.qml`, `PlayerView.qml`, `RoomPanel.qml`, `SettingsPage.qml`, theme and components |
-| `p2p/` | P2P core (Bare): rooms, invite codes, authentication, join approval, signed room ledger (`roomstate.js`); and the optional web-video lookup (`resolve.mjs`, `playlist.js`), run in its own process |
+| `p2p/` | P2P core (Bare package, `rooms`): rooms, invite codes, authentication, join approval, signed room ledger (`roomstate.js`) |
+| `resolver/` | Web-video lookup (Bare package, `web-video`): `resolve.mjs` and `playlist.js`, run in its own process |
 | `docs/` | `build.md`: building on Linux, macOS and Windows |
 | `tests/` | C++ unit tests, `watch_party.sh` (two app instances watching together), and `fake_resolve.mjs` (its stand-in for web-video lookups) |
 | `scripts/` | macOS packaging: removing Qt add-ons that can't load, signing |

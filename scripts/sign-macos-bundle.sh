@@ -2,7 +2,7 @@
 # Sign the whole app, inside out. Called by `make build` after the bundle is complete.
 #
 # codesign --deep only reaches code in the standard places (Frameworks, PlugIns, MacOS). The P2P core lives in
-# Resources/p2p: the bare runtime and its native add-ons (*.bare, *.node) are signed one by one first, or
+# Resources/bare, p2p and resolver: the bare runtime and the native add-ons (*.bare, *.node) are signed one by one first, or
 # notarisation rejects the app. With a real identity everything gets the hardened runtime, and the two JavaScript
 # engines that compile code at run time (Qt's QML engine in the app, V8 in bare) get the JIT entitlement they need
 # under it (scripts/macos.entitlements). The ad-hoc identity "-" is for your own machine: no hardened runtime.
@@ -32,7 +32,9 @@ while IFS= read -r -d '' f; do
     else
         codesign "${opts[@]}" "$f" # a native add-on it loads
     fi
-done < <(find "$app/Contents/Resources/p2p" -type f -print0)
+done < <(for d in bare p2p resolver; do # each only there with its feature (rooms, web videos)
+    [ ! -d "$app/Contents/Resources/$d" ] || find "$app/Contents/Resources/$d" -type f -print0
+done)
 
 codesign "${opts[@]}" --deep --entitlements "$entitlements" "$app"
 codesign --verify --deep --strict "$app"

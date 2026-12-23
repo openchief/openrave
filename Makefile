@@ -1,13 +1,14 @@
 # OpenRave builds.
 #
 #   make build    a fully packaged app for this machine, optimised for its CPU (in dist/)
-#   make test     a quick dev build (dev hooks on, not packaged): runs the unit tests, then opens the app
+#                 asks which optional parts to include, or FEATURES="rooms web-video library ..." skips the menu
+#   make test     a quick dev build (dev hooks on, not packaged, every feature unless FEATURES says otherwise)
 #   make mobile   coming soon
 #   make clean
 #
 # build packages for the system it runs on: macOS gives a .dmg, Linux a .tar.gz, Windows a .zip (from Git Bash/MSYS2
 # in an MSVC developer shell). Everything the app needs is inside it: Qt, libmpv and ffmpeg, and the P2P core.
-# Needs Qt 6.8+, CMake 3.21+, Ninja, libmpv, and `npm ci --prefix p2p` once.
+# Needs Qt 6.8+, CMake 3.21+, Ninja, libmpv, and once: `npm ci --prefix p2p` for rooms, `npm ci --prefix resolver` for web videos.
 #
 # The build is tuned for this exact CPU (-mcpu/-march=native) with link-time optimisation, so it may not start on an
 # older CPU of the same kind: build on the machine, or the oldest kind of machine, you'll run it on.
@@ -33,19 +34,47 @@ PACKAGE := $(DIST)/$(APP)-$(VERSION)-$(OS)-$(ARCH)
 CODESIGN_ID    ?= -
 NOTARY_PROFILE ?=
 
+# Optional parts, compiled in only when named (src/Features.h): make build FEATURES="rooms web-video library".
+#   rooms      watch together, peer to peer
+#   web-video  video links and trailers
+#   library    the TMDB media library; without it the app opens to the player
+#   iptv, available, requests   the library's sections of those names (need library)
+# rooms (p2p/) and web-video (resolver/) run on the Bare runtime; with neither, the app has no Bare inside.
+# make build asks with a checkbox menu (scripts/choose_features.py) when FEATURES isn't given and it runs in a
+# terminal; otherwise it builds with none. make test defaults to all of them.
+KNOWN_FEATURES := rooms web-video library iptv available requests
+$(if $(filter-out $(KNOWN_FEATURES),$(FEATURES)),$(error unknown FEATURES: $(filter-out $(KNOWN_FEATURES),$(FEATURES)) (known: $(KNOWN_FEATURES))))
+# -DOPENRAVE_<NAME>=ON|OFF for every known feature, ON for those in $(1); web-video -> OPENRAVE_WEB_VIDEO
+feature_flags = $(foreach f,$(KNOWN_FEATURES),-DOPENRAVE_$(shell echo $(f) | tr a-z- A-Z_)=$(if $(filter $(f),$(1)),ON,OFF))
+# Each Bare package must be installed before a build with its feature: $(call need_npm,<target>,<features>)
+need_npm = $(foreach p,$(if $(filter rooms,$(2)),p2p) $(if $(filter web-video,$(2)),resolver),test -d $(p)/node_modules || { echo "make $(1): run 'npm ci --prefix $(p)' first"; exit 1; };) true
+TEST_FEATURES := $(if $(filter undefined,$(origin FEATURES)),$(KNOWN_FEATURES),$(FEATURES))
+
 .PHONY: help build test mobile clean
 help:
-	@sed -n '3,6p' Makefile | sed 's/^# *//'
+	@sed -n '3,7p' Makefile | sed 's/^# *//'
 
+# No FEATURES given: ask, then build again with the answer. FEATURES given (even empty) or no terminal: build.
 build:
+ifeq ($(origin FEATURES),undefined)
+	@if [ -t 0 ] && [ -t 1 ] && command -v python3 >/dev/null; then \
+		choice=$$(mktemp) && trap 'rm -f "$$choice"' EXIT && \
+		python3 scripts/choose_features.py "$$choice" $(KNOWN_FEATURES) && \
+		$(MAKE) --no-print-directory build FEATURES="$$(cat "$$choice")"; \
+	else \
+		echo "make build: no terminal or python3 to ask, so building with no features (set FEATURES=... to choose)"; \
+		$(MAKE) --no-print-directory build FEATURES=; \
+	fi
+else
 	@test -n "$(OS)" || { echo "make build: don't know how to package for $(UNAME)"; exit 1; }
-	@test -d p2p/node_modules || { echo "make build: run 'npm ci --prefix p2p' first (the P2P core goes inside the app)"; exit 1; }
-	$(CMAKE) -S . -B $(BUILD) -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENRAVE_NATIVE=ON
+	@$(call need_npm,build,$(FEATURES))
+	$(CMAKE) -S . -B $(BUILD) -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENRAVE_NATIVE=ON $(call feature_flags,$(FEATURES))
 	$(CMAKE) --build $(BUILD)
 	rm -rf $(DIST)/$(OS)
 	$(CMAKE) --install $(BUILD) --prefix $(DIST)/$(OS)
 	@$(MAKE) --no-print-directory package-$(OS)
 	@echo "Built $$(ls $(PACKAGE).*)"
+endif
 
 # Per system: put Qt and the other libraries inside, then pack it up. Called by build.
 .PHONY: package-darwin package-linux package-windows
@@ -76,8 +105,8 @@ package-windows:
 # Dev build for trying features by hand. OPENRAVE_HOME=/some/dir make test keeps your real ~/.openrave out of it.
 TEST_BUILD := build/test
 test:
-	@test -d p2p/node_modules || { echo "make test: run 'npm ci --prefix p2p' first (the app starts the P2P core)"; exit 1; }
-	$(CMAKE) -S . -B $(TEST_BUILD) -G Ninja -DCMAKE_BUILD_TYPE=Debug -DOPENRAVE_DEV_OVERRIDES=ON
+	@$(call need_npm,test,$(TEST_FEATURES))
+	$(CMAKE) -S . -B $(TEST_BUILD) -G Ninja -DCMAKE_BUILD_TYPE=Debug -DOPENRAVE_DEV_OVERRIDES=ON $(call feature_flags,$(TEST_FEATURES))
 	$(CMAKE) --build $(TEST_BUILD)
 	ctest --test-dir $(TEST_BUILD) --output-on-failure
 	$(if $(filter darwin,$(OS)),$(TEST_BUILD)/$(APP).app/Contents/MacOS/$(APP),$(TEST_BUILD)/$(APP))

@@ -1,6 +1,7 @@
 #include "MpvPlayer.h"
 #include "AppHome.h"
 #include "BareRuntime.h"
+#include "Features.h"
 #include "VideoLink.h"
 
 #include <QFileInfo>
@@ -225,6 +226,10 @@ void MpvPlayer::load(const QUrl &file)
 
 void MpvPlayer::loadVideo(const QString &linkOrId)
 {
+    if (!BuildFeatures::WebVideo) {
+        setError(tr("This build has no web videos (build it with FEATURES=web-video)."));
+        return;
+    }
     const QString id = VideoLink::id(linkOrId);
     if (id.isEmpty()) {
         setError(tr("That isn't a video link."));
@@ -250,7 +255,7 @@ static bool streamUrl(const QUrl &url)
 
 void MpvPlayer::resolve(const QString &id, bool fresh)
 {
-    const QString dir = BareRuntime::scriptsDir();
+    const QString dir = BareRuntime::scriptsDir(QStringLiteral("resolver"));
     QString script = dir + QStringLiteral("/resolve.mjs");
 #ifdef OPENRAVE_DEV_OVERRIDES
     if (const QString env = qEnvironmentVariable("OPENRAVE_RESOLVER"); !env.isEmpty())
@@ -266,7 +271,7 @@ void MpvPlayer::resolve(const QString &id, bool fresh)
         if (error != QProcess::FailedToStart || m_resolver != proc)
             return; // other errors also end in finished()
         stopResolving();
-        setError(tr("Couldn't start the video lookup (run npm install in p2p/)."));
+        setError(tr("Couldn't start the video lookup (run npm ci --prefix resolver)."));
     });
     connect(proc, &QProcess::finished, this, [this, proc] {
         if (m_resolver != proc)
@@ -274,7 +279,7 @@ void MpvPlayer::resolve(const QString &id, bool fresh)
         m_resolver = nullptr;
         proc->deleteLater();
         // One JSON line: { title, duration, video, audio, height, qualities, cached } or { error, blocked, page }
-        // (p2p/resolve.mjs).
+        // (resolver/resolve.mjs).
         const QList<QByteArray> lines = proc->readAllStandardOutput().trimmed().split('\n');
         const QJsonObject out = QJsonDocument::fromJson(lines.last()).object();
         const QUrl video(out.value(QLatin1String("video")).toString());

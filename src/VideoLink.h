@@ -7,7 +7,7 @@
 
 // The 11-character video ID in what someone pasted: a bare ID, or a link with it in ?v= or as a path segment
 // (/<id>, /shorts/<id>, /embed/<id>, /live/<id>). Only the ID is kept; the link itself never reaches mpv or the
-// room. The host isn't checked: anything that isn't a real video fails in the resolver (p2p/resolve.mjs).
+// room. The host isn't checked: anything that isn't a real video fails in the resolver (resolver/resolve.mjs).
 namespace VideoLink {
 
 inline bool isId(const QString &s)

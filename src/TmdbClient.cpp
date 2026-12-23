@@ -1,4 +1,5 @@
 #include "TmdbClient.h"
+#include "Features.h"
 
 #include "AppHome.h"
 
@@ -23,7 +24,7 @@ void TmdbClient::get(const QString &path, const QVariantMap &query, int maxAgeHo
 {
     // Paths are built by our QML from TMDB ids; anything else isn't a TMDB call.
     static const QRegularExpression valid(QStringLiteral("^[a-z_]+(/[a-z0-9_]+)*$"));
-    if (!valid.match(path).hasMatch()) {
+    if (!BuildFeatures::Library || !valid.match(path).hasMatch()) { // built without the library: never contact TMDB
         QTimer::singleShot(0, this, [this, callback] { answer(callback, {}, QStringLiteral("bad request")); });
         return;
     }

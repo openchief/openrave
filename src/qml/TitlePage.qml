@@ -67,7 +67,7 @@ Flickable {
         return n === 1 ? qsTr("1 season") : qsTr("%1 seasons").arg(n)
     }
     // The video ID of the best trailer TMDB lists: an official English trailer first, then any trailer, then a
-    // teaser. Only IDs in the 11-character form the resolver takes (p2p/resolve.mjs); other hosts use other forms.
+    // teaser. Only IDs in the 11-character form the resolver takes (resolver/resolve.mjs); other hosts use other forms.
     readonly property string trailer: {
         if (!webVideo) return ""
         const videos = (details?.videos?.results ?? []).filter((v) => /^[A-Za-z0-9_-]{11}$/.test(v.key ?? ""))

@@ -1,5 +1,6 @@
 #include "AppHome.h"
 #include "ArtworkProvider.h"
+#include "Features.h"
 #ifdef OPENRAVE_DEV_OVERRIDES
 #include "DevHooks.h"
 #endif
@@ -43,7 +44,8 @@ int main(int argc, char *argv[])
         qWarning("could not create %s; settings won't be saved", qPrintable(AppHome::path()));
 
     QQmlApplicationEngine engine;
-    engine.addImageProvider(QStringLiteral("art"), new ArtworkProvider); // TMDB artwork, cached on disk; the engine owns it
+    if (BuildFeatures::Library)
+        engine.addImageProvider(QStringLiteral("art"), new ArtworkProvider); // TMDB artwork, cached on disk; the engine owns it
     engine.setInitialProperties({{QStringLiteral("configFile"), QUrl::fromLocalFile(AppHome::configFile())}});
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed,
                      &app, [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);

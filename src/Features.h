@@ -1,0 +1,63 @@
+#pragma once
+
+#include <QObject>
+#include <QtQml/qqmlregistration.h>
+
+// What this build includes, chosen at build time: make build FEATURES="rooms web-video library ..." (Makefile,
+// CMakeLists.txt). Off features are hidden in the UI and refused in C++; rooms and web videos also leave their scripts
+// and the Bare runtime out of the app.
+namespace BuildFeatures {
+#ifdef OPENRAVE_ROOMS
+constexpr bool Rooms = true;
+#else
+constexpr bool Rooms = false;
+#endif
+#ifdef OPENRAVE_WEB_VIDEO
+constexpr bool WebVideo = true;
+#else
+constexpr bool WebVideo = false;
+#endif
+#ifdef OPENRAVE_LIBRARY
+constexpr bool Library = true;
+#else
+constexpr bool Library = false;
+#endif
+#ifdef OPENRAVE_IPTV
+constexpr bool Iptv = true;
+#else
+constexpr bool Iptv = false;
+#endif
+#ifdef OPENRAVE_AVAILABLE
+constexpr bool Available = true;
+#else
+constexpr bool Available = false;
+#endif
+#ifdef OPENRAVE_REQUESTS
+constexpr bool Requests = true;
+#else
+constexpr bool Requests = false;
+#endif
+} // namespace BuildFeatures
+
+// The same to QML, as the Features singleton. The section flags are named like the library's section keys (Main.qml).
+class Features : public QObject
+{
+    Q_OBJECT
+    QML_ELEMENT
+    QML_SINGLETON
+    Q_PROPERTY(bool rooms READ rooms CONSTANT)
+    Q_PROPERTY(bool webVideo READ webVideo CONSTANT)
+    Q_PROPERTY(bool library READ library CONSTANT)
+    Q_PROPERTY(bool iptv READ iptv CONSTANT)
+    Q_PROPERTY(bool available READ available CONSTANT)
+    Q_PROPERTY(bool requests READ requests CONSTANT)
+
+public:
+    using QObject::QObject;
+    bool rooms() const { return BuildFeatures::Rooms; }
+    bool webVideo() const { return BuildFeatures::WebVideo; }
+    bool library() const { return BuildFeatures::Library; }
+    bool iptv() const { return BuildFeatures::Library && BuildFeatures::Iptv; } // sections of the library
+    bool available() const { return BuildFeatures::Library && BuildFeatures::Available; }
+    bool requests() const { return BuildFeatures::Library && BuildFeatures::Requests; }
+};

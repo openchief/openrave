@@ -38,7 +38,8 @@ ApplicationWindow {
     property bool showPlayer: false
     property bool miniClosed: false
     property point miniPos: Qt.point(-1, -1) // where the small player was dragged; (-1, -1) is the bottom right
-    readonly property string playerMode: showPlayer && !showSettings ? "full" : playerView.loaded && !miniClosed ? "mini" : "hidden"
+    // Without the library (Features) the player is the main view.
+    readonly property string playerMode: (showPlayer || !Features.library) && !showSettings ? "full" : playerView.loaded && !miniClosed ? "mini" : "hidden"
     readonly property bool headerInDock: mobile && roomOpen // the stage is hidden then
 
     function openSection(key) {
@@ -54,7 +55,7 @@ ApplicationWindow {
     Shortcut {
         id: roomShortcut
         sequence: "Ctrl+B" // Cmd+B on macOS: Qt maps Ctrl to Command there
-        enabled: !approveDialog.visible // nothing moves behind a pending join request
+        enabled: Features.rooms && !approveDialog.visible // nothing moves behind a pending join request
         onActivated: window.roomOpen = !window.roomOpen
     }
     Shortcut {
@@ -89,7 +90,7 @@ ApplicationWindow {
         // Here, not in the properties' own bindings: those run before Settings knows its file (location).
         Component.onCompleted: {
             window.backgroundTrailers = window.setting("backgroundTrailers", true)
-            window.webVideo = window.setting("webVideo", false)
+            window.webVideo = Features.webVideo && window.setting("webVideo", false) // the saved choice stays for a build with it
         }
     }
     // On/off settings, kept outside Settings' own properties: its ini file holds them as the text "true"/"false",
@@ -174,6 +175,7 @@ ApplicationWindow {
                 id: stage
                 visible: !window.headerInDock
                 color: Theme.page
+                clip: true // horizontal rows (cast, media rows) would otherwise draw over the room dock
                 SplitView.fillWidth: visible
                 SplitView.minimumWidth: 240
 
@@ -181,10 +183,10 @@ ApplicationWindow {
                     id: library
                     objectName: "library" // DevHooks: OPENRAVE_TITLE
                     anchors.fill: parent
-                    visible: window.playerMode !== "full" && !window.showSettings
+                    visible: Features.library && window.playerMode !== "full" && !window.showSettings
                     section: window.section
                     searchText: searchField.text
-                    hasKey: settings.tmdbKey !== ""
+                    hasKey: Features.library && settings.tmdbKey !== ""
                     sidePadding: 2 * window.margin
                     topInset: window.headerHeight
                     onOpenSettings: window.showSettings = true
@@ -345,14 +347,15 @@ ApplicationWindow {
                 }
             }
 
-            // The library's sections.
+            // The library's sections, those in this build.
             Row {
-                visible: !window.headerInDock
+                visible: Features.library && !window.headerInDock
                 Layout.leftMargin: 12
                 spacing: 4
                 Repeater {
                     model: [["discover", qsTr("Discover")], ["movies", qsTr("Movies")], ["series", qsTr("Series")],
                             ["iptv", qsTr("IPTV")], ["available", qsTr("Available")], ["requests", qsTr("Requests")]]
+                           .filter(s => Features[s[0]] ?? true) // iptv/available/requests are build features
                     delegate: AbstractButton {
                         id: tab
                         required property var modelData
@@ -391,7 +394,7 @@ ApplicationWindow {
 
             UnderlineField {
                 id: searchField
-                visible: !window.headerInDock
+                visible: Features.library && !window.headerInDock
                 Layout.preferredWidth: 240
                 Layout.minimumWidth: 120
                 Layout.fillWidth: false
@@ -408,6 +411,7 @@ ApplicationWindow {
             }
 
             IconButton {
+                visible: Features.library // without it the player is always the main view
                 large: true
                 icon.source: "icons/monitor-play.svg" // Phosphor "monitor-play": the theatre
                 Accessible.name: qsTr("Player")
@@ -440,6 +444,7 @@ ApplicationWindow {
 
             IconButton {
                 id: roomButton
+                visible: Features.rooms
                 large: true
                 icon.source: "icons/door.svg" // Phosphor "door" (regular)
                 Accessible.name: qsTr("Room")

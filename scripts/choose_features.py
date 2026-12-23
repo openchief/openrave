@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""Pick OpenRave's build features from a checkbox menu. Run by `make build` when FEATURES isn't given.
+
+    python3 scripts/choose_features.py <output file> <feature>...
+
+The features come from the Makefile (KNOWN_FEATURES). On Enter the chosen ones are written to <output file>,
+space-separated, and make goes on to build with them; q or Ctrl+C cancels (exit 1). Standard library only: curses
+where it exists, a numbered prompt where it doesn't (some Windows Pythons).
+"""
+import sys
+
+DESCRIPTIONS = {
+    "rooms": "Watch together, peer to peer (adds the Bare runtime)",
+    "web-video": "Video links and trailers (adds the Bare runtime; off in Settings until turned on)",
+    "library": "Movies and series from TMDB; without it the app opens to the player",
+    "iptv": "The library's IPTV section",
+    "available": "The library's Available section",
+    "requests": "The library's Requests section",
+}
+PARENT = {"iptv": "library", "available": "library", "requests": "library"}  # a section needs its library
+
+
+def toggle(chosen, name):
+    """Flip one feature, keeping sections and their library consistent. Returns a new set."""
+    chosen = set(chosen)
+    if name in chosen:
+        chosen.discard(name)
+        chosen -= {child for child, parent in PARENT.items() if parent == name}
+    else:
+        chosen.add(name)
+        if name in PARENT:
+            chosen.add(PARENT[name])
+    return chosen
+
+
+def ordered(features, chosen):
+    return [f for f in features if f in chosen]
+
+
+def curses_menu(features):
+    import curses
+
+    def run(screen):
+        curses.curs_set(0)
+        curses.use_default_colors()
+        curses.init_pair(1, curses.COLOR_GREEN, -1)
+        accent = curses.color_pair(1)
+        chosen, row = set(), 0
+        while True:
+            screen.erase()
+            height, width = screen.getmaxyx()
+
+            def put(y, x, text, attr=0):
+                if y < height - 1:
+                    screen.addnstr(y, x, text, max(0, width - x - 1), attr)
+
+            put(1, 2, "OpenRave build", curses.A_BOLD | accent)
+            put(2, 2, "Choose what goes into the app. Nothing chosen builds just the player.")
+            for i, name in enumerate(features):
+                y = 4 + i * 2
+                mark = "[x]" if name in chosen else "[ ]"
+                indent = 4 if name in PARENT else 0
+                attr = curses.A_REVERSE if i == row else 0
+                put(y, 2 + indent, " %s %s " % (mark, name), attr | (accent if name in chosen else 0))
+                put(y + 1, 8 + indent, DESCRIPTIONS.get(name, ""), curses.A_DIM)
+            put(5 + len(features) * 2, 2, "↑/↓ move   Space select   a all   n none   Enter build   q cancel", curses.A_DIM)
+            screen.refresh()
+
+            key = screen.getch()
+            if key in (curses.KEY_UP, ord("k")):
+                row = (row - 1) % len(features)
+            elif key in (curses.KEY_DOWN, ord("j"), 9):  # 9: Tab
+                row = (row + 1) % len(features)
+            elif key == ord(" "):
+                chosen = toggle(chosen, features[row])
+            elif key == ord("a"):
+                chosen = set(features)
+            elif key == ord("n"):
+                chosen = set()
+            elif key in (curses.KEY_ENTER, 10, 13):
+                return ordered(features, chosen)
+            elif key == ord("q"):  # not Esc: an unrecognised key sequence starts with Esc too
+                return None
+
+    return curses.wrapper(run)
+
+
+def prompt_menu(features):
+    print("OpenRave build: choose what goes into the app (nothing builds just the player).")
+    for i, name in enumerate(features, 1):
+        print("  %d) %-10s %s" % (i, name, DESCRIPTIONS.get(name, "")))
+    answer = input("Numbers separated by spaces, 'a' for all, Enter for none, 'q' to cancel: ").strip().lower()
+    if answer == "q":
+        return None
+    if answer == "a":
+        return list(features)
+    chosen = set()
+    for part in answer.replace(",", " ").split():
+        if not part.isdigit() or not 1 <= int(part) <= len(features):
+            sys.exit("not a choice: %s" % part)
+        name = features[int(part) - 1]
+        if name not in chosen:
+            chosen = toggle(chosen, name)
+    return ordered(features, chosen)
+
+
+def main():
+    if len(sys.argv) < 3:
+        sys.exit(__doc__)
+    out, features = sys.argv[1], sys.argv[2:]
+    try:
+        import curses  # noqa: F401
+        menu = curses_menu
+    except ImportError:
+        menu = prompt_menu
+    try:
+        chosen = menu(features)
+    except KeyboardInterrupt:
+        chosen = None
+    if chosen is None:
+        print("Build cancelled.")
+        return 1
+    with open(out, "w") as f:
+        f.write(" ".join(chosen))
+    print("Building with: %s" % (" ".join(chosen) or "no features (just the player)"))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

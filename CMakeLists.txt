@@ -8,6 +8,17 @@ find_path(MPV_INCLUDE_DIR mpv/render_gl.h REQUIRED)
 find_library(MPV_LIBRARY NAMES mpv libmpv REQUIRED)
 qt_standard_project_setup(REQUIRES 6.8)
 
+# Build features (Features.h), off unless asked for: make build FEATURES="rooms web-video ...", or -D... here.
+# Rooms (p2p/) and web videos (resolver/) are separate Bare packages: a build ships only its features' folders,
+# and the Bare runtime once, in bare/; with both off, none of them go into the app.
+option(OPENRAVE_ROOMS "Rooms: watch together, peer to peer (ships the Bare runtime and the room core)" OFF)
+option(OPENRAVE_WEB_VIDEO "Web videos: video links and trailers (ships the Bare runtime and the resolver)" OFF)
+option(OPENRAVE_LIBRARY "Media library: TMDB movies and series; off, the app opens to the player" OFF)
+option(OPENRAVE_IPTV "The library's IPTV section" OFF)
+option(OPENRAVE_AVAILABLE "The library's Available section" OFF)
+option(OPENRAVE_REQUESTS "The library's Requests section" OFF)
+set(OPENRAVE_FEATURES ROOMS WEB_VIDEO LIBRARY IPTV AVAILABLE REQUESTS)
+
 qt_add_executable(openrave src/main.cpp)
 
 set_source_files_properties(src/qml/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
@@ -41,7 +52,7 @@ qt_add_qml_module(openrave
         src/qml/NavArrow.qml
         src/qml/SettingSwitch.qml
         src/qml/TrailerPlayer.qml
-    SOURCES src/P2PBridge.h src/P2PBridge.cpp src/AppHome.h src/NodeKey.h src/BareRuntime.h src/VideoLink.h
+    SOURCES src/Features.h src/P2PBridge.h src/P2PBridge.cpp src/AppHome.h src/NodeKey.h src/BareRuntime.h src/VideoLink.h
         src/MpvPlayer.h src/MpvPlayer.cpp src/SyncController.h src/SyncController.cpp src/Drift.h src/DevHooks.h
         src/TmdbClient.h src/TmdbClient.cpp src/ArtworkProvider.h src/ArtworkProvider.cpp
     RESOURCES src/qml/icons/door.svg src/qml/icons/gear.svg src/qml/icons/copy.svg src/qml/icons/check.svg
@@ -85,8 +96,15 @@ target_include_directories(openrave PRIVATE ${MPV_INCLUDE_DIR})
 # The generated QML type registration includes P2PBridge.h by name.
 target_include_directories(openrave PRIVATE src)
 
-# Where the Bare P2P sidecar lives (dev builds run it from the source tree).
-target_compile_definitions(openrave PRIVATE OPENRAVE_P2P_DIR="${CMAKE_SOURCE_DIR}/p2p")
+# Where p2p/ and resolver/ live in the source tree (dev builds run them from there; BareRuntime.h).
+target_compile_definitions(openrave PRIVATE OPENRAVE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+foreach(feature IN LISTS OPENRAVE_FEATURES)
+    if(OPENRAVE_${feature})
+        target_compile_definitions(openrave PRIVATE OPENRAVE_${feature})
+        list(APPEND features_on ${feature})
+    endif()
+endforeach()
+message(STATUS "OpenRave features: ${features_on}") # empty: none
 
 # `make build`: tune our own code for this machine's CPU and optimise across files (LTO). The result may not start on
 # an older CPU of the same kind, so it's off for plain builds. (Qt, libmpv and ffmpeg come prebuilt as they are.)
@@ -111,9 +129,9 @@ if(OPENRAVE_NATIVE)
     endif()
 endif()
 
-# Dev only: lets OPENRAVE_BARE / OPENRAVE_P2P_DIR pick the sidecar and OPENRAVE_GRAB save a screenshot. Off by default,
+# Dev only: lets OPENRAVE_BARE / OPENRAVE_P2P_DIR / OPENRAVE_RESOLVER_DIR pick the Bare code and OPENRAVE_GRAB save a screenshot. Off by default,
 # so no build (debug or not) runs code the environment points it at unless asked for.
-option(OPENRAVE_DEV_OVERRIDES "Honour the OPENRAVE_BARE, OPENRAVE_P2P_DIR and OPENRAVE_GRAB dev overrides" OFF)
+option(OPENRAVE_DEV_OVERRIDES "Honour the OPENRAVE_BARE, OPENRAVE_P2P_DIR, OPENRAVE_RESOLVER_DIR and OPENRAVE_GRAB dev overrides" OFF)
 if(OPENRAVE_DEV_OVERRIDES)
     target_compile_definitions(openrave PRIVATE OPENRAVE_DEV_OVERRIDES)
 endif()
@@ -126,24 +144,43 @@ install(TARGETS openrave
     BUNDLE  DESTINATION .
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
 )
-# Ship the Bare sidecar (p2p/ with its node_modules) inside the app; P2PBridge looks there first.
-# Only this platform's native prebuilds are copied, and test-only files are left out.
-if(NOT ANDROID)
+# Ship the Bare packages of this build's features, each with its node_modules: p2p/ for rooms, resolver/ for web
+# videos (P2PBridge and MpvPlayer look there first). Only this platform's native prebuilds go in, and no test files.
+# The Bare runtime both need goes in once, in bare/, so it's left out of the packages themselves.
+if(NOT ANDROID AND (OPENRAVE_ROOMS OR OPENRAVE_WEB_VIDEO))
     if(APPLE)
-        set(P2P_DEST openrave.app/Contents/Resources/p2p)
-        set(P2P_FOREIGN android-* ios-* linux-* win32-*)
+        set(BARE_HOME openrave.app/Contents/Resources)
+        set(BARE_FOREIGN android-* ios-* linux-* win32-*)
     elseif(WIN32)
-        set(P2P_DEST ${CMAKE_INSTALL_BINDIR}/p2p)
-        set(P2P_FOREIGN android-* ios-* linux-* darwin-*)
+        set(BARE_HOME ${CMAKE_INSTALL_BINDIR})
+        set(BARE_FOREIGN android-* ios-* linux-* darwin-*)
     else()
-        set(P2P_DEST ${CMAKE_INSTALL_BINDIR}/p2p)
-        set(P2P_FOREIGN android-* ios-* darwin-* win32-*)
+        set(BARE_HOME ${CMAKE_INSTALL_BINDIR})
+        set(BARE_FOREIGN android-* ios-* darwin-* win32-*)
     endif()
-    set(P2P_EXCLUDES PATTERN test.js EXCLUDE PATTERN package-lock.json EXCLUDE PATTERN bare-subprocess EXCLUDE)
-    foreach(platform IN LISTS P2P_FOREIGN)
-        list(APPEND P2P_EXCLUDES PATTERN ${platform} EXCLUDE)
+    set(BARE_EXCLUDES PATTERN test.js EXCLUDE PATTERN package-lock.json EXCLUDE PATTERN bare-subprocess EXCLUDE
+        PATTERN bare-runtime-* EXCLUDE)
+    foreach(platform IN LISTS BARE_FOREIGN)
+        list(APPEND BARE_EXCLUDES PATTERN ${platform} EXCLUDE)
     endforeach()
-    install(DIRECTORY p2p/ DESTINATION ${P2P_DEST} USE_SOURCE_PERMISSIONS ${P2P_EXCLUDES})
+    set(bare_packages)
+    if(OPENRAVE_ROOMS)
+        list(APPEND bare_packages p2p)
+    endif()
+    if(OPENRAVE_WEB_VIDEO)
+        list(APPEND bare_packages resolver)
+    endif()
+    foreach(package IN LISTS bare_packages)
+        install(DIRECTORY ${package}/ DESTINATION ${BARE_HOME}/${package} USE_SOURCE_PERMISSIONS ${BARE_EXCLUDES})
+    endforeach()
+    # npm installs only this platform's runtime; both packages have the same one, so take the first package's.
+    list(GET bare_packages 0 first_package)
+    file(GLOB bare_runtime LIST_DIRECTORIES true ${CMAKE_SOURCE_DIR}/${first_package}/node_modules/bare-runtime-*)
+    if(bare_runtime)
+        install(DIRECTORY ${bare_runtime} DESTINATION ${BARE_HOME}/bare USE_SOURCE_PERMISSIONS)
+    else()
+        message(WARNING "No Bare runtime in ${first_package}/node_modules: run npm ci --prefix ${first_package} before installing")
+    endif()
 endif()
 
 if(NOT ANDROID AND NOT APPLE)
@@ -181,4 +218,10 @@ if(NOT ANDROID AND NOT IOS)
     target_include_directories(videolink_test PRIVATE src)
     target_link_libraries(videolink_test PRIVATE Qt6::Core)
     add_test(NAME videolink COMMAND videolink_test)
+
+    # The build's feature menu (scripts/choose_features.py), where Python is around.
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME choose_features COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tests/choose_features_test.py)
+    endif()
 endif()

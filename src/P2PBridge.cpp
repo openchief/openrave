@@ -1,6 +1,7 @@
 #include "P2PBridge.h"
 #include "AppHome.h"
 #include "BareRuntime.h"
+#include "Features.h"
 #include "NodeKey.h"
 #include "PeerName.h"
 #include "VideoLink.h"
@@ -82,6 +83,8 @@ P2PBridge::P2PBridge(QObject *parent)
             m_proc.kill(); // still not gone: stop it so the UI never hangs
     });
 
+    if (!BuildFeatures::Rooms)
+        return; // built without rooms: no identity file, no Bare process
     m_seed = NodeKey::loadOrCreate(AppHome::nodeKeyFile(), &m_identityError);
     if (m_seed.isEmpty())
         qWarning().noquote() << "identity:" << m_identityError; // shown again on Create/Join
@@ -90,14 +93,14 @@ P2PBridge::P2PBridge(QObject *parent)
 
 void P2PBridge::startSidecar()
 {
-    const QString dir = BareRuntime::scriptsDir();
+    const QString dir = BareRuntime::scriptsDir(QStringLiteral("p2p"));
     const QString bare = BareRuntime::binary(dir);
     if (bare.isEmpty()) {
         // Deferred so QML has connected its handlers by the time this fires.
         QTimer::singleShot(0, this, [this, dir] {
             m_outbox.clear();
             setState(QStringLiteral("idle"));
-            emit errorOccurred(tr("Bare runtime not found in %1/node_modules (run npm install in p2p/)").arg(dir));
+            emit errorOccurred(tr("Bare runtime not found for %1 (run npm ci --prefix p2p)").arg(dir));
         });
         return;
     }
@@ -110,6 +113,10 @@ void P2PBridge::startSidecar()
 
 bool P2PBridge::hasIdentity()
 {
+    if (!BuildFeatures::Rooms) {
+        emit errorOccurred(tr("This build has no rooms (build it with FEATURES=rooms)"));
+        return false;
+    }
     if (!m_seed.isEmpty())
         return true;
     emit errorOccurred(tr("No identity: %1").arg(m_identityError));
@@ -218,6 +225,8 @@ QVariantList P2PBridge::peers() const
 
 void P2PBridge::send(const QJsonObject &msg)
 {
+    if (!BuildFeatures::Rooms)
+        return;
     const QByteArray line = QJsonDocument(msg).toJson(QJsonDocument::Compact) + '\n';
     if (m_leaving) { // the old sidecar is on its way out: this goes to the next one
         m_outbox += line;

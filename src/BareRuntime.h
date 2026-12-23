@@ -5,44 +5,55 @@
 #include <QFileInfo>
 #include <QString>
 
-// Finding the Bare runtime and the p2p/ scripts it runs: the room sidecar (P2PBridge) and the video resolver
-// (MpvPlayer::loadVideo).
+// Finding the Bare runtime and the packages it runs, each its own folder with its own node_modules: p2p/ (rooms,
+// P2PBridge) and resolver/ (web videos, MpvPlayer::loadVideo). A build ships only the folders of its features, and
+// the runtime once, in bare/ (CMakeLists.txt).
 namespace BareRuntime {
 
-// Where p2p/ lives: shipped inside the app by `cmake --install`, else the source tree (dev builds).
-inline QString scriptsDir()
+// Where the app keeps what `cmake --install` put next to it.
+inline QString appDir()
 {
-#ifdef OPENRAVE_DEV_OVERRIDES
-    // Opt-in dev override (cmake -DOPENRAVE_DEV_OVERRIDES=ON): normal builds never take the code they run from the
-    // environment, debug or not.
-    if (const QString env = qEnvironmentVariable("OPENRAVE_P2P_DIR"); !env.isEmpty())
-        return env;
-#endif
 #ifdef Q_OS_MACOS
-    const QString bundled = QCoreApplication::applicationDirPath() + QStringLiteral("/../Resources/p2p");
+    return QDir(QCoreApplication::applicationDirPath() + QStringLiteral("/../Resources")).absolutePath();
 #else
-    const QString bundled = QCoreApplication::applicationDirPath() + QStringLiteral("/p2p");
+    return QCoreApplication::applicationDirPath();
 #endif
-#ifndef NDEBUG
-    if (!QFileInfo::exists(bundled + QStringLiteral("/index.js")))
-        return QStringLiteral(OPENRAVE_P2P_DIR); // dev builds run it from the source tree
-#endif
-    return QDir(bundled).absolutePath(); // release builds never run code from outside the app
 }
 
-// The native Bare binary npm installed for this platform (node_modules/.bin/bare is a Node wrapper).
+// A package's folder ("p2p" or "resolver"): inside the app, else the source tree (dev builds).
+inline QString scriptsDir(const QString &name)
+{
+#ifdef OPENRAVE_DEV_OVERRIDES
+    // Opt-in dev override (cmake -DOPENRAVE_DEV_OVERRIDES=ON): OPENRAVE_P2P_DIR, OPENRAVE_RESOLVER_DIR. Normal builds
+    // never take the code they run from the environment, debug or not.
+    if (const QString env = qEnvironmentVariable(qPrintable(QStringLiteral("OPENRAVE_%1_DIR").arg(name.toUpper())));
+        !env.isEmpty())
+        return env;
+#endif
+    const QString bundled = appDir() + QLatin1Char('/') + name;
+#ifndef NDEBUG
+    if (!QFileInfo::exists(bundled))
+        return QStringLiteral(OPENRAVE_SOURCE_DIR "/") + name; // dev builds run it from the source tree
+#endif
+    return bundled; // release builds never run code from outside the app
+}
+
+// The native Bare binary: the app's one copy in bare/, else the one npm installed in the package (dev builds;
+// node_modules/.bin/bare is a Node wrapper, not this).
 inline QString binary(const QString &dir)
 {
 #ifdef OPENRAVE_DEV_OVERRIDES
     if (const QString env = qEnvironmentVariable("OPENRAVE_BARE"); !env.isEmpty())
         return env;
 #endif
-    const QDir modules(dir + QStringLiteral("/node_modules"));
-    for (const QString &pkg : modules.entryList({QStringLiteral("bare-runtime-*")}, QDir::Dirs)) {
-        for (const char *name : {"bare", "bare.exe"}) {
-            const QFileInfo bin(modules.filePath(pkg + QStringLiteral("/bin/") + QLatin1String(name)));
-            if (bin.isExecutable())
-                return bin.absoluteFilePath();
+    for (const QString &where : {appDir() + QStringLiteral("/bare"), dir + QStringLiteral("/node_modules")}) {
+        const QDir modules(where);
+        for (const QString &pkg : modules.entryList({QStringLiteral("bare-runtime-*")}, QDir::Dirs)) {
+            for (const char *name : {"bare", "bare.exe"}) {
+                const QFileInfo bin(modules.filePath(pkg + QStringLiteral("/bin/") + QLatin1String(name)));
+                if (bin.isExecutable())
+                    return bin.absoluteFilePath();
+            }
         }
     }
     return {};

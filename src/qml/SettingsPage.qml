@@ -24,6 +24,7 @@ ColumnLayout {
     Label { text: qsTr("Settings"); color: Theme.textPrimary; font.pixelSize: Theme.fontTitle; font.weight: Font.DemiBold }
 
     ColumnLayout {
+        visible: Features.rooms // only peers see it
         Layout.fillWidth: true
         Layout.maximumWidth: 480
         spacing: 8
@@ -54,6 +55,7 @@ ColumnLayout {
     }
 
     ColumnLayout {
+        visible: Features.library
         Layout.fillWidth: true
         Layout.maximumWidth: 480
         spacing: 8
@@ -88,6 +90,7 @@ ColumnLayout {
     }
 
     ColumnLayout {
+        visible: Features.webVideo // not in this build: nothing to switch on
         Layout.fillWidth: true
         Layout.maximumWidth: 480
         spacing: 8
@@ -128,6 +131,7 @@ ColumnLayout {
         FlatButton { text: qsTr("Back"); onClicked: page.closed() }
         FlatButton {
             id: saveButton
+            visible: Features.rooms || Features.library // nothing to save otherwise
             accent: true
             text: qsTr("Save")
             enabled: nameField.text.trim() !== page.username || keyField.text.trim() !== ""

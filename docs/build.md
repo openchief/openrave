@@ -22,8 +22,9 @@ machine you'll use it on.
 | **CMake** | 3.21 or newer | configuring the build |
 | **Ninja** | any | building |
 | **A C++17 compiler** | Clang, GCC or MSVC | |
-| **Node.js and npm** | any current LTS | installing the P2P core's dependencies, including the Bare runtime it runs on (only needed while building) |
-| **ffmpeg** and **python3** | any | only for `tests/watch_party.sh` |
+| **Node.js and npm** | any current LTS | only with rooms or web videos: installing the P2P core's dependencies, including the Bare runtime they run on (only needed while building) |
+| **python3** | 3.6 or newer | the feature menu of `make build` (optional: without it, name features in `FEATURES`), and `tests/watch_party.sh` |
+| **ffmpeg** | any | only for `tests/watch_party.sh` |
 
 Qt must be **6.8 or newer**. If your system's Qt is older, install Qt from the
 [Qt online installer](https://www.qt.io/download-qt-installer) and point CMake at it with
@@ -34,9 +35,39 @@ Qt must be **6.8 or newer**. If your system's Qt is older, install Qt from the
 From the top of the source tree:
 
 ```sh
-npm ci --prefix p2p                     # the P2P core's dependencies, exactly as in p2p/package-lock.json
-cmake -S . -B build -G Ninja            # add -DCMAKE_PREFIX_PATH=... if Qt isn't found
+npm ci --prefix p2p                     # only with rooms (see Build features): the room core's dependencies
+npm ci --prefix resolver                # only with web videos: the resolver's dependencies
+cmake -S . -B build -G Ninja -DOPENRAVE_ROOMS=ON -DOPENRAVE_WEB_VIDEO=ON -DOPENRAVE_LIBRARY=ON   # see Build features; add -DCMAKE_PREFIX_PATH=... if Qt isn't found
 cmake --build build
+```
+
+### Build features
+
+Some parts of OpenRave are optional and **left out unless you name them**:
+
+| Feature | CMake option | What it adds |
+|---|---|---|
+| `rooms` | `-DOPENRAVE_ROOMS=ON` | Watching together, peer to peer: rooms, invites, chat, synced playback |
+| `web-video` | `-DOPENRAVE_WEB_VIDEO=ON` | Video links and trailers (still off in Settings until you turn them on) |
+| `library` | `-DOPENRAVE_LIBRARY=ON` | The media library: movies and series from TMDB. Without it the app opens to the player and never contacts TMDB |
+| `iptv` | `-DOPENRAVE_IPTV=ON` | The library's IPTV section (needs `library`) |
+| `available` | `-DOPENRAVE_AVAILABLE=ON` | The library's Available section (needs `library`) |
+| `requests` | `-DOPENRAVE_REQUESTS=ON` | The library's Requests section (needs `library`) |
+
+`rooms` and `web-video` run on the Bare runtime, each from its own package (`p2p/` and `resolver/`, each with its own
+`npm ci`). A build ships only the packages of its features, and the runtime once; with neither, the app has no Bare
+inside and you can skip `npm ci`.
+
+A plain `make build` asks: a checkbox menu opens in the terminal (↑/↓ to move, Space to select, `a` all, `n` none,
+Enter to build, `q` to cancel), and the build goes on with what you picked. Picking a library section picks the library
+too. To skip the menu (scripts, CI), list features in `FEATURES` yourself; an unknown name stops the build, and with no
+terminal the build includes none. `make test` includes all of them unless you name some:
+
+```sh
+make build                                      # asks which features to include
+make build FEATURES="rooms web-video library"   # watch together, with the library and web videos
+make build FEATURES=rooms                       # a player with rooms
+make test FEATURES=library                      # dev build with only the library
 ```
 
 Then run it (the path differs by system, see below). Settings, your identity and the library cache live in
@@ -53,8 +84,8 @@ OPENRAVE_HOME=/tmp/b <path to openrave>
 ### Other ways to build
 
 ```sh
-make test      # a dev build with the test hooks (build/test): runs the unit tests, then opens the app
-make build     # a self-contained package for this machine, in dist/
+make test      # a dev build with the test hooks (build/test): runs the unit tests, then opens the app (takes FEATURES too)
+make build     # a self-contained package for this machine, in dist/ (asks which features to include)
 make clean
 ```
 
@@ -67,7 +98,8 @@ kind. It's meant for your own machines: build it on the oldest one you'll run it
 ```sh
 ctest --test-dir build                  # C++ unit tests
 cd p2p && npx bare test.js --offline    # P2P core, quick checks; `npm test` runs the full one over the real DHT
-sh tests/watch_party.sh [host|free|video|request] build/test   # two app copies in one room (needs `make test`)
+cd resolver && npm test                 # web-video stream pick, offline
+sh tests/watch_party.sh [host|free|video|request] build/test   # two app copies in one room (needs `make test`, with rooms and web-video)
 ```
 
 ## Linux
@@ -152,8 +184,10 @@ In a **x64 Native Tools Command Prompt for VS 2022**:
 
 ```bat
 npm ci --prefix p2p
+npm ci --prefix resolver
 cmake -S . -B build -G Ninja -DCMAKE_PREFIX_PATH=C:\Qt\6.8.3\msvc2022_64 ^
-      -DMPV_INCLUDE_DIR=C:\mpv-dev\include -DMPV_LIBRARY=C:\mpv-dev\mpv.lib
+      -DMPV_INCLUDE_DIR=C:\mpv-dev\include -DMPV_LIBRARY=C:\mpv-dev\mpv.lib ^
+      -DOPENRAVE_ROOMS=ON -DOPENRAVE_WEB_VIDEO=ON -DOPENRAVE_LIBRARY=ON
 cmake --build build
 ```
 

@@ -14,6 +14,8 @@ ColumnLayout {
     function clear() { linkField.clear() }
 
     spacing: 0
+    // Without the link row nothing in here fills the width, so the form shrinks to the button: keep it centred.
+    Layout.alignment: Qt.AlignHCenter
 
     FlatButton {
         Layout.alignment: Qt.AlignHCenter

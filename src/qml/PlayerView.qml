@@ -139,7 +139,7 @@ FocusScope {
         spacing: 12
         Label {
             Layout.fillWidth: true
-            text: qsTr("Watch together")
+            text: Features.rooms ? qsTr("Watch together") : qsTr("Nothing playing yet")
             color: Theme.textPrimary
             font.pixelSize: Theme.fontDisplay
             font.weight: Font.DemiBold
@@ -152,8 +152,10 @@ FocusScope {
                   : sync.hostVideo !== "" ? qsTr("The host is playing %1.").arg(sync.hostFile)
                   : sync.hostFile !== ""
                     ? qsTr("The host is playing %1 (%2). Open your copy to watch along.").arg(sync.hostFile).arg(view.size(sync.hostFileSize))
-                    : view.webVideo ? qsTr("Open a video from this computer, or paste a video link. In a room, everyone watches in step: a link opens for everyone, a file needs everyone's own copy.")
-                    : qsTr("Open a video from this computer. In a room, everyone opens their own copy and playback stays in step.")
+                    : view.webVideo && Features.rooms ? qsTr("Open a video from this computer, or paste a video link. In a room, everyone watches in step: a link opens for everyone, a file needs everyone's own copy.")
+                    : view.webVideo ? qsTr("Open a video from this computer, or paste a video link.")
+                    : Features.rooms ? qsTr("Open a video from this computer. In a room, everyone opens their own copy and playback stays in step.")
+                    : qsTr("Open a video from this computer.")
             color: Theme.textTertiary
             wrapMode: Text.Wrap
             textFormat: Text.PlainText // the file name comes from the host
@@ -221,7 +223,8 @@ FocusScope {
                         }
                     }
                     background: Rectangle { radius: Theme.radiusButton; color: choice.hovered ? Theme.controlHover : "transparent" }
-                    onClicked: { choice.modelData.run(); pick.close() }
+                    // Close first: run() may change the choices (quality), which destroys this delegate mid-handler.
+                    onClicked: { const run = choice.modelData.run; pick.close(); run() }
                 }
             }
         }
@@ -455,6 +458,7 @@ FocusScope {
                     onClicked: openDialog.open()
                 }
                 BarButton {
+                    visible: Features.rooms
                     icon.source: "icons/chat-circle-text.svg" // Phosphor "chat-circle-text"
                     checked: view.roomOpen // shown, not toggled by the click: the window owns roomOpen
                     tip: view.roomOpen ? qsTr("Hide room and chat") : qsTr("Show room and chat")

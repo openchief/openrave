@@ -1,7 +1,8 @@
 #!/bin/sh
 # Two real app instances watch together over the public DHT, driven by the dev hooks (src/DevHooks.h); afterwards the
 # guest's position is compared with the host's, phase by phase. Needs a dev build
-# (cmake -B build-dev -DOPENRAVE_DEV_OVERRIDES=ON) and ffmpeg. Windows will open. KEEP=1 keeps the logs.
+# with rooms, and web videos for video/request (cmake -B build-dev -DOPENRAVE_DEV_OVERRIDES=ON -DOPENRAVE_ROOMS=ON
+# -DOPENRAVE_WEB_VIDEO=ON) and ffmpeg. Windows will open. KEEP=1 keeps the logs.
 #   tests/watch_party.sh [host|free] [build-dev]
 #   host (default, ~2 min): the host plays, pauses, seeks and changes speed; the guest (no control) pauses on its own
 #                          for a while, then catches up

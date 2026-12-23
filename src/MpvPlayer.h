@@ -81,7 +81,7 @@ public:
 
     // Opens paused at the start, so nothing plays until the room says so.
     Q_INVOKABLE void load(const QUrl &file);
-    // A web video by its 11-character ID, or a pasted link with one in it (VideoLink.h): p2p/resolve.mjs finds its
+    // A web video by its 11-character ID, or a pasted link with one in it (VideoLink.h): resolver/resolve.mjs finds its
     // stream in a separate process, then it opens like load(). Only the ID goes on, so nothing outside the app chooses
     // what mpv fetches. Errors land in `error`.
     Q_INVOKABLE void loadVideo(const QString &linkOrId);
@@ -109,7 +109,7 @@ private:
     void applyCrop();
     void stopResolving();
     void setError(const QString &error, const QUrl &page = {});
-    void resolve(const QString &id, bool fresh); // run p2p/resolve.mjs; fresh: not from its kept results
+    void resolve(const QString &id, bool fresh); // run resolver/resolve.mjs; fresh: not from its kept results
     void setOpening(bool opening);
     void openStream(const QByteArray &video, const QByteArray &audio, double start); // start < 0: from the beginning
     void command(std::initializer_list<const char *> args);
