@@ -74,7 +74,7 @@ Commands are `name` or `name=value`.
 | Rooms | `room=create[:host\|all\|free]`, `room=join:<code>`, `room=leave`, `room=chat:<text>`, `room=approve:<id>`, `room=deny:<id>`, `room=kick:<id>`, `room=host:<id>`, `room=end`, `room=newcode`, `room=close`, `room=sync`, `room=panel:on\|off` |
 | App | `quit` |
 
-Objects `click=` can find by name include `searchField`, `favoritesButton`, `roomButton`, `roomMenuButton`, `allowButton`, `declineButton` (the oldest request's), `openAnyway` (a stream whose certificate failed), `recordButton`, `toast` (a note; clicking opens its link, e.g. a recording's folder), `playerStar`,
+Objects `click=` can find by name include `searchField`, `favoritesButton`, `roomButton`, `roomMenuButton`, `allowButton`, `declineButton` (the oldest request's), `openAnyway` (a stream whose certificate failed), `recordButton`, `toast` (a note; clicking opens its link, e.g. a recording's folder), `favoriteChannel` (a channel in Favourites), `recordingCard` (a recording in Available), `playerStar`,
 `streamButton`, `liveButton`, `tileStar`, `errorClose` and `miniClose`. For list items (IPTV tiles) it takes the first
 visible match.
 

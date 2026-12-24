@@ -111,6 +111,7 @@ Flickable {
             card: Component {
                 AbstractButton {
                     id: channelCard
+                    objectName: "favoriteChannel" // DevHooks: click=favoriteChannel (the first one: watches it)
                     required property var modelData
                     readonly property string tint: IptvClient.revision >= 0 ? IptvClient.logoColor(modelData.id) : ""
                     y: 12
