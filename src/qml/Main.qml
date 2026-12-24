@@ -546,7 +546,8 @@ ApplicationWindow {
                 Keys.onDownPressed: library.focusPage()
                 Keys.onReturnPressed: library.focusPage()
                 Keys.onEnterPressed: library.focusPage()
-                Layout.preferredWidth: 240
+                // Grows with the window (240 to 420 px); the layout still squeezes it toward the minimum when space runs out.
+                Layout.preferredWidth: Math.max(240, Math.min(420, header.width * 0.3))
                 Layout.minimumWidth: 120
                 Layout.fillWidth: false
                 leftPadding: 28
