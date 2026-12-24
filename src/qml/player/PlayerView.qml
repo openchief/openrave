@@ -53,17 +53,21 @@ FocusScope {
         }
         function onErrorChanged() { if (player.error !== "") view.playWhenOpen = false }
     }
-    // Live TV (IPTV) and other streams with no length: no seek bar or skipping, a LIVE mark instead.
+    // Live TV (IPTV) and other streams with no length: a LIVE mark, and a minute of rewind in place of the seek bar
+    // (MpvPlayer keeps that much of what has played, and a 10 s cushion ahead).
     readonly property bool live: player.loaded && (player.live || !(player.duration > 0))
-    // How far behind the live edge we are: a live channel's edge moves on in real time, so exactly the time spent paused
-    // or buffering (a clock, not the stream's own reports, which move in whole segments of up to 10 s or more, or not at
-    // all on a plain TS stream). Play goes on from where it stopped; jumping to live catches up, just for this player
+    // How far behind live we are: the time spent paused plus what was rewound (a clock, not the stream's own reports,
+    // which move in whole segments of up to 10 s or more, or not at all on a plain TS stream). Play goes on from where it stopped; jumping to live catches up, just for this player
     // (a room shares only play and pause of live TV).
     property real behindLive: 0
     readonly property bool atLive: behindLive < 3
     property real stoppedSince: 0 // when this pause or stall began (ms); 0 while playing
-    readonly property bool stopped: live && (player.paused || player.buffering)
+    // Paused only: buffering is what the 10 s cushion absorbs, and a seek within the cache shows as buffering too.
+    readonly property bool stopped: live && player.paused
+    // The buffering before a live stream first plays builds the cushion on purpose: that isn't falling behind.
+    property bool liveStarted: false
     onStoppedChanged: {
+        if (!stopped && !liveStarted) { liveStarted = true; behindLive = 0; stoppedSince = 0; return }
         if (stopped) stoppedSince = Date.now()
         else if (stoppedSince > 0) { behindLive += (Date.now() - stoppedSince) / 1000; stoppedSince = 0 }
     }
@@ -75,17 +79,33 @@ FocusScope {
     }
     Connections {
         target: player
-        function onLoadedChanged() { view.behindLive = 0; view.stoppedSince = view.stopped ? Date.now() : 0 } // a new stream starts live
+        function onLoadedChanged() { // a new stream starts live
+            view.behindLive = 0
+            view.liveStarted = false
+            view.stoppedSince = view.stopped ? Date.now() : 0
+        }
     }
     function goLive() {
         if (atLive) return
-        if (player.duration > 0) // a stream with a window to move in (HLS): forward by the time missed, as near the edge
-            player.seek(player.position + behindLive) // as a fresh start would be
+        // What was missed is already read ahead (the cache keeps reading while paused), or the stream has a window to
+        // move in (HLS): forward by the time missed, as near the edge as a fresh start would be.
+        if (behindLive <= player.liveAhead + 1 || player.duration > 0)
+            player.seek(player.position + behindLive)
         else if (player.channelId !== "") // a plain stream: open it again, at the edge
             player.loadChannel(player.channelId, player.channelStream)
         behindLive = 0
     }
-    function skip(seconds) { sync.seek(Math.min(Math.max(0, player.position + seconds), player.duration)) }
+    function skip(seconds) {
+        if (live) { // within the cached minute behind, or back up to live; this player only (a room shares live play/pause)
+            // Back: no further than what's cached, nor more than a minute behind live in all; forward: up to live.
+            const step = seconds < 0 ? -Math.min(-seconds, player.liveBack, Math.max(0, 60 - behindLive)) : Math.min(seconds, behindLive)
+            if (Math.abs(step) < 0.5) return
+            player.seek(player.position + step)
+            behindLive = Math.max(0, behindLive - step)
+            return
+        }
+        sync.seek(Math.min(Math.max(0, player.position + seconds), player.duration))
+    }
     function tracksOf(type) { return player.tracks.filter((t) => t.type === type) }
 
     SyncController {
@@ -181,8 +201,8 @@ FocusScope {
         if (!player.loaded) return
         switch (event.key) {
         case Qt.Key_Space: case Qt.Key_K: view.togglePlay(); break
-        case Qt.Key_Left: if (sync.canControl && !view.live) view.skip(-10); break // live TV: no skipping, as on screen
-        case Qt.Key_Right: if (sync.canControl && !view.live) view.skip(10); break
+        case Qt.Key_Left: if (sync.canControl || view.live) view.skip(-10); break // live TV: within its minute, just here
+        case Qt.Key_Right: if (sync.canControl || view.live) view.skip(10); break
         case Qt.Key_Up: player.volume = player.volume + 5; break
         case Qt.Key_Down: player.volume = player.volume - 5; break
         case Qt.Key_M: player.muted = !player.muted; break
@@ -368,15 +388,13 @@ FocusScope {
                     onClicked: view.togglePlay()
                 }
                 BarButton {
-                    visible: !view.live
-                    enabled: sync.canControl
+                    enabled: view.live ? player.liveBack >= 1 : sync.canControl
                     icon.source: "../../assets/icons/rewind.svg" // Phosphor "rewind"
                     tip: qsTr("Back 10 seconds (←)")
                     onClicked: view.skip(-10)
                 }
                 BarButton {
-                    visible: !view.live
-                    enabled: sync.canControl
+                    enabled: view.live ? !view.atLive : sync.canControl
                     icon.source: "../../assets/icons/fast-forward.svg" // Phosphor "fast-forward"
                     tip: qsTr("Forward 10 seconds (→)")
                     onClicked: view.skip(10)
@@ -420,7 +438,15 @@ FocusScope {
                         }
                         onClicked: view.goLive()
                     }
-                    Item { Layout.fillWidth: true }
+                    // The last minute, live at the right end. Only what's cached can be reached: further back stops there.
+                    SeekBar {
+                        objectName: "liveSeekBar"
+                        Layout.fillWidth: true
+                        duration: 60
+                        playhead: 60 - Math.min(60, view.behindLive)
+                        Accessible.name: qsTr("Rewind, up to a minute")
+                        onSeek: (value) => view.skip(view.behindLive - Math.min(60 - value, view.behindLive + player.liveBack))
+                    }
                 }
                 Label {
                     visible: !view.live

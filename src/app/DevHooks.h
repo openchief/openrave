@@ -130,6 +130,7 @@ inline void act(QObject *root, const QString &what, const Reply &reply)
                                            {"video", player->videoWidth() > 0 ? QStringLiteral("%1x%2").arg(player->videoWidth()).arg(player->videoHeight()) : QString()},
                                            {"quality", player->quality()}, {"volume", player->volume()}, {"muted", player->muted()},
                                            {"rate", sync ? sync->rate() : 1.0}, {"aspect", player->aspect()}, {"crop", player->crop()},
+                                           {"liveBack", player->liveBack()}, {"liveAhead", player->liveAhead()},
                                            {"error", player->error()}});
         if (auto *p2p = root->findChild<P2PBridge *>())
             s.insert("room", QJsonObject{{"state", p2p->state()}, {"code", p2p->code()}, {"host", p2p->isHost()}, {"peers", p2p->peerCount()}, {"open", p2p->property("invitesOpen").toBool()},
@@ -260,8 +261,12 @@ inline void act(QObject *root, const QString &what, const Reply &reply)
         sync->playing() ? sync->pause() : sync->play();
         reply(true, sync->playing() ? QStringLiteral("playing") : QStringLiteral("paused"));
     } else if ((name == QLatin1String("seek") || name == QLatin1String("skip")) && sync && player) { // seconds; skip: from here
-        if (view && view->property("live").toBool()) // as on screen: live TV has no seeking, only a jump to live
-            return reply(false, QStringLiteral("%1: live TV can't seek; golive jumps to the live edge").arg(name));
+        if (view && view->property("live").toBool()) { // as on screen: live TV skips within its minute, seeks no further
+            if (name == QLatin1String("seek"))
+                return reply(false, QStringLiteral("seek: live TV can't seek; skip=<±s> moves within its last minute, golive jumps to live"));
+            QMetaObject::invokeMethod(view, "skip", Q_ARG(QVariant, arg.toDouble()));
+            return reply(true, QStringLiteral("skip %1 (live: within its last minute)").arg(arg));
+        }
         const double to = name == QLatin1String("skip") ? player->position() + arg.toDouble() : arg.toDouble();
         sync->seek(qBound(0.0, to, player->duration() > 0 ? player->duration() : qMax(0.0, to))); // max never below min
         reply(true, QStringLiteral("seek %1").arg(to, 0, 'f', 1));

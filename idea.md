@@ -502,9 +502,15 @@ A library section of free-to-air channels, played by libmpv like anything else. 
   (`IptvCatalog::bestStream`). The player's **Stream** menu switches between the rest.
 
 ### Live playback
-- No seek bar; a LIVE mark. Time spent paused or buffering is counted by a clock, so the mark knows exactly how far
-  behind the edge playback is (the stream's own length moves in whole segments, up to 10 s). Clicking it seeks forward
-  by that, or reopens a stream with no length.
+- A 10 s cushion: live opens with mpv's cache and `cache-pause-wait=10`, so play starts, and restarts after a stall,
+  with 10 s read ahead. It runs that far behind the edge, and a slow host is ridden out instead of freezing.
+- A minute's rewind: what has played stays in a seekable cache (`demuxer-max-back-bytes` 192 MiB, `force-seekable` for
+  plain TS). `MpvPlayer.liveBack` is how far back the cache reaches (at most 60 s), `liveAhead` what's read ahead.
+  ← and the skip buttons move 10 s within it, a bar shows the last minute, and in all playback never falls more than a
+  minute behind live by rewinding. Rewinding is local: a room shares only live TV's play and pause.
+- A LIVE mark. How far behind live is counted by a clock (time paused, plus what was rewound), not the stream's own
+  length, which moves in whole segments. Clicking it seeks forward by that within what's read ahead (the cache keeps
+  reading while paused), or reopens a stream with no length when that isn't enough.
 
 ### In a room
 - The host's `file` (§8) carries `channel` (the iptv-org ID) and `stream` (its index), never a URL; each member opens

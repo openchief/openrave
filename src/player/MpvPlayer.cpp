@@ -35,7 +35,9 @@ struct MpvLink {
 
 namespace {
 
-enum Observed : uint64_t { Pause = 1, TimePos, Duration, PausedForCache, Volume, Mute, TrackList, Width, Height, Bars };
+enum Observed : uint64_t { Pause = 1, TimePos, Duration, PausedForCache, Volume, Mute, TrackList, Width, Height, Bars, CacheState };
+
+constexpr double LiveRewindSecs = 60; // live TV keeps this much behind the playhead to go back into
 
 QVariant fromNode(const mpv_node &n)
 {
@@ -272,6 +274,7 @@ MpvPlayer::MpvPlayer(QQuickItem *parent)
     mpv_observe_property(mpv, Width, "width", MPV_FORMAT_INT64);
     mpv_observe_property(mpv, Height, "height", MPV_FORMAT_INT64);
     mpv_observe_property(mpv, Bars, "vf-metadata/bars", MPV_FORMAT_NODE); // what cropdetect finds while we fill
+    mpv_observe_property(mpv, CacheState, "demuxer-cache-state", MPV_FORMAT_NODE); // live TV's rewind and cushion
     // Called from mpv's thread: drain the event queue on ours.
     mpv_set_wakeup_callback(mpv, [](void *p) {
         auto *link = static_cast<MpvLink *>(p);
@@ -671,9 +674,23 @@ void MpvPlayer::openStream(const QByteArray &video, const QByteArray &audio, dou
     char name[] = "name", urlKey[] = "url", flags[] = "flags", options[] = "options", audioFile[] = "audio-file";
     char startKey[] = "start", loadfile[] = "loadfile", replace[] = "replace", referrerKey[] = "referrer", uaKey[] = "user-agent";
     char tlsKey[] = "tls-verify";
-    mpv_node optionValues[5]{};
-    char *optionKeys[5]{};
+    mpv_node optionValues[11]{};
+    char *optionKeys[11]{};
     int count = 0;
+    // Live TV: a cushion and a minute to go back into. Play starts, and restarts after a stall, only with 10 s read
+    // ahead, so it runs 10 s behind the edge and rides out a slow host. What has played stays in a seekable cache for
+    // a minute's rewind (192 MiB covers it up to about 25 Mbit/s). force-seekable: a plain TS stream says it can't seek,
+    // but within the cache it can.
+    static char liveOptions[][2][24] = {{"cache", "yes"}, {"demuxer-seekable-cache", "yes"}, {"force-seekable", "yes"},
+                                         {"demuxer-max-back-bytes", "192MiB"}, {"cache-pause-initial", "yes"},
+                                         {"cache-pause-wait", "10"}};
+    if (m_live) {
+        for (auto &[key, value] : liveOptions) {
+            optionKeys[count] = key;
+            optionValues[count].format = MPV_FORMAT_STRING;
+            optionValues[count++].u.string = value;
+        }
+    }
     // Just for this file (loadfile options): the next one goes back to mpv's own.
     if (unverified) {
         optionKeys[count] = tlsKey;
@@ -936,6 +953,25 @@ void MpvPlayer::onEvents()
                 if (bars != m_bars) {
                     m_bars = bars;
                     applyCrop();
+                }
+            } else if (e->reply_userdata == CacheState) {
+                // The cached span around the playhead: how far back live TV can go (up to a minute) and how much is
+                // read ahead. Told on whole-second changes only: mpv reports this many times a second.
+                const QVariantMap m = has ? fromNode(*static_cast<mpv_node *>(p->data)).toMap() : QVariantMap();
+                double back = 0, ahead = 0;
+                for (const QVariant &r : m.value("seekable-ranges").toList()) {
+                    const double start = r.toMap().value("start").toDouble(), end = r.toMap().value("end").toDouble();
+                    if (start <= m_position + 0.5 && m_position - 0.5 <= end) {
+                        back = qBound(0.0, m_position - start, LiveRewindSecs);
+                        ahead = qMax(0.0, end - m_position);
+                    }
+                }
+                if (m.contains("cache-duration")) // mpv's own measure of what's read ahead, as its buffering uses
+                    ahead = m.value("cache-duration").toDouble();
+                if (qRound(back) != qRound(m_liveBack) || qRound(ahead) != qRound(m_liveAhead)) {
+                    m_liveBack = back;
+                    m_liveAhead = ahead;
+                    emit liveCacheChanged();
                 }
             } else if (e->reply_userdata == TrackList) {
                 m_tracks.clear();

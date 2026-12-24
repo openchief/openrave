@@ -62,6 +62,10 @@ class MpvPlayer : public QQuickFramebufferObject
     Q_PROPERTY(bool background READ background WRITE setBackground)
     // Opened as live TV (loadChannelStream): a live stream's length is only its rewind window, so it says nothing.
     Q_PROPERTY(bool live READ live NOTIFY liveChanged)
+    // Live TV's cache around the playhead, in seconds: how far back it can go (at most a minute) and how much is read
+    // ahead (the cushion, about 10 s at the edge; more after a pause). Whole seconds; 0 when nothing is cached.
+    Q_PROPERTY(double liveBack READ liveBack NOTIFY liveCacheChanged)
+    Q_PROPERTY(double liveAhead READ liveAhead NOTIFY liveCacheChanged)
     // The IPTV channel open (loadChannel) and which of its streams: the player's Stream menu switches between them.
     Q_PROPERTY(QString channelId READ channelId NOTIFY loadedChanged)
     Q_PROPERTY(int channelStream READ channelStream NOTIFY loadedChanged)
@@ -107,6 +111,8 @@ public:
     bool background() const { return m_background; }
     void setBackground(bool on);
     bool live() const { return m_live; }
+    double liveBack() const { return m_liveBack; }
+    double liveAhead() const { return m_liveAhead; }
     void setCacheWhole(bool on);
     void setVolume(double volume);
     void setMuted(bool muted);
@@ -141,6 +147,7 @@ public:
 
 signals:
     void liveChanged();
+    void liveCacheChanged();
     void loadedChanged();
     void pausedChanged();
     void positionChanged();
@@ -197,6 +204,7 @@ private:
     bool m_cacheWhole = false;
     bool m_background = false;
     bool m_live = false;
+    double m_liveBack = 0, m_liveAhead = 0;
     QString m_channelId, m_pendingChannel;
     int m_channelStream = 0, m_pendingStream = 0;
     QMetaObject::Connection m_waitForChannels; // loadChannel before the channel list is in

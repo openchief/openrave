@@ -67,7 +67,7 @@ Commands are `name` or `name=value`.
 
 | Kind | Commands |
 |---|---|
-| Reading | `state`: JSON with section, focus, playerMode (`full`/`mini`/`hidden`), fullscreen, search, category, settingsOpen, player (loaded, opening, paused, name, channel, stream, live, position, duration, `video` size like `1920x1080`, quality, volume, muted, rate, aspect, crop, error), room (state, code, host, peers, open, requests: `[{id, label, answering}]` waiting for our answer), iptv (country, showAll). Also `tracks`, `favorites`, `channels=<text>` (IPTV channels with a stream, any country), `peers`, `live`, `shot=<file.png>` |
+| Reading | `state`: JSON with section, focus, playerMode (`full`/`mini`/`hidden`), fullscreen, search, category, settingsOpen, player (loaded, opening, paused, name, channel, stream, live, position, duration, `video` size like `1920x1080`, quality, volume, muted, rate, aspect, crop, liveBack and liveAhead (live TV: seconds it can rewind, at most 60, and buffered ahead), error), room (state, code, host, peers, open, requests: `[{id, label, answering}]` waiting for our answer), iptv (country, showAll). Also `tracks`, `favorites`, `channels=<text>` (IPTV channels with a stream, any country), `peers`, `live`, `shot=<file.png>` |
 | Input | `key=` Left, Right, Up, Down, Enter, Space, Tab, I, F, M or Escape; `click=<objectName>`; `drag=<objectName>`; `type=<text>` (typed where the focus is) |
 | Playing | `open=<link>` (as pasted), `file=<path>`, `channel=<iptv-org id>` (its best stream), `stream=<n>`, `play`, `pause`, `toggle`, `seek=<s>`, `skip=<±s>`, `golive`, `rate=<x>`, `volume=<0-100>`, `mute[=on\|off]`, `audio=<id>`, `sub=<id>` (`sub=0` turns captions off), `subfile=<path>`, `quality=<height>`, `aspect=<w:h>` (empty for the source's), `crop=`, `fill=on\|off`, `fullscreen[=on\|off]`, `player` (show the full player), `stop` |
 | Library | `section=` discover, movies, series, iptv, favorites, available, requests or downloads; `search=<text>`; `category=<id>` (a TMDB genre id or an iptv-org category); `title=movie/<id>` or `tv/<id>`; `trailer`; `favorite` (stars or unstars what's showing) or `favorite=movie/<id>`, `tv/<id>`, `channel/<id>`; `back` (as Esc); `country=<code>`; `showall=on\|off` |
@@ -86,8 +86,9 @@ visible match.
   again. `channel=` waits for it by itself.
 - **Answers reflect what happened.** `volume`, `mute` and the others read back at once. Opening something answers
   `(opening)`; whether it played shows in `state`.
-- **Live TV can't seek.** `seek` and `skip` are refused on live streams, as in the player's own controls; use
-  `golive`.
+- **Live TV rewinds a minute.** On live streams `skip=<±s>` moves within the last minute played (and back up to live),
+  as the player's own controls do; `seek` is refused, and `golive` jumps to live. `state` has `liveBack` and
+  `liveAhead`: seconds it can rewind and seconds buffered ahead (the cushion, about 10).
 - **Settings are the user's.** While Settings is open, every command except the reading ones (`state`, `tracks`,
   `favorites`, `channels`, `peers`, `live`, `shot`, `quit`) is refused. No command opens Settings or changes a setting,
   **Allow hooks** included. Never try to work around that.
