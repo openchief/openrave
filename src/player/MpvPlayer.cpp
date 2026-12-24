@@ -336,6 +336,7 @@ void MpvPlayer::load(const QUrl &file)
     if (!file.isLocalFile())
         return; // shortcut: local files only until torrents (Phase 2)
     stopResolving(); // a web video still being looked up must not replace this file when it arrives
+    m_separateAudio = false;
     const QString path = file.toLocalFile();
     const QFileInfo info(path);
     m_pendingName = info.fileName();
@@ -669,6 +670,7 @@ void MpvPlayer::openStream(const QByteArray &video, const QByteArray &audio, dou
 {
     loadExtensions();
     m_lastStream = {video, audio, referrer, userAgent, start};
+    m_separateAudio = !audio.isEmpty();
     m_certificateFailed = false;
     QByteArray v = video, a = audio, at = QByteArray::number(start, 'f', 3), ref = referrer, ua = userAgent, no = "no";
     char name[] = "name", urlKey[] = "url", flags[] = "flags", options[] = "options", audioFile[] = "audio-file";
@@ -749,8 +751,51 @@ void MpvPlayer::openAnyway()
     openStream(s.video, s.audio, s.start, s.referrer, s.userAgent, true);
 }
 
+// <home>/recordings/<title> <date time>.mkv. The title comes from the stream or file, so only characters safe in a file
+// name on every system are kept, and never a path.
+QString MpvPlayer::startRecording()
+{
+    if (!canRecord())
+        return m_loaded ? tr("Web videos can't be recorded: their sound comes as a separate stream.") : tr("Nothing is playing.");
+    if (recording())
+        return {};
+    const QString dir = AppHome::path() + QStringLiteral("/recordings");
+    if (!AppHome::ensure() || !QDir().mkpath(dir))
+        return tr("Couldn't create the recordings folder.");
+    QString name;
+    for (const QChar c : m_fileName)
+        name += c.isLetterOrNumber() || c == QLatin1Char(' ') || c == QLatin1Char('-') || c == QLatin1Char('_') || c == QLatin1Char('.') ? c : QLatin1Char(' ');
+    name = name.simplified().left(80);
+    while (name.startsWith(QLatin1Char('.')))
+        name.remove(0, 1);
+    if (name.isEmpty())
+        name = tr("Recording");
+    const QString stamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH.mm.ss"));
+    QString file = dir + QLatin1Char('/') + name + QLatin1Char(' ') + stamp + QStringLiteral(".mkv");
+    for (int n = 2; QFileInfo::exists(file); ++n) // two in the same second
+        file = dir + QLatin1Char('/') + name + QLatin1Char(' ') + stamp + QStringLiteral(" (%1).mkv").arg(n);
+    m_recordingFile = file;
+    m_recordingSince = double(QDateTime::currentMSecsSinceEpoch());
+    setString("stream-record", file.toUtf8());
+    emit recordingChanged();
+    return {};
+}
+
+void MpvPlayer::stopRecording()
+{
+    if (!recording())
+        return;
+    const QString file = std::exchange(m_recordingFile, {});
+    m_recordingSince = 0;
+    // Synchronously, so the file is closed and complete before anyone is told it's saved.
+    mpv_set_property_string(m_mpv.get(), "stream-record", "");
+    emit recordingChanged();
+    emit recordingSaved(QFileInfo(file).size() > 0 ? file : QString());
+}
+
 void MpvPlayer::stopResolving()
 {
+    stopRecording(); // every open starts here: a recording never runs on into the next video
     if (m_lookupTicket) { // the warm resolver's answer to the last open, still on its way: dropped when it comes
         LookupServer::instance()->forget(std::exchange(m_lookupTicket, 0));
         m_lookupTimeout.stop();
@@ -1031,6 +1076,8 @@ void MpvPlayer::onEvents()
             }
             if (m_switching && end->reason == MPV_END_FILE_REASON_STOP)
                 break; // setQuality replacing the stream: still loaded, as far as anyone can tell
+            if (end->reason != MPV_END_FILE_REASON_REDIRECT && m_loaded) // the recording ends with what it recorded
+                stopRecording();
             if (end->reason != MPV_END_FILE_REASON_REDIRECT && m_loaded) { // replaced or failed: nothing is open now
                 m_loaded = false;
                 // Nor its name or IDs (they'd say a channel is open that isn't: SyncController compares them); the

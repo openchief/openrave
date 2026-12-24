@@ -131,6 +131,7 @@ inline void act(QObject *root, const QString &what, const Reply &reply)
                                            {"quality", player->quality()}, {"volume", player->volume()}, {"muted", player->muted()},
                                            {"rate", sync ? sync->rate() : 1.0}, {"aspect", player->aspect()}, {"crop", player->crop()},
                                            {"liveBack", player->liveBack()}, {"liveAhead", player->liveAhead()},
+                                           {"recording", player->recording()},
                                            {"error", player->error()}});
         if (auto *p2p = root->findChild<P2PBridge *>())
             s.insert("room", QJsonObject{{"state", p2p->state()}, {"code", p2p->code()}, {"host", p2p->isHost()}, {"peers", p2p->peerCount()}, {"open", p2p->property("invitesOpen").toBool()},
@@ -270,6 +271,13 @@ inline void act(QObject *root, const QString &what, const Reply &reply)
         const double to = name == QLatin1String("skip") ? player->position() + arg.toDouble() : arg.toDouble();
         sync->seek(qBound(0.0, to, player->duration() > 0 ? player->duration() : qMax(0.0, to))); // max never below min
         reply(true, QStringLiteral("seek %1").arg(to, 0, 'f', 1));
+    } else if (name == QLatin1String("record") && player) { // on, off, or a toggle
+        const bool on = arg == QLatin1String("on") || (arg.isEmpty() && !player->recording());
+        if (!on)
+            return player->stopRecording(), reply(true, QStringLiteral("not recording"));
+        if (const QString why = player->startRecording(); !why.isEmpty())
+            return reply(false, QStringLiteral("record: ") + why);
+        reply(true, QStringLiteral("recording"));
     } else if (name == QLatin1String("rate") && sync) {
         sync->setRate(arg.toDouble());
         reply(true, QStringLiteral("rate %1").arg(arg));

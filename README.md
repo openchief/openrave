@@ -24,8 +24,12 @@ What you leave out isn't in the app at all.
 - Open a file from this computer, or paste a direct link to a stream or video file (`http(s)://…`, e.g. an IPTV
   source's `.m3u8`): it plays just for you, also in a room. Links ending in `.m3u8`, `.m3u` or `.ts` play as live TV;
   others as an ordinary video. Anything that can't be played says why in a dialog.
+- **Record** what plays (the ⏺ button or <kbd>R</kbd>), as VLC does: the stream is saved as it arrives, in the same
+  quality with no re-encoding, as an `.mkv` in `~/.openrave/recordings`. Files, live TV and stream links record; web
+  videos don't (their sound comes as a separate stream). Opening something else ends the recording. Recording what
+  you don't have the right to copy is on you.
 - Keys: <kbd>Space</kbd> play/pause, <kbd>←</kbd>/<kbd>→</kbd> 10 s, <kbd>↑</kbd>/<kbd>↓</kbd> volume,
-  <kbd>M</kbd> mute, <kbd>F</kbd> or double-click full screen.
+  <kbd>M</kbd> mute, <kbd>R</kbd> record, <kbd>F</kbd> or double-click full screen.
 
 ### Rooms (`rooms`)
 

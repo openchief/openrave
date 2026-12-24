@@ -20,6 +20,19 @@ FocusScope {
     signal toggleFullscreen()
     signal toggleRoom()
     signal leave() // back to the library (a channel picked there that wouldn't play)
+    signal notice(string message, url folder) // a short note for the window to show (folder: opened when clicked)
+    function toggleRecording() {
+        if (player.recording) { player.stopRecording(); return }
+        const why = player.startRecording()
+        if (why !== "") view.notice(why, "")
+    }
+    Connections {
+        target: player
+        function onRecordingSaved(file) {
+            view.notice(file !== "" ? qsTr("Recording saved. Click to open the folder.") : qsTr("Nothing was recorded."),
+                        file !== "" ? Qt.resolvedUrl("file://" + file.substring(0, file.lastIndexOf("/"))) : "")
+        }
+    }
     // The window's header shows over the video only while the controls do.
     readonly property bool chromeVisible: controlsShown || !player.loaded
     property bool controlsShown: true
@@ -209,6 +222,7 @@ FocusScope {
         case Qt.Key_Down: player.volume = player.volume - 5; break
         case Qt.Key_M: player.muted = !player.muted; break
         case Qt.Key_F: view.toggleFullscreen(); break
+        case Qt.Key_R: if (player.loaded) view.toggleRecording(); break
         default: return
         }
         event.accepted = true
@@ -586,6 +600,26 @@ FocusScope {
                             run: () => view.playChannel(player.channelId, c.index) // for the room too, as picking the channel
                         }))
                     }
+                }
+                // Record what plays, as it arrives (MpvPlayer.startRecording): red, with the time, while it does.
+                BarButton {
+                    objectName: "recordButton" // DevHooks: click=recordButton
+                    visible: player.loaded
+                    icon.source: player.recording ? "../../assets/icons/record-fill.svg" : "../../assets/icons/record.svg" // Phosphor "record"
+                    icon.color: player.recording ? "#ff4d4d" : "white"
+                    tip: player.recording ? qsTr("Stop recording (R)")
+                         : player.canRecord ? qsTr("Record (R)") : qsTr("Web videos can't be recorded")
+                    onClicked: view.toggleRecording()
+                }
+                Label {
+                    visible: player.recording
+                    property real now: Date.now()
+                    Timer { interval: 1000; repeat: true; running: player.recording; onTriggered: parent.now = Date.now() }
+                    text: qsTr("REC %1").arg(view.time(Math.max(0, (now - player.recordingSince) / 1000)))
+                    color: "#ff4d4d"
+                    font.weight: Font.DemiBold
+                    font.pixelSize: Theme.fontSmall
+                    font.features: { "tnum": 1 }
                 }
                 // Star the channel playing, for Favourites (as on its tile on the IPTV screen).
                 BarButton {

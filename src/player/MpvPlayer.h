@@ -69,6 +69,11 @@ class MpvPlayer : public QQuickFramebufferObject
     // ahead (the cushion, about 10 s at the edge; more after a pause). Whole seconds; 0 when nothing is cached.
     Q_PROPERTY(double liveBack READ liveBack NOTIFY liveCacheChanged)
     Q_PROPERTY(double liveAhead READ liveAhead NOTIFY liveCacheChanged)
+    // Recording what plays, as it arrives (mpv's stream-record: no re-encoding, the same quality), to an .mkv in
+    // <home>/recordings. Not for a stream whose sound comes separately (web videos): mpv would record the picture only.
+    Q_PROPERTY(bool canRecord READ canRecord NOTIFY loadedChanged)
+    Q_PROPERTY(bool recording READ recording NOTIFY recordingChanged)
+    Q_PROPERTY(double recordingSince READ recordingSince NOTIFY recordingChanged) // ms since the epoch; 0 when not
     // The IPTV channel open (loadChannel) and which of its streams: the player's Stream menu switches between them.
     Q_PROPERTY(QString channelId READ channelId NOTIFY loadedChanged)
     Q_PROPERTY(int channelStream READ channelStream NOTIFY loadedChanged)
@@ -115,6 +120,12 @@ public:
     void setBackground(bool on);
     bool live() const { return m_live; }
     double liveBack() const { return m_liveBack; }
+    bool canRecord() const { return m_loaded && m_videoId.isEmpty() && !m_separateAudio; }
+    bool recording() const { return !m_recordingFile.isEmpty(); }
+    double recordingSince() const { return m_recordingSince; }
+    // Starts recording what plays; "" on success, else why not (shown to the user).
+    Q_INVOKABLE QString startRecording();
+    Q_INVOKABLE void stopRecording(); // and recordingSaved(file) once mpv has let go of it
     double liveAhead() const { return m_liveAhead; }
     void setCacheWhole(bool on);
     void setVolume(double volume);
@@ -151,6 +162,8 @@ public:
 signals:
     void liveChanged();
     void liveCacheChanged();
+    void recordingChanged();
+    void recordingSaved(const QString &file); // a recording just ended; file is its path (empty if nothing was written)
     void loadedChanged();
     void pausedChanged();
     void positionChanged();
@@ -209,6 +222,9 @@ private:
     bool m_background = false;
     bool m_live = false;
     double m_liveBack = 0, m_liveAhead = 0;
+    bool m_separateAudio = false; // the stream open has its sound as a second stream (audio-file): can't be recorded
+    QString m_recordingFile; // being written, while recording
+    double m_recordingSince = 0;
     QString m_channelId, m_pendingChannel;
     int m_channelStream = 0, m_pendingStream = 0;
     QMetaObject::Connection m_waitForChannels; // loadChannel before the channel list is in

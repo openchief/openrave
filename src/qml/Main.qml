@@ -281,6 +281,7 @@ ApplicationWindow {
                         onToggleFullscreen: window.fullscreen = !window.fullscreen
                         onToggleRoom: window.roomOpen = !window.roomOpen
                         onLeave: window.showPlayer = false
+                        onNotice: (message, folder) => toast.show(message, false, folder)
                         onLoadedChanged: if (loaded) window.miniClosed = false // a new video shows again
                     }
 
@@ -681,9 +682,11 @@ ApplicationWindow {
     // Short-lived message at the bottom, for errors when the room panel can't be shown.
     Rectangle {
         id: toast
-        function show(message, isError = true) {
+        property url link: "" // opened when the note is clicked (a recording's folder); "" for none
+        function show(message, isError = true, link = "") {
             toastText.text = message
             toastText.color = isError ? Theme.danger : Theme.textPrimary
+            toast.link = link
             opacity = 1
             toastTimer.restart()
         }
@@ -707,6 +710,12 @@ ApplicationWindow {
             textFormat: Text.PlainText
         }
         Connections { target: window; function onRoomOpenChanged() { if (window.roomOpen) toast.opacity = 0 } } // it's said there now
+        MouseArea {
+            anchors.fill: parent
+            enabled: toast.link.toString() !== ""
+            cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+            onClicked: { Qt.openUrlExternally(toast.link); toast.opacity = 0 }
+        }
         Timer { id: toastTimer; interval: 5000; onTriggered: toast.opacity = 0 }
     }
 }

@@ -82,6 +82,7 @@ qt_add_qml_module(openrave
         src/assets/icons/user-switch.svg src/assets/icons/user-circle-minus.svg src/assets/icons/dots-three-vertical.svg src/assets/images/logo.svg src/assets/images/tmdb-logo.svg
         src/assets/icons/chat-circle-text.svg
         src/assets/icons/warehouse.svg src/assets/icons/list-plus.svg src/assets/icons/arrows-down-up.svg
+        src/assets/icons/record.svg src/assets/icons/record-fill.svg
         src/assets/icons/play.svg src/assets/icons/pause.svg src/assets/icons/folder-open.svg
         src/assets/icons/arrow-counter-clockwise.svg src/assets/icons/rewind.svg src/assets/icons/fast-forward.svg src/assets/icons/frame-corners.svg src/assets/icons/crop.svg src/assets/icons/subtitles.svg
         src/assets/icons/translate.svg src/assets/icons/speaker-high.svg src/assets/icons/speaker-x.svg
