@@ -214,6 +214,8 @@ ApplicationWindow {
                     }
                     backgroundTrailers: window.backgroundTrailers
                     webVideo: window.webVideo
+                    mainBusy: p2p.state === "inRoom"
+                              || (playerView.film.loaded && !playerView.film.paused && playerView.film.fileSize === 0)
                 }
 
                 SettingsPage {

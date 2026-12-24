@@ -4,6 +4,7 @@
 #include "VideoLink.h"
 
 #include <QDateTime>
+#include <cmath>
 #include <QJsonArray>
 
 namespace {
@@ -336,7 +337,9 @@ void SyncController::follow(bool force)
     const Drift::Step step = Drift::decide(target - m_player->position(), playing, m_nudging);
     m_nudging = step.speed != 1.0;
     if (step.seek) {
-        m_player->seek(target);
+        // Far off on a stream: the nearest keyframe is enough (an exact seek decodes from the one before and can
+        // rebuffer, which pauses the room); the speed nudge closes what's left. A file of our own seeks exactly.
+        m_player->seek(target, m_player->fileSize() > 0 || std::abs(target - m_player->position()) < 5);
         m_settleUntil = t + SettleMs;
     }
     m_player->setSpeed(rate * step.speed);

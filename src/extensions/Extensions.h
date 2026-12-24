@@ -3,6 +3,7 @@
 #include "ExtensionManifest.h"
 
 #include <QObject>
+#include <QSet>
 #include <QUrl>
 #include <QVariantList>
 #include <QtQml/qqmlregistration.h>
@@ -47,5 +48,6 @@ signals:
 private:
     explicit Extensions(QObject *parent = nullptr);
     QList<ExtensionManifest> m_found;
+    QSet<QString> m_enabled; // ids turned on in Settings: read from config.ini in rescan, kept in step by setEnabled
     QObject *m_player = nullptr;
 };

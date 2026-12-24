@@ -285,7 +285,7 @@ FocusScope {
         background: Rectangle { color: Theme.surface; radius: Theme.radiusTile; border.width: 1; border.color: Theme.divider }
         contentItem: Column {
             Repeater {
-                model: pick.choices
+                model: pick.visible ? pick.choices : [] // rows only while open: seven of these lists sit in the bar
                 delegate: ItemDelegate {
                     id: choice
                     required property var modelData
@@ -521,7 +521,10 @@ FocusScope {
                     focusPolicy: Qt.TabFocus // as BarButton: Space stays play/pause
                     id: streamButton
                     objectName: "streamButton" // DevHooks: OPENRAVE_STEPS click=streamButton
-                    readonly property var choices: Features.iptv && player.channelId !== "" && IptvClient.revision >= 0
+                    // Check results move it (revision) only while the list is open: closed, the button needs just the
+                    // count and the current stream's name, and rebuilding on every check anywhere would be waste.
+                    readonly property var choices: Features.iptv && player.channelId !== "" && IptvClient.status === "ready"
+                                                   && (!streamList.visible || IptvClient.revision >= 0)
                                                    ? IptvClient.streams(player.channelId) : []
                     function name(c) { return c.quality || qsTr("Stream %1").arg(c.index + 1) }
                     // Where a stream comes from (its host's last two parts, e.g. akamaized.net): tells same-quality ones apart.

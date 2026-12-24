@@ -70,6 +70,20 @@ int main()
     expect(IptvCatalog::web("http://a.test/x") && IptvCatalog::web("https://a.test/x"), "http and https are fine");
     expect(!IptvCatalog::web("ftp://a.test/x") && !IptvCatalog::web("http:///x") && !IptvCatalog::web(""), "nothing else");
 
+    // The built catalogue kept as bytes reads back the same, and anything else is refused.
+    IptvCatalog back;
+    expect(IptvCatalog::fromBytes(c.toBytes(), &back), "catalogue bytes read back");
+    expect(back.channels.size() == c.channels.size() && back.categories == c.categories && back.byId == c.byId, "same channels and categories");
+    for (int i = 0; i < c.channels.size(); ++i) {
+        const IptvChannel &a = c.channels[i], &b = back.channels[i];
+        expect(a.id == b.id && a.name == b.name && a.logo == b.logo && a.categories == b.categories && a.feeds == b.feeds
+               && a.streams.size() == b.streams.size(), "a channel reads back whole");
+        for (int j = 0; j < a.streams.size(); ++j)
+            expect(a.streams[j].url == b.streams[j].url && a.streams[j].labels == b.streams[j].labels
+                   && a.streams[j].referrer == b.streams[j].referrer, "a stream reads back whole");
+    }
+    expect(!IptvCatalog::fromBytes("not a catalogue", &back) && !IptvCatalog::fromBytes(c.toBytes().chopped(3), &back), "junk is refused");
+
     // Automatic requests (checks, logos) only go to public hosts.
     for (const char *local : {"localhost", "printer.local", "router.lan", "127.0.0.1", "10.0.0.8", "192.168.1.1", "172.16.4.2",
                               "169.254.1.1", "100.64.0.1", "0.0.0.0", "::1", "fe80::1", "fd00::2", "app.localhost", "nas"})

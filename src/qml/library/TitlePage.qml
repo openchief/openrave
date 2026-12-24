@@ -33,6 +33,7 @@ Flickable {
     property string error: ""
     property bool backgroundMuted: true // the background trailer's sound, off until asked for
     property bool backgroundTrailers: true // Settings: play trailers behind the backdrop at all
+    property bool mainBusy: false // a room, or a stream playing in the main player: no background trailer meanwhile
     property bool webVideo: false // Settings: web videos at all; off, no trailer is offered or played
     property bool trailerOpened: false // Watch trailer was pressed: no background trailer until the page shows anew
     property bool scrolledAway: false // scrolled down the page: the same, the trailer fading back to the backdrop
@@ -141,7 +142,10 @@ Flickable {
             Item {
                 id: background
                 anchors.fill: parent
+                // Not while a room or a stream plays in the main player: it would take their bandwidth (a member who
+                // buffers pauses the whole room).
                 readonly property bool wanted: page.visible && page.backgroundTrailers && !page.trailerOpened && page.trailer !== ""
+                                               && !page.mainBusy
                 property bool due: false // the backdrop has had its 5 s
                 property bool done: false // failed or ended: the backdrop until the page shows anew
                 property bool made: false // the player exists, and stays while the trailer and the setting do
@@ -169,7 +173,8 @@ Flickable {
                 Loader {
                     id: video
                     anchors.fill: parent
-                    active: background.made && page.backgroundTrailers && page.trailer !== ""
+                    // Only for the page on top and showing: pages under it in the stack each kept a whole mpv.
+                    active: background.made && page.backgroundTrailers && page.trailer !== "" && (page.visible || !!video.item?.host)
                     sourceComponent: MpvPlayer {
                         id: player
                         // Watch trailer's view while it shows this player full size (TrailerPlayer.qml); null here.
@@ -177,6 +182,7 @@ Flickable {
                         parent: host ?? video
                         anchors.fill: parent
                         cacheWhole: true
+                        background: !host
                         webVideo: page.webVideo
                         // Playing, not just open: the first frames are on screen.
                         readonly property bool rolling: loaded && !paused && position > 0.3

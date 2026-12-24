@@ -16,6 +16,8 @@
 #include <QSaveFile>
 #include <QSettings>
 #include <QThread>
+#include <QThreadPool>
+#include <QCoreApplication>
 
 namespace {
 
@@ -44,6 +46,7 @@ IptvClient::IptvClient(QObject *parent)
 {
     // The last country picked, else the system's region (e.g. "IN" for India).
     m_country = QSettings(AppHome::configFile(), QSettings::IniFormat).value(QStringLiteral("iptv/country")).toString();
+    connect(qApp, &QCoreApplication::aboutToQuit, this, [this] { saveChecks(true); }); // what the 30 s wait hadn't saved
     if (m_country.isEmpty())
         m_country = QLocale::territoryToCode(QLocale::system().territory());
 }
@@ -100,12 +103,16 @@ void IptvClient::load()
             reply->deleteLater();
             const int code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
             if (reply->error() == QNetworkReply::NoError && code == 200) {
-                const QByteArray bytes = reply->readAll();
-                QSaveFile out(file(name));
-                if (!QJsonDocument::fromJson(bytes).isArray()) // a broken download would count as fresh for a day
-                    qWarning("iptv: %s isn't a JSON list; keeping the old copy", qPrintable(name));
-                else if (!(out.open(QIODevice::WriteOnly) && out.write(bytes) >= 0 && out.commit()))
-                    qWarning("iptv: couldn't save %s", qPrintable(name));
+                // Checked and written off the main thread: the two big files would make the window stutter.
+                QThreadPool::globalInstance()->start([this, name, bytes = reply->readAll()] {
+                    QSaveFile out(file(name));
+                    if (!QJsonDocument::fromJson(bytes).isArray()) // a broken download would count as fresh for a day
+                        qWarning("iptv: %s isn't a JSON list; keeping the old copy", qPrintable(name));
+                    else if (!(out.open(QIODevice::WriteOnly) && out.write(bytes) >= 0 && out.commit()))
+                        qWarning("iptv: couldn't save %s", qPrintable(name));
+                    QMetaObject::invokeMethod(this, &IptvClient::fetched, Qt::QueuedConnection);
+                });
+                return;
             } else if (code == 304) {
                 QFile f(file(name)); // unchanged: fresh for another day
                 if (f.open(QIODevice::ReadWrite))
@@ -126,11 +133,26 @@ void IptvClient::fetched()
         setStatus(QStringLiteral("error"), tr("Couldn't download the channel list from iptv-org."));
         return;
     }
-    // ~20 MB of JSON: parsed and joined off the main thread, so the window keeps drawing.
+    // ~20 MB of JSON: parsed and joined off the main thread, so the window keeps drawing. The result is kept in
+    // index.bin, stamped with the files' times and sizes: the next launch with the same files just reads that.
     QThread *worker = QThread::create([this] {
-        auto catalog = std::make_shared<const IptvCatalog>(IptvCatalog::build(
-            read(QStringLiteral("channels")), read(QStringLiteral("streams")), read(QStringLiteral("logos")),
-            read(QStringLiteral("countries")), read(QStringLiteral("categories")), read(QStringLiteral("blocklist"))));
+        QByteArray stamp;
+        for (const QString &name : Files) {
+            const QFileInfo f(file(name));
+            stamp += QByteArray::number(f.lastModified().toMSecsSinceEpoch()) + ':' + QByteArray::number(f.size()) + ';';
+        }
+        const QString indexFile = dir() + QStringLiteral("/index.bin");
+        IptvCatalog built;
+        QFile index(indexFile);
+        const bool cached = index.open(QIODevice::ReadOnly) && index.readLine().trimmed() == stamp && IptvCatalog::fromBytes(index.readAll(), &built);
+        index.close();
+        if (!cached) {
+            built = IptvCatalog::build([](const QString &name) { return read(name); });
+            QSaveFile out(indexFile);
+            if (!built.channels.isEmpty() && out.open(QIODevice::WriteOnly) && out.write(stamp + '\n') > 0 && out.write(built.toBytes()) > 0)
+                out.commit();
+        }
+        auto catalog = std::make_shared<const IptvCatalog>(std::move(built));
         QMetaObject::invokeMethod(this, [this, catalog] {
             if (catalog->channels.isEmpty()) // unreadable: don't keep it as fresh, so Try again downloads it anew
                 for (const QString &name : {QStringLiteral("channels"), QStringLiteral("streams")})
@@ -316,7 +338,9 @@ void IptvClient::bump()
     if (m_bumpQueued)
         return;
     m_bumpQueued = true;
-    QTimer::singleShot(0, this, [this] { // a burst of checks or logos: one update
+    // At most every 200 ms: results trickle in one per event loop pass while scrolling, and every tile re-reads its
+    // state on each bump.
+    QTimer::singleShot(200, this, [this] {
         m_bumpQueued = false;
         ++m_revision;
         emit revisionChanged();
@@ -420,22 +444,30 @@ void IptvClient::checked(const QString &url, bool online)
     m_running.remove(url);
     m_checks.insert(url, {online, QDateTime::currentMSecsSinceEpoch()});
     bump(); // tiles showing this channel read stateOf again
-    if (!m_saveQueued) { // one write for a burst of checks
+    if (!m_saveQueued) { // one write for many checks, and one at exit (constructor)
         m_saveQueued = true;
-        QTimer::singleShot(2000, this, &IptvClient::saveChecks);
+        QTimer::singleShot(30000, this, [this] { saveChecks(); });
     }
     pump();
 }
 
-void IptvClient::saveChecks()
+void IptvClient::saveChecks(bool now)
 {
+    if (!m_saveQueued)
+        return;
     m_saveQueued = false;
     QJsonArray out;
-    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    const qint64 at = QDateTime::currentMSecsSinceEpoch();
     for (auto it = m_checks.cbegin(); it != m_checks.cend(); ++it)
-        if (now - it->at < CheckMs) // expired ones are never read back: the file stays as small as what's current
+        if (at - it->at < CheckMs) // expired ones are never read back: the file stays as small as what's current
             out.append(QJsonObject{{"url", it.key()}, {"online", it->online}, {"at", double(it->at)}});
-    QSaveFile f(file(QStringLiteral("checks")));
-    if (f.open(QIODevice::WriteOnly) && f.write(QJsonDocument(out).toJson(QJsonDocument::Compact)) >= 0)
-        f.commit();
+    const auto write = [out, path = file(QStringLiteral("checks"))] {
+        QSaveFile f(path);
+        if (f.open(QIODevice::WriteOnly) && f.write(QJsonDocument(out).toJson(QJsonDocument::Compact)) >= 0)
+            f.commit(); // syncs to disk: off the main thread, except at exit
+    };
+    if (now)
+        write();
+    else
+        QThreadPool::globalInstance()->start(write);
 }

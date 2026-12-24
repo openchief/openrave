@@ -12,6 +12,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QThreadPool>
 #include <QTimer>
 #include <QMutex>
 #include <QOpenGLContext>
@@ -106,8 +107,12 @@ public:
         if (!m_ctx)
             return;
         // Required after every update callback with ADVANCED_CONTROL (render.h); this runs on each one's repaint.
-        mpv_render_context_update(m_ctx);
+        const uint64_t flags = mpv_render_context_update(m_ctx);
         QOpenGLFramebufferObject *fbo = framebufferObject();
+        // Qt repaints for its own reasons too: with no new frame, the one already in this FBO still stands.
+        if (!(flags & MPV_RENDER_UPDATE_FRAME) && fbo == m_drawnInto)
+            return;
+        m_drawnInto = fbo;
         mpv_opengl_fbo target{int(fbo->handle()), fbo->width(), fbo->height(), 0};
         int flip = 0; // Qt's FBO is already the right way up for the scene graph
         // Don't wait here for the frame's display time: this is Qt's render thread, and waiting (~45 ms a frame,
@@ -128,6 +133,7 @@ private:
     std::shared_ptr<MpvLink> m_link; // before m_mpv: outlives it, since the callbacks point at it
     std::shared_ptr<mpv_handle> m_mpv;
     mpv_render_context *m_ctx = nullptr;
+    QOpenGLFramebufferObject *m_drawnInto = nullptr; // the FBO the last frame went into (a resize makes a new one)
 };
 
 } // namespace
@@ -143,7 +149,12 @@ static mpv_handle *createMpv()
 MpvPlayer::MpvPlayer(QQuickItem *parent)
     : QQuickFramebufferObject(parent)
     , m_link(std::make_shared<MpvLink>())
-    , m_mpv(createMpv(), mpv_terminate_destroy)
+    , m_mpv(createMpv(), [](mpv_handle *mpv) {
+        // mpv_terminate_destroy waits for the core to stop (a slow stream can take a while): never on the GUI or
+        // render thread, whichever lets go last. The render context was already freed on the render thread.
+        if (mpv)
+            QThreadPool::globalInstance()->start([mpv] { mpv_terminate_destroy(mpv); });
+    })
 {
     if (!m_mpv)
         qFatal("libmpv: mpv_create failed");
@@ -261,10 +272,19 @@ void MpvPlayer::setCacheWhole(bool on)
                                       {"demuxer-seekable-cache", "yes"},
                                       {"demuxer-max-bytes", "1GiB"},
                                       {"demuxer-max-back-bytes", "1GiB"},
-                                      {"demuxer-readahead-secs", "36000"}}) {
+                                      {"demuxer-readahead-secs", m_background ? "30" : "36000"}}) {
         if (mpv_set_property_string(mpv, name, value) < 0)
             qWarning("libmpv: couldn't set %s", name);
     }
+}
+
+void MpvPlayer::setBackground(bool on)
+{
+    if (on == m_background)
+        return;
+    m_background = on;
+    if (m_cacheWhole) // as setCacheWhole: a backdrop needn't download it all; Watch trailer does
+        mpv_set_property_string(m_mpv.get(), "demuxer-readahead-secs", on ? "30" : "36000");
 }
 
 void MpvPlayer::stop()
@@ -485,9 +505,18 @@ void MpvPlayer::runLookup(const QString &bare, const QString &workDir, const QSt
                 m_streams.append({height, qv.toEncoded(), qa.toEncoded()});
         }
         m_quality = out.value(QLatin1String("height")).toInt();
+        QByteArray v = video.toEncoded(), a = audio.toEncoded();
+        if (m_background && m_quality > 720) { // a backdrop under gradients and text: 720p shows no difference
+            for (const Stream &s : std::as_const(m_streams)) {
+                if (s.height <= 720) {
+                    std::tie(m_quality, v, a) = std::tuple(s.height, s.video, s.audio);
+                    break;
+                }
+            }
+        }
         emit qualitiesChanged();
         m_switching = false;
-        openStream(video.toEncoded(), audio.toEncoded(), -1);
+        openStream(v, a, -1);
     });
     // A lookup takes about a second; one that hangs (no network) ends in finished() with no output.
     QTimer::singleShot(20000, proc, [proc] { proc->kill(); });
@@ -631,11 +660,11 @@ void MpvPlayer::setPaused(bool paused)
     mpv_set_property_async(m_mpv.get(), 0, "pause", MPV_FORMAT_FLAG, &flag);
 }
 
-void MpvPlayer::seek(double seconds)
+void MpvPlayer::seek(double seconds, bool exact)
 {
     seconds = qMax(0.0, seconds);
     const QByteArray t = QByteArray::number(seconds, 'f', 3);
-    command({"seek", t.constData(), "absolute+exact"});
+    command({"seek", t.constData(), exact ? "absolute+exact" : "absolute+keyframes"});
     m_position = seconds; // so a check right after this doesn't seek again from the old position
     emit positionChanged();
 }
@@ -750,24 +779,29 @@ void MpvPlayer::onEvents()
         case MPV_EVENT_PROPERTY_CHANGE: {
             auto *p = static_cast<mpv_event_property *>(e->data);
             const bool has = p->format != MPV_FORMAT_NONE;
+            // Each signal only on a real change: every binding on it runs again, and mpv repeats values.
             if (e->reply_userdata == Pause && has) {
-                m_paused = *static_cast<int *>(p->data);
-                emit pausedChanged();
+                if (std::exchange(m_paused, *static_cast<int *>(p->data)) != m_paused)
+                    emit pausedChanged();
             } else if (e->reply_userdata == TimePos && has) {
+                // mpv reports every frame; the seek bar and time labels need far less. position() stays exact.
                 m_position = *static_cast<double *>(p->data);
-                emit positionChanged();
+                if (const qint64 step = qint64(m_position * PositionSteps); step != m_positionStep) {
+                    m_positionStep = step;
+                    emit positionChanged();
+                }
             } else if (e->reply_userdata == Duration) {
-                m_duration = has ? *static_cast<double *>(p->data) : 0;
-                emit durationChanged();
+                if (std::exchange(m_duration, has ? *static_cast<double *>(p->data) : 0) != m_duration)
+                    emit durationChanged();
             } else if (e->reply_userdata == PausedForCache) {
-                m_buffering = has && *static_cast<int *>(p->data);
-                emit bufferingChanged();
+                if (std::exchange(m_buffering, has && *static_cast<int *>(p->data)) != m_buffering)
+                    emit bufferingChanged();
             } else if (e->reply_userdata == Volume && has) {
-                m_volume = *static_cast<double *>(p->data);
-                emit volumeChanged();
+                if (std::exchange(m_volume, *static_cast<double *>(p->data)) != m_volume)
+                    emit volumeChanged();
             } else if (e->reply_userdata == Mute && has) {
-                m_muted = *static_cast<int *>(p->data);
-                emit volumeChanged();
+                if (std::exchange(m_muted, bool(*static_cast<int *>(p->data))) != m_muted)
+                    emit volumeChanged();
             } else if (e->reply_userdata == Width || e->reply_userdata == Height) {
                 (e->reply_userdata == Width ? m_videoWidth : m_videoHeight) = has ? *static_cast<int64_t *>(p->data) : 0;
                 if (!m_crop.isEmpty())

@@ -55,6 +55,9 @@ class MpvPlayer : public QQuickFramebufferObject
     // Keep the whole video once it's read, on disk in a temp folder (gone when the player is): a title page's background
     // trailer, so Watch trailer can play the same one from it instead of downloading it again. Set before opening.
     Q_PROPERTY(bool cacheWhole READ cacheWhole WRITE setCacheWhole)
+    // A muted backdrop trailer: opened at 720p at most and read only 30 s ahead. False (Watch trailer borrowed it)
+    // reads the rest; set before opening for the quality to count.
+    Q_PROPERTY(bool background READ background WRITE setBackground)
     // Opened as live TV (loadChannelStream): a live stream's length is only its rewind window, so it says nothing.
     Q_PROPERTY(bool live READ live NOTIFY liveChanged)
     // The IPTV channel open (loadChannel) and which of its streams: the player's Stream menu switches between them.
@@ -99,6 +102,8 @@ public:
     bool fill() const { return m_fill; }
     void setFill(bool fill);
     bool cacheWhole() const { return m_cacheWhole; }
+    bool background() const { return m_background; }
+    void setBackground(bool on);
     bool live() const { return m_live; }
     void setCacheWhole(bool on);
     void setVolume(double volume);
@@ -128,7 +133,8 @@ public:
     Q_INVOKABLE void setPaused(bool paused);
     // Close: stop what plays (or is still being looked up or opened) and let it go; mpv is left with nothing open.
     Q_INVOKABLE void stop();
-    Q_INVOKABLE void seek(double seconds);
+    // exact: to that very frame (decodes from the keyframe before); else to the nearest keyframe, much quicker on a stream
+    Q_INVOKABLE void seek(double seconds, bool exact = true);
     void setSpeed(double speed);
 
 signals:
@@ -186,6 +192,7 @@ private:
     bool m_playbackExtensions = true;
     QSet<QString> m_loadedScripts; // mpv keeps every script it loaded for the player's life
     bool m_cacheWhole = false;
+    bool m_background = false;
     bool m_live = false;
     QString m_channelId, m_pendingChannel;
     int m_channelStream = 0, m_pendingStream = 0;
@@ -200,6 +207,8 @@ private:
     qint64 m_streamFailedAt = 0; // when the last stream failed to open (ms since the epoch)
     bool m_paused = true;
     double m_position = 0;
+    static constexpr int PositionSteps = 10; // positionChanged at most this often a second of video
+    qint64 m_positionStep = -1;
     double m_duration = 0;
     bool m_buffering = false;
     QString m_error;

@@ -52,6 +52,7 @@ Item {
     signal playTrailer(string videoId, string title, var player)
     signal playChannel(string channelId, int stream) // an IPTV channel (IptvPage)
     property bool backgroundTrailers: true // Settings: trailers behind title pages' backdrops
+    property bool mainBusy: false // see TitlePage.mainBusy
     property bool webVideo: false // Settings: video links and trailers at all
 
     readonly property bool overHero: stack.currentItem !== null && stack.currentItem.hasHero === true
@@ -192,6 +193,7 @@ Item {
             onOpen: (type, id) => library.openTitle(type, id)
             onPlayTrailer: (videoId, title, player) => library.playTrailer(videoId, title, player)
             backgroundTrailers: library.backgroundTrailers
+            mainBusy: library.mainBusy
             webVideo: library.webVideo
         }
     }

@@ -83,7 +83,7 @@ private:
     void pump(); // start queued checks while there's room
     void startCheck(const IptvStream &s); // its host is public: read the start of the stream
     void checked(const QString &url, bool online);
-    void saveChecks();
+    void saveChecks(bool now = false); // now: on this thread (at exit), else on a worker
 
     QNetworkAccessManager m_net;
     std::shared_ptr<const IptvCatalog> m_catalog; // replaced whole, never changed: a copy stays valid on any thread

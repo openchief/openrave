@@ -13,7 +13,12 @@
 #include <QStringList>
 #include <QUrl>
 
+#include <QDataStream>
+#include <QIODevice>
+
 #include <algorithm>
+#include <functional>
+#include <numeric>
 
 // iptv-org's channel catalogue (https://github.com/iptv-org/api, CC0), joined into what the IPTV page shows: each
 // channel with its logo, country and streams. Closed, NSFW and blocklisted channels are left out, and so are streams
@@ -44,22 +49,32 @@ struct IptvCatalog
                              const QByteArray &countriesJson, const QByteArray &categoriesJson,
                              const QByteArray &blocklistJson)
     {
+        const QHash<QString, QByteArray> files{{QStringLiteral("channels"), channelsJson}, {QStringLiteral("streams"), streamsJson},
+                                               {QStringLiteral("logos"), logosJson}, {QStringLiteral("countries"), countriesJson},
+                                               {QStringLiteral("categories"), categoriesJson}, {QStringLiteral("blocklist"), blocklistJson}};
+        return build([&files](const QString &name) { return files.value(name); });
+    }
+
+    // read(name) gives iptv-org's <name>.json. Each is read, parsed and let go in turn, so the six (about 20 MB) are
+    // never all in memory at once.
+    static IptvCatalog build(const std::function<QByteArray(const QString &)> &read)
+    {
         QSet<QString> blocked;
-        for (const QJsonValue &v : array(blocklistJson))
+        for (const QJsonValue &v : array(read(QStringLiteral("blocklist"))))
             blocked.insert(v[QLatin1String("channel")].toString());
 
         QHash<QString, std::pair<QString, QString>> countries; // code -> name, flag
-        for (const QJsonValue &v : array(countriesJson))
+        for (const QJsonValue &v : array(read(QStringLiteral("countries"))))
             countries.insert(v[QLatin1String("code")].toString(),
                              {v[QLatin1String("name")].toString(), v[QLatin1String("flag")].toString()});
 
         QHash<QString, QString> categoryNames;
-        for (const QJsonValue &v : array(categoriesJson))
+        for (const QJsonValue &v : array(read(QStringLiteral("categories"))))
             categoryNames.insert(v[QLatin1String("id")].toString(), v[QLatin1String("name")].toString());
 
         // Logo: the channel's own (not one feed's) first, one still in use, then the biggest.
         QHash<QString, std::pair<int, QString>> logos; // channel -> score, url
-        for (const QJsonValue &v : array(logosJson)) {
+        for (const QJsonValue &v : array(read(QStringLiteral("logos")))) {
             const QString url = v[QLatin1String("url")].toString();
             if (!web(url))
                 continue;
@@ -71,7 +86,7 @@ struct IptvCatalog
         }
 
         QHash<QString, QList<IptvStream>> streams;
-        for (const QJsonValue &v : array(streamsJson)) {
+        for (const QJsonValue &v : array(read(QStringLiteral("streams")))) {
             IptvStream s;
             s.url = v[QLatin1String("url")].toString();
             if (!web(s.url))
@@ -88,7 +103,7 @@ struct IptvCatalog
 
         IptvCatalog out;
         QSet<QString> usedCategories;
-        for (const QJsonValue &v : array(channelsJson)) {
+        for (const QJsonValue &v : array(read(QStringLiteral("channels")))) {
             IptvChannel c;
             c.id = v[QLatin1String("id")].toString();
             if (c.id.isEmpty() || blocked.contains(c.id) || v[QLatin1String("is_nsfw")].toBool()
@@ -115,10 +130,22 @@ struct IptvCatalog
         QCollator natural; // "1TV" before "11 TV", as on iptv-org's site
         natural.setNumericMode(true);
         natural.setCaseSensitivity(Qt::CaseInsensitive);
-        std::sort(out.channels.begin(), out.channels.end(), [&natural](const IptvChannel &a, const IptvChannel &b) {
-            const int byCountry = natural.compare(a.countryName, b.countryName);
-            return byCountry != 0 ? byCountry < 0 : natural.compare(a.name, b.name) < 0;
+        // Sort keys made once per channel: comparing keys is cheap, where the collator itself is slow per comparison.
+        QList<std::pair<QCollatorSortKey, QCollatorSortKey>> keys;
+        keys.reserve(out.channels.size());
+        for (const IptvChannel &c : std::as_const(out.channels))
+            keys.append({natural.sortKey(c.countryName), natural.sortKey(c.name)});
+        QList<int> order(out.channels.size());
+        std::iota(order.begin(), order.end(), 0);
+        std::sort(order.begin(), order.end(), [&keys](int a, int b) {
+            const int byCountry = keys[a].first.compare(keys[b].first);
+            return byCountry != 0 ? byCountry < 0 : keys[a].second.compare(keys[b].second) < 0;
         });
+        QList<IptvChannel> sorted;
+        sorted.reserve(order.size());
+        for (int i : std::as_const(order))
+            sorted.append(std::move(out.channels[i]));
+        out.channels = std::move(sorted);
         for (int i = 0; i < out.channels.size(); ++i)
             out.byId.insert(out.channels[i].id, i);
         for (const QString &id : usedCategories)
@@ -126,6 +153,61 @@ struct IptvCatalog
         std::sort(out.categories.begin(), out.categories.end(),
                   [](const auto &a, const auto &b) { return a.second.compare(b.second, Qt::CaseInsensitive) < 0; });
         return out;
+    }
+
+    // The built catalogue as bytes, to keep beside iptv-org's files (IptvClient): a launch with the same files reads
+    // this instead of parsing and joining them all again. fromBytes is false for anything it didn't write.
+    static constexpr qint32 BytesVersion = 1;
+    QByteArray toBytes() const
+    {
+        QByteArray out;
+        QDataStream s(&out, QIODevice::WriteOnly);
+        s.setVersion(QDataStream::Qt_6_8);
+        s << BytesVersion << qint32(channels.size());
+        for (const IptvChannel &c : channels) {
+            s << c.id << c.name << c.altName << c.country << c.countryName << c.flag << c.logo << c.categories << qint32(c.feeds)
+              << qint32(c.streams.size());
+            for (const IptvStream &x : c.streams)
+                s << x.title << x.url << x.referrer << x.userAgent << x.quality << x.feed << x.labels;
+        }
+        s << qint32(categories.size());
+        for (const auto &[id, name] : categories)
+            s << id << name;
+        return out;
+    }
+    static bool fromBytes(const QByteArray &bytes, IptvCatalog *out)
+    {
+        QDataStream s(bytes);
+        s.setVersion(QDataStream::Qt_6_8);
+        qint32 version = 0, count = 0;
+        s >> version >> count;
+        if (version != BytesVersion || count < 0 || count > 1000000)
+            return false;
+        IptvCatalog c;
+        c.channels.reserve(count);
+        for (qint32 i = 0; i < count && s.status() == QDataStream::Ok; ++i) {
+            IptvChannel ch;
+            qint32 feeds = 0, streams = 0;
+            s >> ch.id >> ch.name >> ch.altName >> ch.country >> ch.countryName >> ch.flag >> ch.logo >> ch.categories >> feeds >> streams;
+            ch.feeds = feeds;
+            for (qint32 j = 0; j < streams && j < 10000 && s.status() == QDataStream::Ok; ++j) {
+                IptvStream x;
+                s >> x.title >> x.url >> x.referrer >> x.userAgent >> x.quality >> x.feed >> x.labels;
+                ch.streams.append(x);
+            }
+            c.byId.insert(ch.id, int(c.channels.size()));
+            c.channels.append(std::move(ch));
+        }
+        s >> count;
+        for (qint32 i = 0; i < count && i < 100000 && s.status() == QDataStream::Ok; ++i) {
+            QString id, name;
+            s >> id >> name;
+            c.categories.append({id, name});
+        }
+        if (s.status() != QDataStream::Ok || !s.atEnd())
+            return false;
+        *out = std::move(c);
+        return true;
     }
 
     // A channel's status from its streams' checks (IptvClient): "online" if one works, "limited" if none works but all

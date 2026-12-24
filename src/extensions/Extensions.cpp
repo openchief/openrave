@@ -42,12 +42,15 @@ Extensions *Extensions::create(QQmlEngine *, QJSEngine *)
 void Extensions::rescan()
 {
     m_found.clear();
+    m_enabled.clear();
     if (BuildFeatures::Extensions) {
         QDir().mkpath(extensionsDir()); // so Settings' "Open folder" always has somewhere to go
         const QSettings settings = config();
         for (const QFileInfo &dir : QDir(extensionsDir()).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot)) {
             m_found << ExtensionManifest::read(dir.filePath());
-            if (m_found.last().error.isEmpty() && settings.value(enabledKey(m_found.last().id), false).toBool())
+            if (settings.value(enabledKey(m_found.last().id), false).toBool())
+                m_enabled.insert(m_found.last().id);
+            if (m_found.last().error.isEmpty() && m_enabled.contains(m_found.last().id))
                 QDir().mkpath(dataDir(m_found.last().id)); // there before its code first runs
         }
         std::sort(m_found.begin(), m_found.end(), [](const auto &a, const auto &b) {
@@ -59,7 +62,6 @@ void Extensions::rescan()
 
 QVariantList Extensions::list() const
 {
-    const QSettings settings = config();
     QVariantList out;
     for (const ExtensionManifest &m : m_found) {
         QStringList kinds;
@@ -72,7 +74,7 @@ QVariantList Extensions::list() const
         const auto url = [](const QString &path) { return path.isEmpty() ? QString() : QUrl::fromLocalFile(path).toString(); };
         out << QVariantMap{{"id", m.id}, {"name", m.name}, {"description", m.description}, {"version", m.version},
                            {"kinds", kinds}, {"hosts", m.sourceHosts}, {"controlsPlayback", m.controlsPlayback},
-                           {"enabled", settings.value(enabledKey(m.id), false).toBool()}, {"error", m.error},
+                           {"enabled", m_enabled.contains(m.id)}, {"error", m.error},
                            {"folder", url(extensionsDir() + QLatin1Char('/') + m.id)}, {"dataDir", dataDir(m.id)},
                            {"ui", QVariantMap{{"button", url(m.buttonQml)}, {"icon", url(m.buttonIcon)}, {"tip", m.buttonTip},
                                               {"settings", url(m.settingsQml)}, {"section", url(m.sectionQml)},
@@ -90,15 +92,18 @@ void Extensions::setEnabled(const QString &id, bool on)
 {
     config().setValue(enabledKey(id), on);
     if (on)
+        m_enabled.insert(id);
+    else
+        m_enabled.remove(id);
+    if (on)
         QDir().mkpath(dataDir(id));
     emit changed();
 }
 
 Extensions::Source Extensions::sourceFor(const QUrl &link) const
 {
-    const QSettings settings = config();
     for (const ExtensionManifest &m : m_found) {
-        if (m.error.isEmpty() && settings.value(enabledKey(m.id), false).toBool() && m.takes(link))
+        if (m.error.isEmpty() && m_enabled.contains(m.id) && m.takes(link))
             return {m.id, m.sourceScript, extensionsDir() + QLatin1Char('/') + m.id, dataDir(m.id)};
     }
     return {};
@@ -106,10 +111,9 @@ Extensions::Source Extensions::sourceFor(const QUrl &link) const
 
 QStringList Extensions::mpvScripts(bool withPlayback) const
 {
-    const QSettings settings = config();
     QStringList out;
     for (const ExtensionManifest &m : m_found) {
-        if (m.error.isEmpty() && settings.value(enabledKey(m.id), false).toBool() && (withPlayback || !m.controlsPlayback))
+        if (m.error.isEmpty() && m_enabled.contains(m.id) && (withPlayback || !m.controlsPlayback))
             out << m.mpvScripts;
     }
     return out;
