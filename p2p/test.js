@@ -1,7 +1,8 @@
 // Checks the room ledger offline, then spawns sidecars and runs over the real DHT: create, join by code, shared
 // approval, deny, chat, leave; then host control: host-only invites, kick, rejoin, hand-over, succession, end; then
 // room limits (shares, tickets, unproven links, invite codes); then playback state, clock offset, control requests
-// and ready.
+// and ready. --rollback runs, on its own, a member moving back from a takeover that lost (about 2 min, so not in
+// the full run).
 const { spawn } = require('bare-subprocess')
 const b4a = require('b4a')
 const crypto = require('hypercore-crypto')
@@ -577,6 +578,67 @@ async function election () {
   m2.kill()
 }
 
+// A member follows a takeover on one member's word, and the kick and new secret that came with it. Then the real
+// host comes back with an entry of its own, which outranks such a takeover: the member must take the host's version
+// and move back to the secret it had, not stay on a topic only the losing side knows. (About 2 minutes: a takeover on
+// one member's word only counts after HOSTLESS_ACCEPT without the host.)
+async function rollback () {
+  const ROOM_KEY_NS = b4a.from('openrave/room-key/v1')
+  const REKEY_NS = b4a.from('openrave/rekey/v1')
+  const h = sidecar('rh')
+  const m = sidecar('rm')
+  const gone = sidecar('rx') // a member the takeover kicks; offline, so it never votes
+  const { made, hostId, ids } = await hostRoom(h, [m, gone], 'M')
+  const rogue = await joinRogue(h, [m, gone], made)
+  const base = rogue.secret
+  gone.kill()
+  await until(h, 'peer-left', (e) => e.id === ids[1])
+  await new Promise((resolve) => setTimeout(resolve, 4000)) // a roster without it: no majority to elect anyone
+  const fork = rogue.latest // the state the takeover builds on, and the host's comeback too
+  h.send({ type: 'leave' })
+  await until(m, 'peer-left', (e) => e.id === hostId)
+  await new Promise((resolve) => setTimeout(resolve, 95000)) // past HOSTLESS_ACCEPT, before M's own fallback
+
+  // The takeover, a kick, and the kick's new secret, signed by the rogue as the new host.
+  let atk = roomstate.append(fork, rogue.swarm.keyPair, 'succeed', null, null, { fallback: true }).chain
+  atk = roomstate.append(atk, rogue.swarm.keyPair, 'kick', ids[1]).chain
+  const at = atk.length - 1
+  const fresh = b4a.toString(crypto.randomBytes(32), 'hex')
+  const sig = b4a.alloc(64)
+  sodium.crypto_sign_detached(sig, b4a.concat([REKEY_NS, b4a.from(JSON.stringify({ room: atk[0].room, at, secret: fresh }))]), rogue.swarm.keyPair.secretKey)
+  const followed = until(m, 'room', (e) => e.host === rogue.id)
+  for (const conn of rogue.links) conn.write(JSON.stringify({ chain: atk }) + '\n' + JSON.stringify({ rekey: fresh, at, sig: b4a.toString(sig, 'hex') }) + '\n')
+  await followed
+  await new Promise((resolve) => setTimeout(resolve, 2000)) // the re-key moves it to the fresh secret
+  await rogue.swarm.destroy()
+
+  // The host comes back: its own key (the room key comes from its seed and the code), an entry after the fork.
+  const roomSeed = b4a.alloc(32)
+  sodium.crypto_generichash(roomSeed, b4a.concat([ROOM_KEY_NS, b4a.from(made.code)]), b4a.from(h.seed, 'hex'))
+  const hostKeys = crypto.keyPair(roomSeed)
+  const comeback = roomstate.append(fork, hostKeys, 'here').chain
+  const host = new Hyperswarm({ keyPair: hostKeys })
+  let provedBase = null
+  const backOnBase = new Promise((resolve) => { provedBase = resolve })
+  host.on('connection', (conn) => {
+    conn.on('error', () => {})
+    conn.write(JSON.stringify({ auth: mac(AUTH_NS, conn, base), name: 'Host' }) + '\n')
+    lines(conn, (msg) => {
+      // Its proof of the old secret, as this link's other side makes it: it moved back.
+      if (msg.auth === mac(AUTH_NS, { handshakeHash: conn.handshakeHash, isInitiator: !conn.isInitiator }, base)) provedBase()
+      if (msg.rekey || (msg.chain && !msg.auth)) conn.write(JSON.stringify({ chain: comeback }) + '\n') // its catch-up line
+    })
+  })
+  const hostAgain = until(m, 'room', (e) => e.host === hostId)
+  host.joinPeer(b4a.from(ids[0], 'hex'))
+  await hostAgain
+  host.join(crypto.discoveryKey(base), { server: true, client: false })
+  await backOnBase
+  console.log('a member that followed a losing takeover moved back to the room\'s secret')
+  await host.destroy()
+  m.kill()
+}
+
 // Playback (idea.md §8): only the host's state counts, members' requests need media 'all', ready reaches the host.
 async function playback () {
   const room = async (media) => {
@@ -676,6 +738,12 @@ async function main () {
     await election()
     await catchUp()
     console.log('PASS (limits)')
+    clearTimeout(timer)
+    return
+  }
+  if (process.argv.includes('--rollback')) { // just the losing-takeover check (about 2 min)
+    await rollback()
+    console.log('PASS (rollback)')
     clearTimeout(timer)
     return
   }
