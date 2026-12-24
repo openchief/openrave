@@ -59,6 +59,11 @@ Item {
             readonly property string logo: hero.logos[modelData.media_type + "-" + modelData.id] ?? ""
             readonly property string logoColor: channel && IptvClient.revision >= 0 ? IptvClient.logoColor(modelData.id) : ""
             readonly property color tint: logoColor !== "" ? logoColor : Theme.page
+            // Pictures load only for this slide and the ones either side (the next to fade in): every slide's at once
+            // held six full-screen pictures for as long as the page lived.
+            readonly property int count: hero.items.length
+            readonly property bool near: index === hero.current || index === (hero.current + 1) % count
+                                         || index === (hero.current - 1 + count) % count
             anchors.fill: parent
             opacity: hero.current === index ? 1 : 0
             visible: opacity > 0
@@ -78,7 +83,7 @@ Item {
                     anchors { right: parent.right; rightMargin: hero.width * 0.1; verticalCenter: parent.verticalCenter }
                     width: hero.width * 0.32
                     height: hero.height * 0.4
-                    source: slide.channel ? "image://art/iptv/" + slide.modelData.id : ""
+                    source: slide.channel && slide.near ? "image://art/iptv/" + slide.modelData.id : ""
                     sourceSize: Qt.size(800, 450)
                     fillMode: Image.PreserveAspectFit
                     asynchronous: true
@@ -87,11 +92,10 @@ Item {
             }
             Image {
                 anchors.fill: parent
-                // The full-size original only when the screen needs more than 1280 px.
-                source: slide.modelData.backdrop_path
-                        ? "image://art/title/" + (hero.width * Screen.devicePixelRatio > 1280 ? "original" : "w1280") + slide.modelData.backdrop_path
-                        : ""
-                sourceSize.width: Math.ceil(hero.width * Screen.devicePixelRatio)
+                // TMDB's 1280 px file even on a wider screen: it sits under two dark gradients and text, and the
+                // original is several times bigger to fetch, decode and hold.
+                source: slide.near && slide.modelData.backdrop_path ? "image://art/title/w1280" + slide.modelData.backdrop_path : ""
+                sourceSize.width: Math.min(1280, Math.ceil(hero.width * Screen.devicePixelRatio))
                 fillMode: Image.PreserveAspectCrop
                 verticalAlignment: Image.AlignTop
                 asynchronous: true
@@ -143,7 +147,7 @@ Item {
                     Layout.maximumHeight: Math.min(150, hero.height * 0.2)
                     Layout.preferredWidth: implicitWidth
                     Layout.preferredHeight: implicitHeight
-                    source: slide.logo !== "" ? "image://art/title/w500" + slide.logo : ""
+                    source: slide.near && slide.logo !== "" ? "image://art/title/w500" + slide.logo : ""
                     sourceSize.width: 500
                     fillMode: Image.PreserveAspectFit
                     horizontalAlignment: Image.AlignLeft

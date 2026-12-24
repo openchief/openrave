@@ -15,6 +15,9 @@ ColumnLayout {
     property real cardWidth: 300
     property real sidePadding: 48
     property var results: []
+    property bool loaded: path === "" // its list came back (or failed); results given are there from the start
+    // Title, gap and cards: what the row takes once it shows (BrowsePage lays rows out at this before they load).
+    readonly property real fullHeight: titleLabel.implicitHeight + spacing + cardWidth * 9 / 16 + 24
     signal open(string mediaType, int tmdbId)
 
     visible: results.length > 0
@@ -32,11 +35,13 @@ ColumnLayout {
     }
 
     Component.onCompleted: if (path !== "") TmdbClient.get(path, query, 24, (data) => {
+        row.loaded = true
         if (!data || !data.results) return
         results = data.results.filter((r) => row.mediaType !== "" || r.media_type === "movie" || r.media_type === "tv")
     })
 
     Label {
+        id: titleLabel
         Layout.leftMargin: row.sidePadding
         text: row.title
         textFormat: Text.PlainText
@@ -58,6 +63,7 @@ ColumnLayout {
             leftMargin: row.sidePadding
             rightMargin: row.sidePadding
             boundsBehavior: Flickable.StopAtBounds
+            reuseItems: true // cards scrolled off are reused for those scrolling in, not destroyed and made again
             model: row.results
             delegate: row.card
 

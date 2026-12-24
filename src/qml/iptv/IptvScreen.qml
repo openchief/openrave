@@ -244,6 +244,7 @@ FocusScope {
                     topMargin: 8 // room for the focused tile's glow
                     cacheBuffer: 600
                     boundsBehavior: Flickable.StopAtBounds
+                    reuseItems: true // ChannelTile takes another channel in place (onChannelIdChanged)
                     model: rowItem.modelData.channels
                     delegate: ChannelTile {
                         required property var modelData
@@ -272,6 +273,7 @@ FocusScope {
             cellWidth: 260
             cellHeight: 135 + 52
             boundsBehavior: Flickable.StopAtBounds
+            reuseItems: true
             model: screen.results
             delegate: ChannelTile {
                 required property var modelData

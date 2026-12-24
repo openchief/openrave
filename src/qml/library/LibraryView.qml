@@ -97,9 +97,26 @@ Item {
             stack.push(searchPage, { query: text, mediaType: mediaType, genre: mediaType !== "" ? Number(category) || 0 : 0 })
             return
         }
-        const page = mediaType !== "" && category !== "" ? genrePage(mediaType, category) : sections[section]
         stack.clear()
-        stack.push(page.component, page.props)
+        if (mediaType !== "" && category !== "") {
+            const page = genrePage(mediaType, category)
+            stack.push(page.component, page.props)
+        } else if (sections[section].component === browsePage) {
+            // Discover, Movies and Series stay made once seen: coming back is instant, at the same scroll, instead of
+            // rebuilding every row and asking TMDB again. Pushed as an instance, so the stack doesn't destroy it.
+            if (!keptPages[section])
+                keptPages[section] = browsePage.createObject(library, sections[section].props)
+            stack.push(keptPages[section])
+        } else {
+            stack.push(sections[section].component, sections[section].props)
+        }
+    }
+    property var keptPages: ({}) // section -> its browse page, kept between visits (reset)
+    function dropKeptPages() {
+        stack.clear() // off the stack first: an instance pushed there is the stack's to show, not to destroy
+        for (const key in keptPages)
+            keptPages[key].destroy()
+        keptPages = {}
     }
     // Section, category and search can change together (a tab clears the search): one reset for all of them.
     onSectionChanged: Qt.callLater(reset)
@@ -107,7 +124,7 @@ Item {
         target: Extensions
         function onChanged() { if (library.section.startsWith("ext:")) library.reset() }
     }
-    onHasKeyChanged: { Qt.callLater(reset); loadGenres() }
+    onHasKeyChanged: { dropKeptPages(); Qt.callLater(reset); loadGenres() } // made with the old key's answers
     onCategoryChanged: Qt.callLater(reset)
     // A genre picked before TMDB's genre names came in: build its rows again, now with the name in them.
     onMovieGenresChanged: if (section === "movies" && category !== "" && searchText.trim() === "") reset()

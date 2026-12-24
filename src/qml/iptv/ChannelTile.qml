@@ -53,7 +53,6 @@ Item {
             Behavior on color { ColorAnimation { duration: 300 } }
             border.width: tile.focused ? 3 : 0
             border.color: "white"
-            clip: true
             Image {
                 id: logo
                 anchors.fill: parent

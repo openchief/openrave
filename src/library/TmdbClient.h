@@ -1,6 +1,8 @@
 #pragma once
 
+#include <QHash>
 #include <QJSValue>
+#include <QUrl>
 #include <QNetworkAccessManager>
 #include <QObject>
 #include <QtQml/qqmlregistration.h>
@@ -17,6 +19,7 @@ class TmdbClient : public QObject
 
 public:
     explicit TmdbClient(QObject *parent = nullptr);
+    ~TmdbClient() override; // waits for its pool tasks: they call back into it
 
     // get("movie/603", {append_to_response: "credits"}, 168, (data, error) => ...): data is the parsed JSON, or null
     // with a short error. maxAgeHours: how long a cached copy counts as fresh.
@@ -26,8 +29,15 @@ signals:
     void tokenChanged();
 
 private:
-    void answer(QJSValue callback, const QByteArray &json, const QString &error);
+    void fromDisk(const QString &file, const QVariant &data, bool fresh, qint64 at);
+    void deliver(const QString &file, const QVariant &data, const QString &error, qint64 at);
+    void answer(QJSValue callback, const QVariant &data, const QString &error);
 
     QNetworkAccessManager m_net; // at most 6 requests at a time to one host, well under TMDB's rate limit
     QString m_token;
+    struct Kept { QVariant data; qint64 at; }; // at: when TMDB gave it (ms since the epoch)
+    static constexpr int MemoryEntries = 200; // recent answers; the oldest goes when full
+    QHash<QString, Kept> m_memory; // cache file -> answer
+    QHash<QString, QList<QJSValue>> m_waiting; // cache file -> callbacks of a request under way
+    QHash<QString, QUrl> m_urls; // cache file -> its URL (without the key), while under way
 };

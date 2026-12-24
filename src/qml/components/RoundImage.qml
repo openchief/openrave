@@ -1,37 +1,26 @@
 import QtQuick
-import QtQuick.Effects
+import QtQuick.Window
 import OpenRave
 
-// An image cropped to fill, with rounded corners (Image itself can't round them). Fades in once loaded.
+// Artwork cropped to fill, with rounded corners, fading in once loaded. The artwork provider crops and rounds it as it
+// decodes (image://art/round<r>/...), at the size shown: one plain texture, no mask or offscreen pass per picture.
 Item {
     id: root
-    property alias source: image.source
-    property alias sourceSize: image.sourceSize
-    property alias status: image.status
+    property string source: "" // image://art/<kind>/<size>/<file>, or "" for none
     property real radius: Theme.radiusTile
+    readonly property alias status: image.status
+    // Decoded at the size shown, in steps of 32 device pixels so resizing the window doesn't decode at every pixel.
+    readonly property int pixelWidth: Math.ceil(width * Screen.devicePixelRatio / 32) * 32
+    readonly property int pixelHeight: width > 0 ? Math.round(pixelWidth * height / width) : 0
 
     Image {
         id: image
         anchors.fill: parent
-        fillMode: Image.PreserveAspectCrop
+        source: root.source.startsWith("image://art/") && root.pixelWidth > 0 && root.pixelHeight > 0
+                ? "image://art/round" + Math.round(root.radius * root.pixelWidth / root.width) + "/" + root.source.slice(12) : ""
+        sourceSize: Qt.size(root.pixelWidth, root.pixelHeight)
         asynchronous: true
-        visible: false
-    }
-    MultiEffect {
-        anchors.fill: parent
-        source: image
-        maskEnabled: true
-        maskSource: mask
-        maskThresholdMin: 0.5
-        maskSpreadAtMin: 1
-        opacity: image.status === Image.Ready ? 1 : 0
+        opacity: status === Image.Ready ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: Theme.duration } }
-    }
-    Item {
-        id: mask
-        anchors.fill: parent
-        layer.enabled: true
-        visible: false
-        Rectangle { anchors.fill: parent; radius: root.radius; color: "black" }
     }
 }

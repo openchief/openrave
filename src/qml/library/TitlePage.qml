@@ -94,9 +94,18 @@ Flickable {
         include_image_language: "en,null"
     }, 168, (data, error) => {
         if (!data) { page.error = error; return }
-        page.details = data
         const logos = data.images?.logos ?? []
         page.logo = (logos.find((l) => l.file_path.endsWith(".png")) ?? logos[0])?.file_path ?? ""
+        // Kept for the page's life (and pages stack up): just what it shows, not every image, crew member and
+        // country's rating TMDB sends along.
+        const us = (r) => r.iso_3166_1 === "US"
+        const kept = Object.assign({}, data, {
+            images: undefined,
+            credits: { cast: (data.credits?.cast ?? []).slice(0, 24), crew: (data.credits?.crew ?? []).filter((c) => c.job === "Director") },
+            release_dates: { results: (data.release_dates?.results ?? []).filter(us) },
+            content_ratings: { results: (data.content_ratings?.results ?? []).filter(us) }
+        })
+        page.details = kept
         // Series: open on the first regular season (season 0 is "Specials"), or whatever there is.
         if (page.mediaType === "tv" && page.seasons.length > 0)
             page.season = (page.seasons.find((s) => s.season_number > 0) ?? page.seasons[0]).season_number
@@ -414,7 +423,6 @@ Flickable {
                             anchors.fill: parent
                             radius: 52
                             source: modelData.profile_path ? "image://art/person/w185" + modelData.profile_path : ""
-                            sourceSize.width: 185
                         }
                     }
                     Label {
@@ -486,7 +494,6 @@ Flickable {
                         RoundImage {
                             anchors.fill: parent
                             source: part.modelData.poster_path ? "image://art/title/w342" + part.modelData.poster_path : ""
-                            sourceSize.width: 342
                         }
                         Rectangle { // this film, or the one under the mouse
                             anchors.fill: parent
@@ -553,7 +560,6 @@ Flickable {
                         RoundImage {
                             anchors.fill: parent
                             source: seasonCard.modelData.poster_path ? "image://art/title/w342" + seasonCard.modelData.poster_path : ""
-                            sourceSize.width: 342
                         }
                         Rectangle { // the season listed below, or the one under the mouse
                             anchors.fill: parent
@@ -638,13 +644,12 @@ Flickable {
                             anchors.fill: parent
                             radius: Theme.radiusTile
                             color: Theme.surface
-                            clip: true
                             RoundImage {
                                 anchors.fill: parent
-                                // TMDB's stills come at 300 px or the original: the original when the card needs more.
-                                readonly property bool big: width * Screen.devicePixelRatio > 300
+                                // TMDB's stills come at 300 px or the original: 300 up to 1.5 times that (not visible under the
+                                // hover shade), so the full frame is only fetched for a card that really needs it.
+                                readonly property bool big: width * Screen.devicePixelRatio > 450
                                 source: episode.modelData.still_path ? "image://art/still/" + (big ? "original" : "w300") + episode.modelData.still_path : ""
-                                sourceSize.width: Math.ceil(width * Screen.devicePixelRatio)
                             }
                             Item {
                                 anchors.fill: parent

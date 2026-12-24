@@ -29,8 +29,8 @@ AbstractButton {
     contentItem: Item {
         RoundImage {
             anchors.fill: parent
-            source: card.item.backdrop_path ? "image://art/title/w780" + card.item.backdrop_path : ""
-            sourceSize.width: 780
+            // TMDB's 300 px file when the card needs no more, else 780 (decoded at the card's own size either way).
+            source: card.item.backdrop_path ? "image://art/title/" + (width * Screen.devicePixelRatio <= 300 ? "w300" : "w780") + card.item.backdrop_path : ""
         }
         // Fade under the name, so it reads on any picture.
         Rectangle {

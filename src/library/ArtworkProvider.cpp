@@ -7,6 +7,8 @@
 #include <QDir>
 #include <QFile>
 #include <QImageReader>
+#include <QPainter>
+#include <QPainterPath>
 #include <QBuffer>
 #include <QNetworkReply>
 #include <QRegularExpression>
@@ -68,9 +70,28 @@ void reportColor(const QString &channelId, const QString &file, const QImage &im
                               Qt::QueuedConnection);
 }
 
+// The picture cut to exactly `size` (cropped to fill, from the middle) with its corners rounded: a card's whole look in
+// one texture, so QML needs no mask and no offscreen passes per picture (RoundImage.qml).
+QImage rounded(const QImage &image, const QSize &size, int radius)
+{
+    if (image.isNull() || !size.isValid())
+        return image;
+    const QImage fill = image.size() == size ? image : image.scaled(size, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+    QImage out(size, QImage::Format_ARGB32_Premultiplied);
+    out.fill(Qt::transparent);
+    QPainter p(&out);
+    p.setRenderHint(QPainter::Antialiasing);
+    QPainterPath corners;
+    corners.addRoundedRect(QRectF(QPointF(0, 0), size), radius, radius);
+    p.setClipPath(corners);
+    p.drawImage(QPoint(0, 0), fill, QRect((fill.width() - size.width()) / 2, (fill.height() - size.height()) / 2, size.width(), size.height()));
+    return out;
+}
+
 // Decodes at the size QML asked for (sourceSize), so a 4K backdrop on a small card costs a small texture.
 // rasterOnly: a channel logo from any host, which only gets the plain picture formats, not every Qt image plugin.
-QImage decode(const QByteArray &bytes, const QSize &requested, bool rasterOnly)
+// radius >= 0: cropped to exactly the requested size and rounded (rounded() above).
+QImage decode(const QByteArray &bytes, const QSize &requested, bool rasterOnly, int radius = -1)
 {
     QBuffer buffer;
     buffer.setData(bytes);
@@ -81,6 +102,12 @@ QImage decode(const QByteArray &bytes, const QSize &requested, bool rasterOnly)
     const QSize full = reader.size();
     if (full.width() > MaxSide || full.height() > MaxSide)
         return {};
+    if (radius >= 0 && full.isValid() && requested.isValid()) {
+        const QSize cover = full.scaled(requested, Qt::KeepAspectRatioByExpanding);
+        if (cover.width() < full.width())
+            reader.setScaledSize(cover); // the decoder scales down for free; rounded() only crops then
+        return rounded(reader.read(), requested, radius);
+    }
     if (full.isValid() && requested.isValid() && (requested.width() < full.width() || requested.height() < full.height()))
         reader.setScaledSize(full.scaled(requested.width() > 0 ? requested.width() : full.width(),
                                          requested.height() > 0 ? requested.height() : full.height(),
@@ -103,8 +130,9 @@ QQuickImageResponse *ArtworkProvider::requestImageResponse(const QString &id, co
         return response;
     }
 
-    // The id becomes a file name: TMDB paths only (letters and digits), known kinds and sizes, never "..".
-    static const QRegularExpression valid(QStringLiteral("^(title|person|still)/(w[0-9]{2,4}|h[0-9]{2,4}|original)/([A-Za-z0-9]+\\.(jpg|png|svg))$"));
+    // The id becomes a file name: TMDB paths only (letters and digits), known kinds and sizes, never "..". A
+    // round<r>/ in front: cropped to the requested size, corners rounded by r pixels (RoundImage.qml).
+    static const QRegularExpression valid(QStringLiteral("^(?:round([0-9]{1,3})/)?(title|person|still)/(w[0-9]{2,4}|h[0-9]{2,4}|original)/([A-Za-z0-9]+\\.(jpg|png|svg))$"));
     const auto m = valid.match(id);
     if (!m.hasMatch()) {
         response->finish({}, QStringLiteral("bad artwork id"));
@@ -115,9 +143,10 @@ QQuickImageResponse *ArtworkProvider::requestImageResponse(const QString &id, co
         {QStringLiteral("person"), QStringLiteral("people")},
         {QStringLiteral("still"), QStringLiteral("stills")},
     };
-    fetch(response, AppHome::metadataDir() + QLatin1Char('/') + folders.value(m.captured(1)),
-          m.captured(2) + QLatin1Char('_') + m.captured(3),
-          QUrl(QStringLiteral("https://image.tmdb.org/t/p/%1/%2").arg(m.captured(2), m.captured(3))), requestedSize);
+    fetch(response, AppHome::metadataDir() + QLatin1Char('/') + folders.value(m.captured(2)),
+          m.captured(3) + QLatin1Char('_') + m.captured(4),
+          QUrl(QStringLiteral("https://image.tmdb.org/t/p/%1/%2").arg(m.captured(3), m.captured(4))), requestedSize, false,
+          m.captured(1).isEmpty() ? -1 : m.captured(1).toInt());
     return response;
 }
 
@@ -155,15 +184,15 @@ void ArtworkProvider::fetchLogo(QQuickImageResponse *response, const QString &ch
 
 // From <dir>/<name> if it's there, else downloaded from url and saved there (only if it's a real picture).
 void ArtworkProvider::fetch(QQuickImageResponse *r, const QString &dir, const QString &name, const QUrl &url, const QSize &requestedSize,
-                            bool quiet)
+                            bool quiet, int radius)
 {
     auto *response = static_cast<ArtResponse *>(r);
     response->onCancel = nullptr;
     const QString file = dir + QLatin1Char('/') + name;
-    QThreadPool::globalInstance()->start([this, response, file, dir, url, requestedSize, quiet, name] {
+    QThreadPool::globalInstance()->start([this, response, file, dir, url, requestedSize, quiet, name, radius] {
         QFile cached(file);
         if (cached.open(QIODevice::ReadOnly)) {
-            const QImage image = decode(cached.readAll(), requestedSize, quiet);
+            const QImage image = decode(cached.readAll(), requestedSize, quiet, radius);
             if (!image.isNull()) {
                 if (quiet)
                     reportColor(name, file, image);
@@ -176,14 +205,14 @@ void ArtworkProvider::fetch(QQuickImageResponse *r, const QString &dir, const QS
             return;
         }
         // Not on disk yet: download on the main thread (where m_net lives), then decode and save off it.
-        QMetaObject::invokeMethod(&m_net, [this, response, file, dir, url, requestedSize, quiet, name] {
+        QMetaObject::invokeMethod(&m_net, [this, response, file, dir, url, requestedSize, quiet, name, radius] {
             if (quiet && m_gone.contains(name)) { // a dead logo: a tile scrolled back into view doesn't ask again
                 response->finish({}, {});
                 return;
             }
             // Asked again (another size) while it downloads: waits for the same download.
             const bool started = m_inflight.contains(url);
-            m_inflight[url].append({response, requestedSize});
+            m_inflight[url].append({response, requestedSize, radius});
             response->onCancel = [this, response, url] {
                 QList<Waiter> &waiting = m_inflight[url];
                 waiting.removeIf([response](const Waiter &w) { return w.response == response; });
@@ -242,7 +271,7 @@ void ArtworkProvider::finishWaiting(const QUrl &url, const QByteArray &bytes, co
     QThreadPool::globalInstance()->start([waiting, bytes, ok, error, file, dir, quiet, name] {
         bool saved = false;
         for (const Waiter &w : waiting) {
-            const QImage image = ok ? decode(bytes, w.size, quiet) : QImage();
+            const QImage image = ok ? decode(bytes, w.size, quiet, w.radius) : QImage();
             if (!image.isNull() && !saved) { // only real pictures are kept
                 saved = true;
                 QDir().mkpath(dir);
