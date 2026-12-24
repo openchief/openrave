@@ -57,6 +57,10 @@ cmake -S . -B build -G Ninja -DOPENRAVE_ROOMS=ON -DOPENRAVE_LIBRARY=ON   # add -
 cmake --build build
 ```
 
+That build is optimised (Release unless you pass `-DCMAKE_BUILD_TYPE`) and runs `p2p/` and `resolver/` only from inside
+the app, so install it (`cmake --install build --prefix <folder>`) before using rooms or web videos. To run it straight
+from the build folder instead, add `-DOPENRAVE_RUN_FROM_SOURCE=ON` (on by default in Debug builds, such as `make test`'s).
+
 ### Build features
 
 Some parts of OpenRave are optional and **left out unless you name them**:

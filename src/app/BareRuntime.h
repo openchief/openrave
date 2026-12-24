@@ -31,11 +31,11 @@ inline QString scriptsDir(const QString &name)
         return env;
 #endif
     const QString bundled = appDir() + QLatin1Char('/') + name;
-#ifndef NDEBUG
+#ifdef OPENRAVE_SOURCE_DIR
     if (!QFileInfo::exists(bundled))
-        return QStringLiteral(OPENRAVE_SOURCE_DIR "/") + name; // dev builds run it from the source tree
+        return QStringLiteral(OPENRAVE_SOURCE_DIR "/") + name; // OPENRAVE_RUN_FROM_SOURCE builds: from the source tree
 #endif
-    return bundled; // release builds never run code from outside the app
+    return bundled; // other builds never run code from outside the app
 }
 
 // The native Bare binary: the app's one copy in bare/, else the one npm installed in the package (dev builds;
@@ -47,8 +47,8 @@ inline QString binary(const QString &dir)
         return env;
 #endif
     QStringList places{appDir() + QStringLiteral("/bare"), dir + QStringLiteral("/node_modules")};
-#ifndef NDEBUG
-    // Dev builds: an extension's folder has no runtime of its own; use the one npm put in the source tree.
+#ifdef OPENRAVE_SOURCE_DIR
+    // OPENRAVE_RUN_FROM_SOURCE builds: an extension's folder has no runtime of its own; use the one in the source tree.
     places << QStringLiteral(OPENRAVE_SOURCE_DIR "/p2p/node_modules") << QStringLiteral(OPENRAVE_SOURCE_DIR "/resolver/node_modules");
 #endif
     for (const QString &where : places) {

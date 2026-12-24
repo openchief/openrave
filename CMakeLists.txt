@@ -1,6 +1,12 @@
 cmake_minimum_required(VERSION 3.21)
 project(openrave VERSION 0.0.1 LANGUAGES CXX)
 
+# A plain `cmake -S . -B build` builds optimised; `make test` asks for Debug.
+get_property(multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+if(NOT multi_config AND NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Debug, Release, RelWithDebInfo or MinSizeRel" FORCE)
+endif()
+
 find_package(Qt6 6.8 REQUIRED COMPONENTS Quick Svg OpenGL Network)
 
 # libmpv plays the video inside the window (MpvPlayer). macOS: brew install mpv; Debian/Ubuntu: libmpv-dev.
@@ -112,8 +118,29 @@ target_include_directories(openrave PRIVATE ${MPV_INCLUDE_DIR})
 # The generated QML type registration includes P2PBridge.h by name.
 target_include_directories(openrave PRIVATE ${OPENRAVE_SRC_DIRS})
 
-# Where p2p/ and resolver/ live in the source tree (dev builds run them from there; BareRuntime.h).
-target_compile_definitions(openrave PRIVATE OPENRAVE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+# Run p2p/ and resolver/ from the source tree when the app has no copy of its own (BareRuntime.h), so a build works
+# without `cmake --install`. On for Debug builds; a build meant to be handed on keeps it off and installs.
+if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+    set(run_from_source_default ON)
+else()
+    set(run_from_source_default OFF)
+endif()
+option(OPENRAVE_RUN_FROM_SOURCE "Run the Bare packages from the source tree when the app has none (development)" ${run_from_source_default})
+if(OPENRAVE_RUN_FROM_SOURCE)
+    target_compile_definitions(openrave PRIVATE OPENRAVE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+endif()
+
+# Warnings, and the compilers' cheap guards against memory bugs being exploited.
+if(MSVC)
+    target_compile_options(openrave PRIVATE /W3 /guard:cf)
+    target_link_options(openrave PRIVATE /guard:cf)
+else()
+    target_compile_options(openrave PRIVATE -Wall -Wextra -fstack-protector-strong)
+    target_compile_definitions(openrave PRIVATE $<$<NOT:$<CONFIG:Debug>>:_FORTIFY_SOURCE=2> _GLIBCXX_ASSERTIONS)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_link_options(openrave PRIVATE -Wl,-z,relro,-z,now)
+    endif()
+endif()
 foreach(feature IN LISTS OPENRAVE_FEATURES)
     if(OPENRAVE_${feature})
         target_compile_definitions(openrave PRIVATE OPENRAVE_${feature})
@@ -171,6 +198,22 @@ if(NOT ANDROID AND (OPENRAVE_ROOMS OR OPENRAVE_WEB_VIDEO OR OPENRAVE_EXTENSIONS)
         PATTERN bare-runtime-* EXCLUDE)
     foreach(platform IN LISTS BARE_FOREIGN)
         list(APPEND BARE_EXCLUDES PATTERN ${platform} EXCLUDE)
+    endforeach()
+    # And what only development needs (the test runner and its helpers): npm marks those "dev" in the lock file.
+    foreach(package IN ITEMS p2p resolver)
+        if(EXISTS ${CMAKE_SOURCE_DIR}/${package}/package-lock.json)
+            file(READ ${CMAKE_SOURCE_DIR}/${package}/package-lock.json lock)
+            string(JSON count LENGTH "${lock}" packages)
+            math(EXPR last "${count} - 1")
+            foreach(i RANGE ${last})
+                string(JSON path MEMBER "${lock}" packages ${i})
+                string(JSON dev ERROR_VARIABLE no_dev GET "${lock}" packages "${path}" dev)
+                if(dev STREQUAL "ON" AND NOT path STREQUAL "")
+                    string(REGEX REPLACE "([][+.*()^$?|\\])" "\\\\\\1" escaped "${package}/${path}")
+                    list(APPEND BARE_EXCLUDES REGEX "/${escaped}$" EXCLUDE)
+                endif()
+            endforeach()
+        endif()
     endforeach()
     set(bare_packages)
     if(OPENRAVE_ROOMS)
@@ -241,6 +284,12 @@ if(NOT ANDROID AND NOT IOS)
     target_include_directories(favorites_test PRIVATE ${OPENRAVE_SRC_DIRS})
     target_link_libraries(favorites_test PRIVATE Qt6::Core)
     add_test(NAME favorites COMMAND favorites_test)
+
+    qt_add_executable(cachetrim_test tests/cachetrim_test.cpp)
+    set_target_properties(cachetrim_test PROPERTIES MACOSX_BUNDLE FALSE WIN32_EXECUTABLE FALSE)
+    target_include_directories(cachetrim_test PRIVATE ${OPENRAVE_SRC_DIRS})
+    target_link_libraries(cachetrim_test PRIVATE Qt6::Core)
+    add_test(NAME cachetrim COMMAND cachetrim_test)
 
     qt_add_executable(extensions_test tests/extensions_test.cpp)
     set_target_properties(extensions_test PROPERTIES MACOSX_BUNDLE FALSE WIN32_EXECUTABLE FALSE)

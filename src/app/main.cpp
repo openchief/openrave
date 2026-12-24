@@ -1,11 +1,13 @@
 #include "AppHome.h"
 #include "ArtworkProvider.h"
+#include "CacheTrim.h"
 #include "Features.h"
 #ifdef OPENRAVE_HOOKS
 #include "DevHooks.h"
 #endif
 
 #include <QDirIterator>
+#include <QThreadPool>
 #include <QFontDatabase>
 #include <QGuiApplication>
 #include <QIcon>
@@ -41,6 +43,7 @@ int main(int argc, char *argv[])
     // Everything we save lives in ~/.openrave (or $OPENRAVE_HOME): settings, favourites, caches.
     if (!AppHome::ensure())
         qWarning("could not create %s; settings won't be saved", qPrintable(AppHome::path()));
+    QThreadPool::globalInstance()->start([home = AppHome::path()] { CacheTrim::run(home); }); // old cache files go
 
     QQmlApplicationEngine engine;
     if (BuildFeatures::Library)
