@@ -677,15 +677,17 @@ void MpvPlayer::openStream(const QByteArray &video, const QByteArray &audio, dou
     mpv_node optionValues[11]{};
     char *optionKeys[11]{};
     int count = 0;
-    // Live TV: a cushion and a minute to go back into. Play starts, and restarts after a stall, only with 10 s read
-    // ahead, so it runs 10 s behind the edge and rides out a slow host. What has played stays in a seekable cache for
-    // a minute's rewind (192 MiB covers it up to about 25 Mbit/s). force-seekable: a plain TS stream says it can't seek,
-    // but within the cache it can.
+    // Live TV: a minute to go back into, and with the cushion setting on, 10 s ahead. What has played stays in a
+    // seekable cache for a minute's rewind (192 MiB covers it up to about 25 Mbit/s); force-seekable: a plain TS stream
+    // says it can't seek, but within the cache it can. The cushion: play starts, and restarts after a stall, only with
+    // 10 s read ahead, so it runs 10 s behind the edge and rides out a slow host.
     static char liveOptions[][2][24] = {{"cache", "yes"}, {"demuxer-seekable-cache", "yes"}, {"force-seekable", "yes"},
                                          {"demuxer-max-back-bytes", "192MiB"}, {"cache-pause-initial", "yes"},
                                          {"cache-pause-wait", "10"}};
     if (m_live) {
         for (auto &[key, value] : liveOptions) {
+            if (!m_liveCushion && QByteArray(key).startsWith("cache-pause"))
+                continue;
             optionKeys[count] = key;
             optionValues[count].format = MPV_FORMAT_STRING;
             optionValues[count++].u.string = value;

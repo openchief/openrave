@@ -49,6 +49,9 @@ class MpvPlayer : public QQuickFramebufferObject
     // Settings: web videos at all. Off (the default), loadVideo refuses, so nothing reaches the video site whatever
     // asked for it (a pasted link, a room, a trailer).
     Q_PROPERTY(bool webVideo MEMBER m_webVideo)
+    // Settings: live TV plays 10 s behind the edge, with that much read ahead, so a slow stream doesn't freeze the
+    // picture (at the cost of starting a little later). Off: right at the edge, as streams usually are. Next open.
+    Q_PROPERTY(bool liveCushion MEMBER m_liveCushion)
     // Run the turned-on extensions' mpv scripts (Extensions.h), loaded as each video opens: the main player only.
     Q_PROPERTY(bool extensions MEMBER m_extensions)
     // Include those that control playback. Off while we're a room member without control (PlayerView); mpv can't
@@ -199,6 +202,7 @@ private:
     bool m_fromCache = false; // this video's streams came from the resolver's kept results
     bool m_extensions = false;
     bool m_webVideo = false;
+    bool m_liveCushion = false;
     bool m_playbackExtensions = true;
     QSet<QString> m_loadedScripts; // mpv keeps every script it loaded for the player's life
     bool m_cacheWhole = false;

@@ -72,8 +72,8 @@ What you leave out isn't in the app at all.
 - The streams on screen are checked as you browse, and only working channels are shown unless you turn on **Show all
   channels**. Checking a stream, like watching it, shows your IP address to the broadcaster's server. A channel opens on its highest-quality working stream; the **Stream** menu in the control bar (or
   <kbd>I</kbd> / right-click on a tile) switches between its others.
-- Live TV plays about 10 seconds behind the broadcast, with those seconds already downloaded, so a slow stream doesn't
-  freeze the picture. The last minute is kept: go back 10 seconds at a time (<kbd>←</kbd>, the buttons) or along the
+- With **Live TV cushion** on (Settings → Playback; off by default), live TV plays about 10 seconds behind the
+  broadcast, with those seconds already downloaded, so a slow stream doesn't freeze the picture. The last minute is kept: go back 10 seconds at a time (<kbd>←</kbd>, the buttons) or along the
   minute bar, and pause and carry on from where you left it. The **LIVE** mark shows how far behind you are and jumps
   back when clicked. In a room, rewinding is yours alone.
 - In a room, picking a channel tunes everyone in to it.

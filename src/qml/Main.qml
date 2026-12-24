@@ -112,6 +112,7 @@ ApplicationWindow {
             window.backgroundTrailers = window.setting("backgroundTrailers", true)
             window.webVideo = Features.webVideo && window.setting("webVideo", false) // the saved choice stays for a build with it
             window.hooksAllowed = window.setting("hooks", true)
+            window.liveCushion = window.setting("liveCushion", false)
         }
     }
     // On/off settings, kept outside Settings' own properties: its ini file holds them as the text "true"/"false",
@@ -130,6 +131,8 @@ ApplicationWindow {
     // Only Settings changes it; no hook can.
     property bool hooksAllowed: true
     onHooksAllowedChanged: settings.setValue("hooks", hooksAllowed)
+    property bool liveCushion: false // live TV 10 s behind the edge, for streams that stall; off until turned on
+    onLiveCushionChanged: settings.setValue("liveCushion", liveCushion)
     Binding { target: TmdbClient; property: "token"; value: settings.tmdbKey }
 
     color: Theme.page
@@ -242,6 +245,8 @@ ApplicationWindow {
                     onHooksAllowedToggled: (on) => window.hooksAllowed = on
                     webVideo: window.webVideo
                     onWebVideoToggled: (on) => window.webVideo = on
+                    liveCushion: window.liveCushion
+                    onLiveCushionToggled: (on) => window.liveCushion = on
                     onClosed: window.showSettings = false
                 }
 
@@ -270,6 +275,7 @@ ApplicationWindow {
                         shown: window.playerMode !== "hidden"
                         bridge: p2p
                         webVideo: window.webVideo
+                        liveCushion: window.liveCushion
                         fullscreen: window.fullscreen
                         roomOpen: window.roomOpen
                         onToggleFullscreen: window.fullscreen = !window.fullscreen

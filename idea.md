@@ -502,8 +502,9 @@ A library section of free-to-air channels, played by libmpv like anything else. 
   (`IptvCatalog::bestStream`). The player's **Stream** menu switches between the rest.
 
 ### Live playback
-- A 10 s cushion: live opens with mpv's cache and `cache-pause-wait=10`, so play starts, and restarts after a stall,
-  with 10 s read ahead. It runs that far behind the edge, and a slow host is ridden out instead of freezing.
+- A 10 s cushion, opt-in (Settings → Playback, `liveCushion` in config.ini; `MpvPlayer.liveCushion`): live opens with
+  `cache-pause-initial` and `cache-pause-wait=10`, so play starts, and restarts after a stall, with 10 s read ahead. It
+  runs that far behind the edge, and a slow host is ridden out instead of freezing. Off, it plays at the edge.
 - A minute's rewind: what has played stays in a seekable cache (`demuxer-max-back-bytes` 192 MiB, `force-seekable` for
   plain TS). `MpvPlayer.liveBack` is how far back the cache reaches (at most 60 s), `liveAhead` what's read ahead.
   ← and the skip buttons move 10 s within it, a bar shows the last minute, and in all playback never falls more than a

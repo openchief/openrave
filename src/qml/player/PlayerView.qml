@@ -10,6 +10,7 @@ FocusScope {
     id: view
     required property P2PBridge bridge
     property bool webVideo: false // Settings: video links (and the host's web videos) at all
+    property bool liveCushion: false // Settings: live TV 10 s behind the edge (MpvPlayer.liveCushion)
     property bool fullscreen: false
     property bool roomOpen: false
     property bool shown: true // false while the window hides the player (it stays loaded, at opacity 0)
@@ -182,6 +183,7 @@ FocusScope {
         anchors.fill: parent // always visible: mpv needs our renderer to exist before a file opens
         extensions: Features.extensions
         webVideo: view.webVideo
+        liveCushion: view.liveCushion
         // Extensions that seek or pause would fight the room's clock: not for a member without control.
         playbackExtensions: view.bridge.state !== "inRoom" || sync.canControl || view.bridge.freePlay
         Component.onCompleted: if (Features.extensions) Extensions.player = player // for UI extensions
