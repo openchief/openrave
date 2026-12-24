@@ -215,9 +215,10 @@ def npm_ci(package):
             locked = json.load(f).get("packages", {})
         with open(os.path.join(folder, "node_modules", ".package-lock.json")) as f:
             installed = json.load(f).get("packages", {})
+        up_to_date = current(locked, installed)
     except (OSError, ValueError):
-        locked, installed = {"?": {}}, {}  # not installed yet, or unreadable: install
-    if current(locked, installed):
+        up_to_date = False  # not installed yet, or unreadable: install
+    if up_to_date:
         print("  ok      %s/ Bare packages" % package)
         return True
     print("  installing %s/ Bare packages (npm ci --prefix %s)..." % (package, package), flush=True)

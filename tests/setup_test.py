@@ -1,10 +1,13 @@
 """Checks the build's requirement rules (scripts/setup.py): what each feature needs, what each system can install, and
 when the Bare packages count as installed. Nothing here runs a package manager. Run by ctest, or directly."""
 import os
+import subprocess
 import sys
+import tempfile
 
 sys.dont_write_bytecode = True  # no __pycache__ in the source tree
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts"))
+import setup  # noqa: E402
 from setup import bare_packages, current, install_plan, needed, version  # noqa: E402
 
 # What a build needs: Node.js only for the features that run on Bare.
@@ -40,4 +43,13 @@ locked = {"": {}, "node_modules/a": {"version": "1.0.0"},
 assert current(locked, {"node_modules/a": {"version": "1.0.0"}})
 assert not current(locked, {"node_modules/a": {"version": "0.9.0"}})  # an older install
 assert not current(locked, {})  # nothing installed
+
+# A fresh clone has a lock file but no node_modules: that must install, not count as current.
+with tempfile.TemporaryDirectory() as root:
+    os.mkdir(os.path.join(root, "p2p"))
+    with open(os.path.join(root, "p2p", "package-lock.json"), "w") as f:
+        f.write('{"packages": {"": {}, "node_modules/a": {"version": "1.0.0"}}}')
+    ran = []
+    setup.ROOT, setup.subprocess.run = root, lambda cmd, **_: ran.append(cmd) or subprocess.CompletedProcess(cmd, 0)
+    assert setup.npm_ci("p2p") and ran and ran[0][:2] == ["npm", "ci"]
 print("setup: ok")
