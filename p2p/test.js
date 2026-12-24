@@ -39,7 +39,7 @@ function sidecar (name, seed = b4a.toString(crypto.randomBytes(32), 'hex')) {
   }
 }
 
-const timer = setTimeout(() => { console.error('FAIL: timed out'); process.exit(1) }, 480000) // the whole run over the real DHT takes about 5 min
+const timer = setTimeout(() => { console.error('FAIL: timed out'); process.exit(1) }, 600000) // the whole run over the real DHT takes about 8 min
 const assert = (ok, what) => { if (!ok) throw new Error(what) }
 const throws = (fn) => { try { fn(); return false } catch { return true } }
 const count = (side, type) => side.events.filter((m) => m.type === type).length
