@@ -4,6 +4,7 @@
 #include "Extensions.h"
 #include "IptvClient.h"
 #include "Features.h"
+#include "RecordingTrim.h"
 #include "VideoLink.h"
 
 #include <QDateTime>
@@ -309,6 +310,7 @@ MpvPlayer::MpvPlayer(QQuickItem *parent)
 
 MpvPlayer::~MpvPlayer()
 {
+    m_trimming.waitForDone(); // a recording being trimmed is replaced whole, not left half-written
     QObject::disconnect(m_swapped);
     // From here on mpv's threads can't post to us. Calls already queued go with this object (Qt drops them).
     QMutexLocker guard(&m_link->lock);
@@ -801,33 +803,54 @@ void MpvPlayer::stopRecording()
         return;
     const QString file = std::exchange(m_recordingFile, {});
     const double since = std::exchange(m_recordingSince, 0);
-    // Synchronously, so the file is closed and complete before anyone is told it's saved.
+    // mpv finishes and closes the file on its demuxer thread a moment later: the trim below waits for that.
     mpv_set_property_string(m_mpv.get(), "stream-record", "");
     if (const int captions = std::exchange(m_captionsOffForRecording, 0); captions > 0 && m_loaded)
         setString("sid", QByteArray::number(captions)); // as they were before recording (startRecording)
-    // Under 4 KB is a file with no picture or sound in it (an empty .mkv is about 400 bytes): nothing was recorded, so
-    // don't keep it or call it saved.
-    const bool saved = QFileInfo(file).size() >= 4096;
     emit recordingChanged();
-    if (!saved) {
-        QFile::remove(file);
-        return emit recordingSaved(QString());
-    }
-    // Beside it, for Available (Recordings): a note of what it was, and the picture as it stops. The picture is taken
-    // asynchronously: a blocking screenshot waits on the render thread, which can be waiting on this one. The
-    // recording counts as saved once mpv answers (MPV_EVENT_COMMAND_REPLY), so the picture is there when it's listed.
-    {
-        QSaveFile note(file + QStringLiteral(".json"));
-        const QJsonObject o{{"title", m_fileName}, {"source", m_openKind.isEmpty() ? QStringLiteral("file") : m_openKind},
-                            {"started", since}, {"duration", (double(QDateTime::currentMSecsSinceEpoch()) - since) / 1000}};
-        if (note.open(QIODevice::WriteOnly) && note.write(QJsonDocument(o).toJson(QJsonDocument::Compact)) > 0)
-            note.commit();
-    }
+    // Beside it, for Available (Recordings): the picture as it stops, and a note of what it was. The picture is taken
+    // asynchronously: a blocking screenshot waits on the render thread, which can be waiting on this one. Meanwhile
+    // the recording is cut to start at its first keyframe (RecordingTrim). It counts as saved once both are done
+    // (savedPart), so it's listed whole, with its picture.
+    Saving &saving = m_saving[file];
+    saving.waiting = 2;
+    saving.note = {{"title", m_fileName}, {"source", m_openKind.isEmpty() ? QStringLiteral("file") : m_openKind},
+                   {"started", since}, {"duration", (double(QDateTime::currentMSecsSinceEpoch()) - since) / 1000}};
     m_savedRecording = file;
     const QByteArray picture = (file + QStringLiteral(".jpg")).toUtf8();
     const char *shot[] = {"screenshot-to-file", picture.constData(), "video", nullptr};
     if (mpv_command_async(m_mpv.get(), RecordingPicture, shot) < 0)
-        emit recordingSaved(std::exchange(m_savedRecording, {})); // no picture, but saved all the same
+        savedPart(std::exchange(m_savedRecording, {})); // no picture, but saved all the same
+    m_trimming.start([this, file] {
+        RecordingTrim::waitUntilWritten(file);
+        // Under 4 KB is a file with no picture or sound in it (an empty .mkv is about 400 bytes): nothing was recorded.
+        const double length = QFileInfo(file).size() < 4096 ? RecordingTrim::NoPicture : RecordingTrim::toFirstKeyframe(file);
+        QMetaObject::invokeMethod(this, [this, file, length] {
+            m_saving[file].length = length;
+            savedPart(file);
+        }, Qt::QueuedConnection);
+    });
+}
+
+void MpvPlayer::savedPart(const QString &file)
+{
+    const auto it = m_saving.find(file);
+    if (it == m_saving.end() || --it->waiting > 0)
+        return;
+    const Saving saving = *it;
+    m_saving.erase(it);
+    if (saving.length == RecordingTrim::NoPicture) { // empty, or not one keyframe: nothing in it could be shown
+        QFile::remove(file);
+        QFile::remove(file + QStringLiteral(".jpg"));
+        return emit recordingSaved(QString());
+    }
+    QJsonObject o = saving.note;
+    if (saving.length > 0) // what's in the file; else the time it was recording stands
+        o["duration"] = std::round(saving.length * 1000) / 1000;
+    QSaveFile note(file + QStringLiteral(".json"));
+    if (note.open(QIODevice::WriteOnly) && note.write(QJsonDocument(o).toJson(QJsonDocument::Compact)) > 0)
+        note.commit();
+    emit recordingSaved(file);
 }
 
 void MpvPlayer::stopResolving()
@@ -1144,8 +1167,8 @@ void MpvPlayer::onEvents()
             break;
         }
         case MPV_EVENT_COMMAND_REPLY:
-            if (e->reply_userdata == RecordingPicture && !m_savedRecording.isEmpty()) // taken or not: the recording is saved
-                emit recordingSaved(std::exchange(m_savedRecording, {}));
+            if (e->reply_userdata == RecordingPicture && !m_savedRecording.isEmpty()) // taken or not: that part is done
+                savedPart(std::exchange(m_savedRecording, {}));
             break;
         case MPV_EVENT_LOG_MESSAGE: {
             auto *m = static_cast<mpv_event_log_message *>(e->data);

@@ -17,6 +17,7 @@ and extensions are [build features](#build-features) you choose.
 |---|---|---|
 | **Qt** | 6.8 or newer, with Qt Quick, Qt Quick Controls, Qt SVG and Qt Network | the app and its interface |
 | **libmpv** | any recent mpv | playing video inside the window |
+| **FFmpeg's libraries** (libavformat, libavcodec, libavutil) with headers | the ones libmpv uses | cutting a recording to start at a keyframe (macOS: come with mpv) |
 | **CMake** | 3.21 or newer | configuring the build |
 | **Ninja** | any | building |
 | **A C++17 compiler** | Clang, GCC or MSVC | |
@@ -169,16 +170,16 @@ newer (`qmake6 --version` or your package manager); if not, use the Qt online in
 **Debian / Ubuntu** (Ubuntu 25.04+ and Debian 13+ ship Qt 6.8):
 
 ```sh
-sudo apt install build-essential cmake ninja-build nodejs npm libmpv-dev \
+sudo apt install build-essential cmake ninja-build nodejs npm libmpv-dev libavformat-dev \
     qt6-base-dev qt6-declarative-dev qt6-svg-dev \
     qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-layouts \
     qml6-module-qtquick-dialogs qml6-module-qtquick-window qml6-module-qtcore qml6-module-qtqml-workerscript
 ```
 
-**Fedora** (libmpv's headers come from [RPM Fusion](https://rpmfusion.org)):
+**Fedora** (libmpv's and FFmpeg's headers come from [RPM Fusion](https://rpmfusion.org)):
 
 ```sh
-sudo dnf install gcc-c++ cmake ninja-build nodejs npm mpv-devel \
+sudo dnf install gcc-c++ cmake ninja-build nodejs npm mpv-devel ffmpeg-devel \
     qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtsvg-devel
 ```
 
@@ -240,6 +241,9 @@ You'll need:
   [mpv-winbuild](https://github.com/shinchiro/mpv-winbuild-cmake/releases) project) gives you `include/mpv/`,
   `libmpv-2.dll` and either `mpv.lib` or a `mpv.def`. With only the `.def`, make the import library in the developer
   shell: `lib /def:mpv.def /machine:x64 /out:mpv.lib`.
+- **FFmpeg** for Windows: a *shared* build with headers (for example `ffmpeg-...-win64-gpl-shared` from
+  [FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds/releases)), for `include\libavformat\` and the import
+  libraries `avformat.lib`, `avcodec.lib` and `avutil.lib`. libmpv-2.dll has its own FFmpeg inside, with no headers.
 
 In a **x64 Native Tools Command Prompt for VS 2022**:
 
@@ -248,11 +252,12 @@ npm ci --prefix p2p
 npm ci --prefix resolver
 cmake -S . -B build -G Ninja -DCMAKE_PREFIX_PATH=C:\Qt\6.8.3\msvc2022_64 ^
       -DMPV_INCLUDE_DIR=C:\mpv-dev\include -DMPV_LIBRARY=C:\mpv-dev\mpv.lib ^
+      -DCMAKE_LIBRARY_PATH=C:\ffmpeg\lib -DCMAKE_INCLUDE_PATH=C:\ffmpeg\include ^
       -DOPENRAVE_ROOMS=ON -DOPENRAVE_WEB_VIDEO=ON -DOPENRAVE_LIBRARY=ON
 cmake --build build
 ```
 
-Copy `libmpv-2.dll` next to `build\openrave.exe`, then make Qt's own files available once with
+Copy `libmpv-2.dll` and the FFmpeg build's `bin\*.dll` next to `build\openrave.exe`, then make Qt's own files available once with
 `C:\Qt\6.8.3\msvc2022_64\bin\windeployqt.exe --qmldir src\qml build\openrave.exe`, and run `build\openrave.exe`.
 
 `make build` (which makes a `.zip` in `dist\`) needs `make` and a Unix-style shell, so run it from Git Bash or MSYS2

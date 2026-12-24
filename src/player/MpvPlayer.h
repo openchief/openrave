@@ -6,6 +6,8 @@
 #include <QSet>
 #include <QUrl>
 #include <QJsonObject>
+#include <QHash>
+#include <QThreadPool>
 #include <QTimer>
 #include <QtQml/qqmlregistration.h>
 #include <memory>
@@ -229,7 +231,11 @@ private:
     QString m_recordingFile; // being written, while recording
     double m_recordingSince = 0;
     int m_captionsOffForRecording = 0; // the caption track turned off while recording, to turn back on after; 0 if none
-    QString m_savedRecording; // stopped, its picture being taken: recordingSaved comes with mpv's answer
+    QString m_savedRecording; // stopped, its picture being taken (mpv answers with RecordingPicture)
+    struct Saving { int waiting = 0; double length = 0; QJsonObject note; };
+    QHash<QString, Saving> m_saving; // stopped recordings waiting on their picture and trim: recordingSaved after both
+    QThreadPool m_trimming; // trims stopped recordings (RecordingTrim) off the UI thread; waited for when the player goes
+    void savedPart(const QString &file);
     QString m_channelId, m_pendingChannel;
     int m_channelStream = 0, m_pendingStream = 0;
     QMetaObject::Connection m_waitForChannels; // loadChannel before the channel list is in

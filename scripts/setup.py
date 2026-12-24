@@ -31,9 +31,9 @@ PACKAGES = {
             "qt": ["qt6-base-dev", "qt6-declarative-dev", "qt6-svg-dev", "qml6-module-qtquick", "qml6-module-qtquick-controls",
                    "qml6-module-qtquick-layouts", "qml6-module-qtquick-dialogs", "qml6-module-qtquick-window",
                    "qml6-module-qtcore", "qml6-module-qtqml-workerscript"],
-            "mpv": ["libmpv-dev"], "node": ["nodejs", "npm"]},
+            "mpv": ["libmpv-dev", "libavformat-dev"], "node": ["nodejs", "npm"]},
     "dnf": {"compiler": ["gcc-c++"], "cmake": ["cmake"], "ninja": ["ninja-build"],
-            "qt": ["qt6-qtbase-devel", "qt6-qtdeclarative-devel", "qt6-qtsvg-devel"], "mpv": ["mpv-devel"],
+            "qt": ["qt6-qtbase-devel", "qt6-qtdeclarative-devel", "qt6-qtsvg-devel"], "mpv": ["mpv-devel", "ffmpeg-devel"],
             "node": ["nodejs", "npm"]},
     "pacman": {"compiler": ["base-devel"], "cmake": ["cmake"], "ninja": ["ninja"],
                "qt": ["qt6-base", "qt6-declarative", "qt6-svg"], "mpv": ["mpv"], "node": ["nodejs", "npm"]},
@@ -41,7 +41,7 @@ PACKAGES = {
 INSTALL = {"brew": ["brew", "install"], "apt": ["sudo", "apt", "install"], "dnf": ["sudo", "dnf", "install"],
            "pacman": ["sudo", "pacman", "-S", "--needed"]}
 LABELS = {"compiler": "a C++17 compiler", "cmake": "CMake 3.21+", "ninja": "Ninja", "qt": "Qt 6.8+ (Quick, Controls, SVG, Network)",
-          "mpv": "libmpv", "node": "Node.js and npm"}
+          "mpv": "libmpv and FFmpeg's libraries", "node": "Node.js and npm"}
 
 
 def needed(features):
@@ -159,9 +159,15 @@ def check(need, os_name):
         prefixes = ["/opt/homebrew", "/usr/local", "/usr"] + [p for p in os.environ.get("CMAKE_PREFIX_PATH", "").split(os.pathsep) if p]
         if shutil.which("brew"):
             prefixes.append(run(["brew", "--prefix", "mpv"]))
-        hit = any(os.path.isfile(os.path.join(p, "include", "mpv", "render_gl.h")) for p in prefixes if p) \
-            or bool(glob.glob("/usr/include/*/mpv/render_gl.h"))
-        return hit, "libmpv" if hit else "no libmpv (mpv/render_gl.h)"
+        def found(header):
+            return any(os.path.isfile(os.path.join(p, "include", header)) for p in prefixes if p) \
+                or bool(glob.glob("/usr/include/*/" + header))
+        if not found("mpv/render_gl.h"):
+            return False, "no libmpv (mpv/render_gl.h)"
+        # FFmpeg's, which libmpv is built on: recordings are cut to start at a keyframe (RecordingTrim)
+        if not found("libavformat/avformat.h"):
+            return False, "no FFmpeg headers (libavformat/avformat.h)"
+        return True, "libmpv"
     if need == "node":
         ok = shutil.which("node") is not None and shutil.which("npm") is not None
         return ok, ("Node.js %s" % run(["node", "--version"])) if ok else "no Node.js and npm"
@@ -175,7 +181,7 @@ def advice(need, os_name, manager, detail):
                 "cmake": "CMake comes with Visual Studio's C++ workload: run make from its developer prompt.",
                 "ninja": "Ninja comes with Visual Studio's C++ workload: run make from its developer prompt.",
                 "qt": "Install Qt 6.8+ for MSVC 2022 64-bit with the Qt online installer (qt.io/download), then set CMAKE_PREFIX_PATH to it, e.g. C:\\Qt\\6.8.3\\msvc2022_64.",
-                "mpv": "Get a mpv-dev build (e.g. github.com/shinchiro/mpv-winbuild-cmake/releases); see docs/build.md, Windows.",
+                "mpv": "Get a mpv-dev build (e.g. github.com/shinchiro/mpv-winbuild-cmake/releases) and an FFmpeg shared build with its headers; see docs/build.md, Windows.",
                 "node": "Install Node.js LTS from nodejs.org."}[need]
     if need == "compiler" and os_name == "darwin":
         return "run: xcode-select --install   (Apple's installer opens; finish it, then run make again)"

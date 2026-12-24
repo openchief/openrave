@@ -12,6 +12,13 @@ find_package(Qt6 6.8 REQUIRED COMPONENTS Quick Svg OpenGL Network)
 # libmpv plays the video inside the window (MpvPlayer). macOS: brew install mpv; Debian/Ubuntu: libmpv-dev.
 find_path(MPV_INCLUDE_DIR mpv/render_gl.h REQUIRED)
 find_library(MPV_LIBRARY NAMES mpv libmpv REQUIRED)
+# FFmpeg's libraries, the ones libmpv is built on: a stopped recording is cut to start at a keyframe (RecordingTrim).
+# macOS: comes with mpv; Debian/Ubuntu: libavformat-dev.
+find_path(AVFORMAT_INCLUDE_DIR libavformat/avformat.h REQUIRED)
+find_library(AVFORMAT_LIBRARY NAMES avformat REQUIRED)
+find_library(AVCODEC_LIBRARY NAMES avcodec REQUIRED)
+find_library(AVUTIL_LIBRARY NAMES avutil REQUIRED)
+set(AV_LIBRARIES ${AVFORMAT_LIBRARY} ${AVCODEC_LIBRARY} ${AVUTIL_LIBRARY})
 qt_standard_project_setup(REQUIRES 6.8)
 
 # Build features (Features.h), off unless asked for: make build FEATURES="rooms web-video ...", or -D... here.
@@ -74,7 +81,7 @@ qt_add_qml_module(openrave
         src/qml/iptv/ChannelTile.qml
         src/qml/iptv/StreamPicker.qml
     SOURCES src/app/Features.h src/room/P2PBridge.h src/room/P2PBridge.cpp src/app/AppHome.h src/room/NodeKey.h src/app/BareRuntime.h src/player/VideoLink.h
-        src/player/MpvPlayer.h src/player/MpvPlayer.cpp src/room/SyncController.h src/room/SyncController.cpp src/room/Drift.h src/app/DevHooks.h
+        src/player/MpvPlayer.h src/player/MpvPlayer.cpp src/player/RecordingTrim.h src/player/RecordingTrim.cpp src/room/SyncController.h src/room/SyncController.cpp src/room/Drift.h src/app/DevHooks.h
         src/library/TmdbClient.h src/library/TmdbClient.cpp src/library/ArtworkProvider.h src/library/ArtworkProvider.cpp
         src/library/IptvData.h src/library/IptvClient.h src/library/IptvClient.cpp
         src/library/FavoritesData.h src/library/Favorites.h src/library/Favorites.cpp
@@ -117,8 +124,8 @@ set_target_properties(openrave PROPERTIES
 )
 
 # Svg: the QML icons are SVG; linking it also makes the deploy tools ship the SVG image plugin.
-target_link_libraries(openrave PRIVATE Qt6::Quick Qt6::Svg Qt6::OpenGL Qt6::Network ${MPV_LIBRARY})
-target_include_directories(openrave PRIVATE ${MPV_INCLUDE_DIR})
+target_link_libraries(openrave PRIVATE Qt6::Quick Qt6::Svg Qt6::OpenGL Qt6::Network ${MPV_LIBRARY} ${AV_LIBRARIES})
+target_include_directories(openrave PRIVATE ${MPV_INCLUDE_DIR} ${AVFORMAT_INCLUDE_DIR})
 
 # The generated QML type registration includes P2PBridge.h by name.
 target_include_directories(openrave PRIVATE ${OPENRAVE_SRC_DIRS})
@@ -302,6 +309,12 @@ if(NOT ANDROID AND NOT IOS)
     target_compile_definitions(recordings_test PRIVATE OPENRAVE_AVAILABLE) # the section that lists them
     target_link_libraries(recordings_test PRIVATE Qt6::Core Qt6::Qml)
     add_test(NAME recordings COMMAND recordings_test)
+
+    qt_add_executable(recordingtrim_test tests/recordingtrim_test.cpp src/player/RecordingTrim.cpp)
+    set_target_properties(recordingtrim_test PROPERTIES MACOSX_BUNDLE FALSE WIN32_EXECUTABLE FALSE)
+    target_include_directories(recordingtrim_test PRIVATE ${OPENRAVE_SRC_DIRS} ${AVFORMAT_INCLUDE_DIR})
+    target_link_libraries(recordingtrim_test PRIVATE Qt6::Core ${AV_LIBRARIES})
+    add_test(NAME recordingtrim COMMAND recordingtrim_test)
 
     qt_add_executable(extensions_test tests/extensions_test.cpp)
     set_target_properties(extensions_test PROPERTIES MACOSX_BUNDLE FALSE WIN32_EXECUTABLE FALSE)
