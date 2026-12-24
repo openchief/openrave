@@ -13,6 +13,7 @@ ListView {
     property string error: ""
     // A row has shown up. Until then the footer would sit right under the hero.
     property bool rowShown: false
+    property var heroItems: [] // the hero's titles (the header's ids can't be reached from here: it's a Component)
     readonly property bool hasHero: true // the header stays see-through over it
     signal open(string mediaType, int tmdbId)
 
@@ -27,17 +28,23 @@ ListView {
 
     Component.onCompleted: TmdbClient.get(hero.path, hero.query ?? {}, 24, (data, error) => {
         if (!data || !data.results) { page.error = error; return }
-        heroView.items = data.results
+        page.heroItems = data.results
             .map((r) => Object.assign({ media_type: page.hero.mediaType }, r))
             .filter((r) => r.backdrop_path && (r.media_type === "movie" || r.media_type === "tv"))
             .slice(0, 6)
     })
 
+    // The hero arrives after the list is laid out, and a ListView keeps its first row in place when the header grows:
+    // until someone scrolls, stay at the very top instead.
+    property bool scrolled: false
+    onMovementStarted: scrolled = true
     header: ColumnLayout {
         width: page.width
         spacing: 0
+        onHeightChanged: if (!page.scrolled) page.positionViewAtBeginning()
         HeroCarousel {
             id: heroView
+            items: page.heroItems
             Layout.fillWidth: true
             Layout.preferredHeight: Math.max(460, Math.min(page.height * 0.82, page.width * 0.56))
             Layout.bottomMargin: page.spacing

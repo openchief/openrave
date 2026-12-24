@@ -15,6 +15,9 @@
 #include <QSaveFile>
 #include <QThreadPool>
 
+#include <QMutex>
+#include <QPointer>
+
 #include <atomic>
 
 namespace {
@@ -27,12 +30,22 @@ class ArtResponse : public QQuickImageResponse
 public:
     QQuickTextureFactory *textureFactory() const override { return QQuickTextureFactory::textureFactoryForImage(m_image); }
     QString errorString() const override { return m_error; }
-    // The engine no longer wants it (a tile scrolled away): only acted on while the download is still pending.
-    // Main thread, like the code that sets onCancel.
+    // The engine no longer wants it (a tile scrolled away). Qt calls this on its image thread: the hook only posts to
+    // the main thread, which acts if the response is still waiting there (it may have been answered meanwhile).
     void cancel() override
     {
-        if (onCancel)
-            std::exchange(onCancel, nullptr)();
+        std::function<void()> hook;
+        {
+            QMutexLocker guard(&m_hookLock);
+            hook = std::exchange(m_onCancel, nullptr);
+        }
+        if (hook)
+            hook();
+    }
+    void setOnCancel(std::function<void()> hook)
+    {
+        QMutexLocker guard(&m_hookLock);
+        m_onCancel = std::move(hook);
     }
 
     // Exactly once per response: Qt deletes it only after finished, even when the image is no longer wanted.
@@ -45,9 +58,9 @@ public:
         emit finished();
     }
 
-    std::function<void()> onCancel;
-
 private:
+    QMutex m_hookLock; // cancel() comes from another thread than the code that sets the hook
+    std::function<void()> m_onCancel;
     QImage m_image;
     QString m_error;
     std::atomic<bool> m_finished = false;
@@ -172,10 +185,14 @@ void ArtworkProvider::fetchLogo(QQuickImageResponse *response, const QString &ch
             wait->deleteLater();
             fetchLogo(response, channel, requestedSize);
         });
-        static_cast<ArtResponse *>(response)->onCancel = [wait, response] {
-            delete wait;
-            static_cast<ArtResponse *>(response)->finish({}, {});
-        };
+        static_cast<ArtResponse *>(response)->setOnCancel([this, wait = QPointer<QObject>(wait), response] {
+            QMetaObject::invokeMethod(&m_net, [wait, response] {
+                if (!wait)
+                    return; // the catalogue came first: the logo is on its way, and answers the response itself
+                delete wait;
+                static_cast<ArtResponse *>(response)->finish({}, {});
+            }, Qt::QueuedConnection);
+        });
         iptv->load(); // does nothing if it's already loading
         return;
     }
@@ -187,7 +204,7 @@ void ArtworkProvider::fetch(QQuickImageResponse *r, const QString &dir, const QS
                             bool quiet, int radius)
 {
     auto *response = static_cast<ArtResponse *>(r);
-    response->onCancel = nullptr;
+    response->setOnCancel(nullptr);
     const QString file = dir + QLatin1Char('/') + name;
     QThreadPool::globalInstance()->start([this, response, file, dir, url, requestedSize, quiet, name, radius] {
         QFile cached(file);
@@ -213,13 +230,17 @@ void ArtworkProvider::fetch(QQuickImageResponse *r, const QString &dir, const QS
             // Asked again (another size) while it downloads: waits for the same download.
             const bool started = m_inflight.contains(url);
             m_inflight[url].append({response, requestedSize, radius});
-            response->onCancel = [this, response, url] {
-                QList<Waiter> &waiting = m_inflight[url];
-                waiting.removeIf([response](const Waiter &w) { return w.response == response; });
-                response->finish({}, {});
-                if (waiting.isEmpty() && m_replies.value(url))
-                    m_replies.value(url)->abort(); // nobody wants it any more
-            };
+            response->setOnCancel([this, response, url] {
+                QMetaObject::invokeMethod(&m_net, [this, response, url] {
+                    // Still waiting? Only then is it ours to answer (once decoding starts, finishWaiting answers it).
+                    QList<Waiter> &waiting = m_inflight[url];
+                    if (waiting.removeIf([response](const Waiter &w) { return w.response == response; }) == 0)
+                        return;
+                    static_cast<ArtResponse *>(response)->finish({}, {});
+                    if (waiting.isEmpty() && m_replies.value(url))
+                        m_replies.value(url)->abort(); // nobody wants it any more
+                }, Qt::QueuedConnection);
+            });
             if (started)
                 return;
             // A channel logo, from any broadcaster's host: only a public one (PublicHost.h), since nobody clicked it.
@@ -248,7 +269,7 @@ void ArtworkProvider::fetch(QQuickImageResponse *r, const QString &dir, const QS
                     reply->deleteLater();
                     m_replies.remove(url);
                     const bool ok = reply->error() == QNetworkReply::NoError;
-                    finishWaiting(url, reply->readAll(), file, dir, quiet, name, ok, reply->errorString());
+                    finishWaiting(url, ok ? reply->readAll() : QByteArray(), file, dir, quiet, name, ok, reply->errorString());
                 });
             };
             if (quiet)
@@ -265,7 +286,7 @@ void ArtworkProvider::finishWaiting(const QUrl &url, const QByteArray &bytes, co
 {
     const QList<Waiter> waiting = m_inflight.take(url);
     for (const Waiter &w : waiting)
-        static_cast<ArtResponse *>(w.response)->onCancel = nullptr; // decoding now: too late to cancel
+        static_cast<ArtResponse *>(w.response)->setOnCancel(nullptr); // decoding now: too late to cancel
     if (quiet && !ok)
         m_gone.insert(name);
     QThreadPool::globalInstance()->start([waiting, bytes, ok, error, file, dir, quiet, name] {
