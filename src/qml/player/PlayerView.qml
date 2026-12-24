@@ -30,7 +30,7 @@ FocusScope {
         target: player
         function onRecordingSaved(file) {
             if (Features.available) Recordings.reload() // Available shows it now
-            view.notice(file !== "" ? qsTr("Recording saved. Click to open the folder.") : qsTr("Nothing was recorded."),
+            view.notice(file !== "" ? qsTr("Recording saved. Click to open the folder.") : qsTr("Nothing could be recorded from this stream."),
                         file !== "" ? Qt.resolvedUrl("file://" + file.substring(0, file.lastIndexOf("/"))) : "")
         }
     }
@@ -613,7 +613,7 @@ FocusScope {
                     icon.source: player.recording ? "../../assets/icons/record-fill.svg" : "../../assets/icons/record.svg" // Phosphor "record"
                     icon.color: player.recording ? "#ff4d4d" : "white"
                     tip: player.recording ? qsTr("Stop recording (R)")
-                         : player.canRecord ? qsTr("Record (R)") : qsTr("Web videos can't be recorded")
+                         : player.canRecord ? qsTr("Record (R)") : qsTr("Can't record this: its sound comes as a separate stream")
                     onClicked: view.toggleRecording()
                 }
                 Label {

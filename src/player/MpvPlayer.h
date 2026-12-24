@@ -70,7 +70,8 @@ class MpvPlayer : public QQuickFramebufferObject
     Q_PROPERTY(double liveBack READ liveBack NOTIFY liveCacheChanged)
     Q_PROPERTY(double liveAhead READ liveAhead NOTIFY liveCacheChanged)
     // Recording what plays, as it arrives (mpv's stream-record: no re-encoding, the same quality), to an .mkv in
-    // <home>/recordings. Not for a stream whose sound comes separately (web videos): mpv would record the picture only.
+    // <home>/recordings. Not for a stream whose sound comes separately (web videos, and HLS streams whose audio is its
+    // own playlist): mpv's recorder can't line the two up, and writes a broken or empty file.
     Q_PROPERTY(bool canRecord READ canRecord NOTIFY loadedChanged)
     Q_PROPERTY(bool recording READ recording NOTIFY recordingChanged)
     Q_PROPERTY(double recordingSince READ recordingSince NOTIFY recordingChanged) // ms since the epoch; 0 when not
@@ -120,7 +121,7 @@ public:
     void setBackground(bool on);
     bool live() const { return m_live; }
     double liveBack() const { return m_liveBack; }
-    bool canRecord() const { return m_loaded && m_videoId.isEmpty() && !m_separateAudio; }
+    bool canRecord() const { return m_loaded && m_videoId.isEmpty() && !m_separateAudio && !m_separateAudioTrack; }
     bool recording() const { return !m_recordingFile.isEmpty(); }
     double recordingSince() const { return m_recordingSince; }
     // Starts recording what plays; "" on success, else why not (shown to the user).
@@ -222,10 +223,12 @@ private:
     bool m_background = false;
     bool m_live = false;
     double m_liveBack = 0, m_liveAhead = 0;
-    bool m_separateAudio = false;
-    QString m_openKind; // what's open, for a recording's note: "file", "live" (TV) or "stream" (a link) // the stream open has its sound as a second stream (audio-file): can't be recorded
+    bool m_separateAudio = false; // the stream open has its sound as a second stream (audio-file): can't be recorded
+    bool m_separateAudioTrack = false; // or its chosen audio comes from a playlist of its own (HLS EXT-X-MEDIA)
+    QString m_openKind; // what's open, for a recording's note: "file", "live" (TV) or "stream" (a link)
     QString m_recordingFile; // being written, while recording
     double m_recordingSince = 0;
+    int m_captionsOffForRecording = 0; // the caption track turned off while recording, to turn back on after; 0 if none
     QString m_savedRecording; // stopped, its picture being taken: recordingSaved comes with mpv's answer
     QString m_channelId, m_pendingChannel;
     int m_channelStream = 0, m_pendingStream = 0;

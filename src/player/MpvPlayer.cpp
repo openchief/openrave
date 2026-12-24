@@ -761,7 +761,7 @@ void MpvPlayer::openAnyway()
 QString MpvPlayer::startRecording()
 {
     if (!canRecord())
-        return m_loaded ? tr("Web videos can't be recorded: their sound comes as a separate stream.") : tr("Nothing is playing.");
+        return m_loaded ? tr("This can't be recorded: its sound comes as a separate stream.") : tr("Nothing is playing.");
     if (recording())
         return {};
     const QString dir = AppHome::path() + QStringLiteral("/recordings");
@@ -781,6 +781,15 @@ QString MpvPlayer::startRecording()
         file = dir + QLatin1Char('/') + name + QLatin1Char(' ') + stamp + QStringLiteral(" (%1).mkv").arg(n);
     m_recordingFile = file;
     m_recordingSince = double(QDateTime::currentMSecsSinceEpoch());
+    // mpv records every track that's on, and an .mkv can't hold closed captions carried in the picture (EIA-608):
+    // with them on, it can't even start the file. They go off while recording and come back after (stopRecording).
+    for (const QVariant &v : std::as_const(m_tracks)) {
+        const QVariantMap t = v.toMap();
+        if (t.value("type") == QLatin1String("sub") && t.value("selected").toBool() && t.value("codec").toString().startsWith("eia_")) {
+            m_captionsOffForRecording = t.value("id").toInt();
+            setString("sid", "no");
+        }
+    }
     setString("stream-record", file.toUtf8());
     emit recordingChanged();
     return {};
@@ -794,10 +803,16 @@ void MpvPlayer::stopRecording()
     const double since = std::exchange(m_recordingSince, 0);
     // Synchronously, so the file is closed and complete before anyone is told it's saved.
     mpv_set_property_string(m_mpv.get(), "stream-record", "");
-    const bool saved = QFileInfo(file).size() > 0;
+    if (const int captions = std::exchange(m_captionsOffForRecording, 0); captions > 0 && m_loaded)
+        setString("sid", QByteArray::number(captions)); // as they were before recording (startRecording)
+    // Under 4 KB is a file with no picture or sound in it (an empty .mkv is about 400 bytes): nothing was recorded, so
+    // don't keep it or call it saved.
+    const bool saved = QFileInfo(file).size() >= 4096;
     emit recordingChanged();
-    if (!saved)
+    if (!saved) {
+        QFile::remove(file);
         return emit recordingSaved(QString());
+    }
     // Beside it, for Available (Recordings): a note of what it was, and the picture as it stops. The picture is taken
     // asynchronously: a blocking screenshot waits on the render thread, which can be waiting on this one. The
     // recording counts as saved once mpv answers (MPV_EVENT_COMMAND_REPLY), so the picture is there when it's listed.
@@ -1045,6 +1060,22 @@ void MpvPlayer::onEvents()
             } else if (e->reply_userdata == TrackList) {
                 m_tracks.clear();
                 const QVariantList all = has ? fromNode(*static_cast<mpv_node *>(p->data)).toList() : QVariantList();
+                // An HLS stream's chosen audio with no variant bitrate while its video has one: the audio is a playlist
+                // of its own, which mpv's recorder can't record with the picture (canRecord).
+                bool videoInVariant = false, audioOnItsOwn = false;
+                for (const QVariant &v : all) {
+                    const QVariantMap t = v.toMap();
+                    if (!t.value("selected").toBool())
+                        continue;
+                    if (t.value("type") == QLatin1String("video"))
+                        videoInVariant = t.contains("hls-bitrate");
+                    else if (t.value("type") == QLatin1String("audio"))
+                        audioOnItsOwn = !t.contains("hls-bitrate");
+                }
+                if (const bool separate = videoInVariant && audioOnItsOwn; separate != m_separateAudioTrack) {
+                    m_separateAudioTrack = separate;
+                    emit loadedChanged(); // canRecord moved (its notify signal)
+                }
                 for (const QVariant &v : all) {
                     const QVariantMap t = v.toMap();
                     const QString type = t.value("type").toString();
@@ -1057,6 +1088,7 @@ void MpvPlayer::onEvents()
                             parts.append(s);
                     const int id = t.value("id").toInt();
                     m_tracks.append(QVariantMap{{"id", id}, {"type", type}, {"selected", t.value("selected").toBool()},
+                                                {"codec", t.value("codec").toString()},
                                                 {"label", parts.isEmpty() ? tr("Track %1").arg(id) : parts.join(QStringLiteral(" · "))}});
                 }
                 emit tracksChanged();
