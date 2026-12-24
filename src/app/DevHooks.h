@@ -196,7 +196,8 @@ inline void act(QObject *root, const QString &what, const Reply &reply)
         }
         static const QHash<QString, int> keys{{"Left", Qt::Key_Left}, {"Right", Qt::Key_Right}, {"Up", Qt::Key_Up},
                                               {"Down", Qt::Key_Down}, {"Enter", Qt::Key_Return}, {"I", Qt::Key_I},
-                                              {"Space", Qt::Key_Space}, {"F", Qt::Key_F}, {"M", Qt::Key_M}, {"Tab", Qt::Key_Tab}};
+                                              {"Space", Qt::Key_Space}, {"F", Qt::Key_F}, {"M", Qt::Key_M}, {"R", Qt::Key_R},
+                                              {"Tab", Qt::Key_Tab}};
         if (!keys.contains(arg))
             return reply(false, QStringLiteral("key %1: not one of %2").arg(arg, QStringList(keys.keys()).join(QLatin1Char(' '))));
         if (window) { // a user types into the front window; ours may have opened behind another app

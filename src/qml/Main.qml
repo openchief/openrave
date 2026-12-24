@@ -682,6 +682,7 @@ ApplicationWindow {
     // Short-lived message at the bottom, for errors when the room panel can't be shown.
     Rectangle {
         id: toast
+        objectName: "toast" // DevHooks: click=toast (opens its link, if it has one)
         property url link: "" // opened when the note is clicked (a recording's folder); "" for none
         function show(message, isError = true, link = "") {
             toastText.text = message
