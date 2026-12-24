@@ -12,6 +12,7 @@ import OpenRave
 Popup {
     id: popup
     property string videoId
+    property bool webVideo: false // Settings: web videos at all (MpvPlayer refuses without)
     property string title
     property var borrowed: null // the title page's background player (TitlePage.qml), while it shows here
 
@@ -79,6 +80,7 @@ Popup {
                     id: ownPlayer
                     anchors.fill: parent
                     visible: !popup.borrowed
+                    webVideo: popup.webVideo
                     // Opened paused like any file (MpvPlayer::load); a trailer starts by itself.
                     onLoadedChanged: if (loaded) setPaused(false)
                     Component.onCompleted: if (!popup.borrowed) loadVideo(popup.videoId)

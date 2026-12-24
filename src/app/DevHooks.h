@@ -262,7 +262,7 @@ inline void act(QObject *root, const QString &what, const Reply &reply)
         if (view && view->property("live").toBool()) // as on screen: live TV has no seeking, only a jump to live
             return reply(false, QStringLiteral("%1: live TV can't seek; golive jumps to the live edge").arg(name));
         const double to = name == QLatin1String("skip") ? player->position() + arg.toDouble() : arg.toDouble();
-        sync->seek(qBound(0.0, to, player->duration() > 0 ? player->duration() : to));
+        sync->seek(qBound(0.0, to, player->duration() > 0 ? player->duration() : qMax(0.0, to))); // max never below min
         reply(true, QStringLiteral("seek %1").arg(to, 0, 'f', 1));
     } else if (name == QLatin1String("rate") && sync) {
         sync->setRate(arg.toDouble());

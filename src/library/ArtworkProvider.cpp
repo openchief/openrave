@@ -2,6 +2,7 @@
 
 #include "AppHome.h"
 #include "IptvClient.h"
+#include "PublicHost.h"
 
 #include <QDir>
 #include <QFile>
@@ -12,43 +13,74 @@
 #include <QSaveFile>
 #include <QThreadPool>
 
+#include <atomic>
+
 namespace {
+
+constexpr int MaxSide = 8192; // no artwork is bigger; anything that claims to be isn't decoded
+constexpr int TransferTimeoutMs = 15000; // a logo host that accepts and then says nothing (common in iptv-org's data)
 
 class ArtResponse : public QQuickImageResponse
 {
 public:
     QQuickTextureFactory *textureFactory() const override { return QQuickTextureFactory::textureFactoryForImage(m_image); }
     QString errorString() const override { return m_error; }
+    // The engine no longer wants it (a tile scrolled away): only acted on while the download is still pending.
+    // Main thread, like the code that sets onCancel.
+    void cancel() override
+    {
+        if (onCancel)
+            std::exchange(onCancel, nullptr)();
+    }
 
     // Exactly once per response: Qt deletes it only after finished, even when the image is no longer wanted.
     void finish(const QImage &image, const QString &error)
     {
+        if (m_finished.exchange(true))
+            return;
         m_image = image;
         m_error = error;
         emit finished();
     }
 
+    std::function<void()> onCancel;
+
 private:
     QImage m_image;
     QString m_error;
+    std::atomic<bool> m_finished = false;
 };
 
-// Decodes at the size QML asked for (sourceSize), so a 4K backdrop on a small card costs a small texture.
-// An IPTV logo's tile colour (IptvCatalog::tileColor), worked out here off the main thread, kept by IptvClient.
-void reportColor(const QString &channelId, const QImage &image)
+// An IPTV logo's tile colour (IptvCatalog::tileColor), kept by IptvClient. Worked out once per logo, off the main
+// thread, and saved beside it, so scrolling back over tiles doesn't analyse the same picture again.
+void reportColor(const QString &channelId, const QString &file, const QImage &image)
 {
-    const QColor color = IptvCatalog::tileColor(image);
+    QColor color;
+    if (QFile saved(file + QStringLiteral(".color")); saved.open(QIODevice::ReadOnly))
+        color = QColor::fromString(QString::fromLatin1(saved.read(16)).trimmed());
+    if (!color.isValid()) {
+        color = IptvCatalog::tileColor(image);
+        QSaveFile out(file + QStringLiteral(".color"));
+        if (color.isValid() && out.open(QIODevice::WriteOnly) && out.write(color.name().toLatin1()) > 0)
+            out.commit();
+    }
     QMetaObject::invokeMethod(IptvClient::instance(), [channelId, color] { IptvClient::instance()->setLogoColor(channelId, color); },
                               Qt::QueuedConnection);
 }
 
-QImage decode(const QByteArray &bytes, const QSize &requested)
+// Decodes at the size QML asked for (sourceSize), so a 4K backdrop on a small card costs a small texture.
+// rasterOnly: a channel logo from any host, which only gets the plain picture formats, not every Qt image plugin.
+QImage decode(const QByteArray &bytes, const QSize &requested, bool rasterOnly)
 {
     QBuffer buffer;
     buffer.setData(bytes);
     QImageReader reader(&buffer);
     reader.setAutoTransform(true);
+    if (rasterOnly && !QList<QByteArray>{"png", "jpeg", "jpg", "webp"}.contains(reader.format()))
+        return {};
     const QSize full = reader.size();
+    if (full.width() > MaxSide || full.height() > MaxSide)
+        return {};
     if (full.isValid() && requested.isValid() && (requested.width() < full.width() || requested.height() < full.height()))
         reader.setScaledSize(full.scaled(requested.width() > 0 ? requested.width() : full.width(),
                                          requested.height() > 0 ? requested.height() : full.height(),
@@ -65,12 +97,9 @@ QQuickImageResponse *ArtworkProvider::requestImageResponse(const QString &id, co
     // IPTV channel logos (IptvClient): iptv/<channel id>, from whatever host iptv-org lists, saved by the channel id.
     static const QRegularExpression iptv(QStringLiteral("^iptv/([A-Za-z0-9][A-Za-z0-9_.-]{0,99})$"));
     if (const auto m = iptv.match(id); m.hasMatch()) {
-        const QString url = IptvClient::instance()->logoUrl(m.captured(1));
-        if (url.isEmpty()) {
-            response->finish({}, {}); // none listed: quietly nothing
-            return response;
-        }
-        fetch(response, AppHome::metadataDir() + QStringLiteral("/iptv"), m.captured(1), QUrl(url), requestedSize, true);
+        const QString channel = m.captured(1);
+        QMetaObject::invokeMethod(&m_net, [this, response, channel, requestedSize] { fetchLogo(response, channel, requestedSize); },
+                                  Qt::QueuedConnection);
         return response;
     }
 
@@ -97,22 +126,54 @@ ArtworkProvider::~ArtworkProvider()
     QThreadPool::globalInstance()->waitForDone(); // nothing left that could reach m_net once it's gone
 }
 
+// Main thread. A logo already on disk is served from there, catalogue or not. Otherwise its address comes from the
+// catalogue, which may still be loading (Favourites opened first): then this waits for it instead of finishing empty.
+void ArtworkProvider::fetchLogo(QQuickImageResponse *response, const QString &channel, const QSize &requestedSize)
+{
+    const QString dir = AppHome::metadataDir() + QStringLiteral("/iptv");
+    IptvClient *iptv = IptvClient::instance();
+    const QString url = iptv->logoUrl(channel);
+    if (url.isEmpty() && !QFile::exists(dir + QLatin1Char('/') + channel)
+        && iptv->status() != QLatin1String("ready") && iptv->status() != QLatin1String("error")) {
+        auto *wait = new QObject(&m_net);
+        QObject::connect(iptv, &IptvClient::statusChanged, wait, [this, wait, response, channel, requestedSize] {
+            const QString status = IptvClient::instance()->status();
+            if (status != QLatin1String("ready") && status != QLatin1String("error"))
+                return;
+            wait->deleteLater();
+            fetchLogo(response, channel, requestedSize);
+        });
+        static_cast<ArtResponse *>(response)->onCancel = [wait, response] {
+            delete wait;
+            static_cast<ArtResponse *>(response)->finish({}, {});
+        };
+        iptv->load(); // does nothing if it's already loading
+        return;
+    }
+    fetch(response, dir, channel, QUrl(url), requestedSize, true);
+}
+
 // From <dir>/<name> if it's there, else downloaded from url and saved there (only if it's a real picture).
 void ArtworkProvider::fetch(QQuickImageResponse *r, const QString &dir, const QString &name, const QUrl &url, const QSize &requestedSize,
                             bool quiet)
 {
     auto *response = static_cast<ArtResponse *>(r);
+    response->onCancel = nullptr;
     const QString file = dir + QLatin1Char('/') + name;
     QThreadPool::globalInstance()->start([this, response, file, dir, url, requestedSize, quiet, name] {
         QFile cached(file);
         if (cached.open(QIODevice::ReadOnly)) {
-            const QImage image = decode(cached.readAll(), requestedSize);
+            const QImage image = decode(cached.readAll(), requestedSize, quiet);
             if (!image.isNull()) {
                 if (quiet)
-                    reportColor(name, image);
+                    reportColor(name, file, image);
                 response->finish(image, {});
                 return;
             }
+        }
+        if (url.isEmpty()) { // nothing on disk and none listed: quietly nothing
+            response->finish({}, {});
+            return;
         }
         // Not on disk yet: download on the main thread (where m_net lives), then decode and save off it.
         QMetaObject::invokeMethod(&m_net, [this, response, file, dir, url, requestedSize, quiet, name] {
@@ -120,34 +181,78 @@ void ArtworkProvider::fetch(QQuickImageResponse *r, const QString &dir, const QS
                 response->finish({}, {});
                 return;
             }
-            QNetworkRequest request(url);
-            if (quiet) // a channel logo, from any broadcaster's host: some fail over HTTP/2, as the stream checks found
-                request.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
-            QNetworkReply *reply = m_net.get(request);
-            QObject::connect(reply, &QNetworkReply::downloadProgress, reply, [reply](qint64 received) {
-                if (received > 16 * 1024 * 1024) // no picture here is this big: don't hold whatever a host sends
-                    reply->abort();
-            });
-            QObject::connect(reply, &QNetworkReply::finished, reply, [this, reply, response, file, dir, requestedSize, quiet, name] {
-                reply->deleteLater();
-                const QByteArray bytes = reply->readAll();
-                const bool ok = reply->error() == QNetworkReply::NoError;
-                if (quiet && !ok)
-                    m_gone.insert(name);
-                const QString error = reply->errorString();
-                QThreadPool::globalInstance()->start([response, bytes, ok, error, file, dir, requestedSize, quiet, name] {
-                    const QImage image = ok ? decode(bytes, requestedSize) : QImage();
-                    if (quiet && !image.isNull())
-                        reportColor(name, image);
-                    if (!image.isNull()) { // only real pictures are kept
-                        QDir().mkpath(dir);
-                        QSaveFile out(file);
-                        if (out.open(QIODevice::WriteOnly) && out.write(bytes) == bytes.size())
-                            out.commit();
-                    }
-                    response->finish(image, image.isNull() && !quiet ? (ok ? QStringLiteral("not an image") : error) : QString());
+            // Asked again (another size) while it downloads: waits for the same download.
+            const bool started = m_inflight.contains(url);
+            m_inflight[url].append({response, requestedSize});
+            response->onCancel = [this, response, url] {
+                QList<Waiter> &waiting = m_inflight[url];
+                waiting.removeIf([response](const Waiter &w) { return w.response == response; });
+                response->finish({}, {});
+                if (waiting.isEmpty() && m_replies.value(url))
+                    m_replies.value(url)->abort(); // nobody wants it any more
+            };
+            if (started)
+                return;
+            // A channel logo, from any broadcaster's host: only a public one (PublicHost.h), since nobody clicked it.
+            const auto get = [this, file, dir, url, quiet, name](bool ok) {
+                if (!ok)
+                    return finishWaiting(url, {}, file, dir, quiet, name, false, QStringLiteral("not a public host"));
+                if (m_inflight.value(url).isEmpty()) { // all cancelled while the host was checked
+                    m_inflight.remove(url);
+                    return;
+                }
+                QNetworkRequest request(url);
+                request.setTransferTimeout(TransferTimeoutMs);
+                if (quiet) { // some logo hosts fail over HTTP/2, as the stream checks found
+                    request.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
+                    PublicHost::guardRedirects(request);
+                }
+                QNetworkReply *reply = m_net.get(request);
+                m_replies.insert(url, reply);
+                if (quiet)
+                    PublicHost::guardRedirects(reply);
+                QObject::connect(reply, &QNetworkReply::downloadProgress, reply, [reply](qint64 received) {
+                    if (received > 16 * 1024 * 1024) // no picture here is this big: don't hold whatever a host sends
+                        reply->abort();
                 });
-            });
+                QObject::connect(reply, &QNetworkReply::finished, reply, [this, reply, file, dir, url, quiet, name] {
+                    reply->deleteLater();
+                    m_replies.remove(url);
+                    const bool ok = reply->error() == QNetworkReply::NoError;
+                    finishWaiting(url, reply->readAll(), file, dir, quiet, name, ok, reply->errorString());
+                });
+            };
+            if (quiet)
+                PublicHost::check(url, &m_net, get);
+            else
+                get(true);
         }, Qt::QueuedConnection);
+    });
+}
+
+// Main thread: a download is done (or refused); decode it for everyone waiting, off the main thread, and keep it.
+void ArtworkProvider::finishWaiting(const QUrl &url, const QByteArray &bytes, const QString &file, const QString &dir, bool quiet,
+                                    const QString &name, bool ok, const QString &error)
+{
+    const QList<Waiter> waiting = m_inflight.take(url);
+    for (const Waiter &w : waiting)
+        static_cast<ArtResponse *>(w.response)->onCancel = nullptr; // decoding now: too late to cancel
+    if (quiet && !ok)
+        m_gone.insert(name);
+    QThreadPool::globalInstance()->start([waiting, bytes, ok, error, file, dir, quiet, name] {
+        bool saved = false;
+        for (const Waiter &w : waiting) {
+            const QImage image = ok ? decode(bytes, w.size, quiet) : QImage();
+            if (!image.isNull() && !saved) { // only real pictures are kept
+                saved = true;
+                QDir().mkpath(dir);
+                QSaveFile out(file);
+                if (out.open(QIODevice::WriteOnly) && out.write(bytes) == bytes.size())
+                    out.commit();
+                if (quiet)
+                    reportColor(name, file, image);
+            }
+            static_cast<ArtResponse *>(w.response)->finish(image, image.isNull() && !quiet ? (ok ? QStringLiteral("not an image") : error) : QString());
+        }
     });
 }

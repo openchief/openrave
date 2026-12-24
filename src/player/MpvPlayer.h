@@ -32,6 +32,8 @@ class MpvPlayer : public QQuickFramebufferObject
     Q_PROPERTY(QString error READ error NOTIFY errorChanged) // why the last file didn't open; empty otherwise
     // With a web video's error: its page on the site, to open there instead (e.g. the site asked for a bot check).
     Q_PROPERTY(QUrl errorPage READ errorPage NOTIFY errorChanged)
+    // The error is a stream whose HTTPS certificate failed its check: openAnyway() can open it without the check.
+    Q_PROPERTY(bool certificateError READ certificateError NOTIFY errorChanged)
     // Local to each viewer, not synced: volume, and which audio and subtitle track plays.
     Q_PROPERTY(double volume READ volume WRITE setVolume NOTIFY volumeChanged) // 0-100
     Q_PROPERTY(bool muted READ muted WRITE setMuted NOTIFY volumeChanged)
@@ -42,6 +44,9 @@ class MpvPlayer : public QQuickFramebufferObject
     Q_PROPERTY(QString crop READ crop WRITE setCrop NOTIFY cropChanged)
     // Fill the item, cutting off what overflows (like an Image's PreserveAspectCrop), instead of showing it all.
     Q_PROPERTY(bool fill READ fill WRITE setFill NOTIFY fillChanged)
+    // Settings: web videos at all. Off (the default), loadVideo refuses, so nothing reaches the video site whatever
+    // asked for it (a pasted link, a room, a trailer).
+    Q_PROPERTY(bool webVideo MEMBER m_webVideo)
     // Run the turned-on extensions' mpv scripts (Extensions.h), loaded as each video opens: the main player only.
     Q_PROPERTY(bool extensions MEMBER m_extensions)
     // Include those that control playback. Off while we're a room member without control (PlayerView); mpv can't
@@ -81,6 +86,9 @@ public:
     bool buffering() const { return m_buffering; }
     QString error() const { return m_error; }
     QUrl errorPage() const { return m_errorPage; }
+    bool certificateError() const { return m_certificateError; }
+    // The stream that just failed its certificate check, opened again without it: the user's choice, this once.
+    Q_INVOKABLE void openAnyway();
     double volume() const { return m_volume; }
     bool muted() const { return m_muted; }
     QVariantList tracks() const { return m_tracks; }
@@ -144,13 +152,14 @@ private:
     void applyCrop();
     void stopResolving(); // every open (and stop) starts here: drops what the last one left pending
     void setError(const QString &error, const QUrl &page = {});
+    QString certificateMessage() const;
     void resolve(const QString &id, bool fresh); // run resolver/resolve.mjs; fresh: not from its kept results
     // Run a Bare lookup (the resolver, or an extension's source) and open the stream it prints. builtIn: the resolver,
     // whose answers can come from its cache and may say the site is blocking us.
     void runLookup(const QString &bare, const QString &workDir, const QStringList &args, bool builtIn);
     void setOpening(bool opening);
     void openStream(const QByteArray &video, const QByteArray &audio, double start, const QByteArray &referrer = {},
-                    const QByteArray &userAgent = {}); // start < 0: from the beginning
+                    const QByteArray &userAgent = {}, bool unverified = false); // start < 0: from the beginning
     void command(std::initializer_list<const char *> args);
     void loadExtensions(); // before each open: scripts newly allowed or turned on since the last one
     void stopCurrent(); // a new choice: let go of what plays now, so the loading mark shows while the new one opens
@@ -173,6 +182,7 @@ private:
     bool m_switching = false; // setQuality reopening: the old stream's end isn't the video closing
     bool m_fromCache = false; // this video's streams came from the resolver's kept results
     bool m_extensions = false;
+    bool m_webVideo = false;
     bool m_playbackExtensions = true;
     QSet<QString> m_loadedScripts; // mpv keeps every script it loaded for the player's life
     bool m_cacheWhole = false;
@@ -183,6 +193,11 @@ private:
     void setLive(bool live) { if (live != m_live) { m_live = live; emit liveChanged(); } }
     bool m_retried = false; // and they failed once already, so it was asked again (fresh)
     QUrl m_errorPage;
+    struct LastStream { QByteArray video, audio, referrer, userAgent; double start = -1; };
+    LastStream m_lastStream; // openStream's arguments, for openAnyway
+    bool m_certificateFailed = false; // mpv logged a certificate failure while this stream opened
+    bool m_certificateError = false;
+    qint64 m_streamFailedAt = 0; // when the last stream failed to open (ms since the epoch)
     bool m_paused = true;
     double m_position = 0;
     double m_duration = 0;

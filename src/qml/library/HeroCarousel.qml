@@ -179,6 +179,7 @@ Item {
                                               .filter((s) => s !== "").join("  ·  ")
                             : [(slide.modelData.release_date ?? slide.modelData.first_air_date ?? "").slice(0, 4),
                                slide.modelData.media_type === "tv" ? qsTr("Series") : qsTr("Movie")].filter((s) => s !== "").join("  ·  ")
+                        textFormat: Text.PlainText
                         color: Theme.gray300
                     }
                     IconImage {

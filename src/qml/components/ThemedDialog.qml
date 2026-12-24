@@ -21,6 +21,7 @@ Dialog {
 
     header: Label {
         text: control.title
+        textFormat: Text.PlainText
         visible: text !== ""
         padding: 24
         bottomPadding: 8

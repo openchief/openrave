@@ -609,8 +609,10 @@ paused: |drift| > 0.04 s → seek (no speed can fix a still frame)
 - **qBittorrent Web UI:** keep it bound to `127.0.0.1`; store credentials securely (OS keychain).
 - **Local IPC:** authenticate local sockets with a random token passed at launch (especially TCP on Windows).
 - **Crypto code:** PAKE must be audited or use a vetted library.
-- **Live TV:** fetching the list and checking streams contacts iptv-org (via GitHub) and each broadcaster's server (with your IP). Rooms share channel IDs, never stream URLs, so a member can't send another to an arbitrary address.
-- **Media library:** stays local; only the title being watched is shared with the room. Searches and title lookups go to TMDB (with your IP), so disclose that. Store the TMDB key in the OS keychain.
+- **Live TV:** fetching the list and checking streams contacts iptv-org (via GitHub) and each broadcaster's server (with your IP). Rooms share channel IDs, never stream URLs, so a member can't send another to an arbitrary address. Requests nobody clicked (stream checks, logos) go only to public hosts: names and addresses on a local network are refused, also after a redirect (`PublicHost.h`; a host that resolves differently on the second lookup still gets through). Remote logos decode as PNG, JPEG or WebP only.
+- **HTTPS streams:** certificates are checked (`tls-verify`, which libmpv before 0.42 left off). A stream that fails says so and offers **Open anyway** for that one stream.
+- **Media library:** stays local; only the title being watched is shared with the room. Searches and title lookups go to TMDB (with your IP), so disclose that. Known limit: the TMDB key is kept in `config.ini` under `~/.openrave` (owner-only), not the OS keychain; that would need a new dependency (QtKeychain) or per-platform code, for a read-only key.
+- **Sidecars:** the P2P core and the web-video lookup run with the user's own rights, unsandboxed. Peers and the network only ever reach them through validated IDs. Options if that changes: bubblewrap on Linux (not always installed), a sandbox-exec profile on macOS (deprecated by Apple), nothing simple on Windows.
 - **SQL:** use prepared statements with bound values (`QSqlQuery::prepare`/`bindValue`) everywhere; TMDB JSON and file paths are untrusted input.
 
 ---

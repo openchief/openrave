@@ -140,7 +140,7 @@ FocusScope {
                 contentItem: RowLayout {
                     spacing: 8
                     Label { text: countryButton.current?.flag ?? ""; font.pixelSize: 16 }
-                    Label { text: countryButton.current?.name ?? qsTr("Pick a country"); color: Theme.textPrimary; font.weight: Font.DemiBold }
+                    Label { textFormat: Text.PlainText; text: countryButton.current?.name ?? qsTr("Pick a country"); color: Theme.textPrimary; font.weight: Font.DemiBold }
                     Image { source: "../../assets/icons/caret-right.svg"; sourceSize: Qt.size(14, 14); rotation: 90 }
                 }
                 onClicked: countryMenu.visible ? countryMenu.close() : countryMenu.open()
@@ -167,7 +167,7 @@ FocusScope {
                             contentItem: RowLayout {
                                 spacing: 10
                                 Label { text: countryRow.modelData.flag; font.pixelSize: 16 }
-                                Label { Layout.fillWidth: true; text: countryRow.modelData.name; color: Theme.textPrimary; elide: Text.ElideRight }
+                                Label { textFormat: Text.PlainText; Layout.fillWidth: true; text: countryRow.modelData.name; color: Theme.textPrimary; elide: Text.ElideRight }
                                 Label { text: countryRow.modelData.count; color: Theme.textTertiary; font.pixelSize: Theme.fontSmall }
                             }
                             background: Rectangle {
@@ -228,6 +228,7 @@ FocusScope {
                 Label {
                     leftPadding: screen.sidePadding
                     text: rowItem.modelData.name
+                    textFormat: Text.PlainText
                     color: rowItem.index === screen.rowIndex ? Theme.textPrimary : Theme.textSecondary
                     font.pixelSize: 18
                     font.weight: Font.DemiBold

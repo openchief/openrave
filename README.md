@@ -69,7 +69,7 @@ What you leave out isn't in the app at all.
   tile with the channel's logo on a colour picked to keep it legible. Move with the arrow keys or the mouse, Enter to
   watch. The header's search finds channels in every country, its category pill narrows the rows.
 - The streams on screen are checked as you browse, and only working channels are shown unless you turn on **Show all
-  channels**. A channel opens on its highest-quality working stream; the **Stream** menu in the control bar (or
+  channels**. Checking a stream, like watching it, shows your IP address to the broadcaster's server. A channel opens on its highest-quality working stream; the **Stream** menu in the control bar (or
   <kbd>I</kbd> / right-click on a tile) switches between its others.
 - Pause live TV and it carries on from where you left it; the **LIVE** mark shows how far behind you are and jumps
   back to the live edge when clicked.

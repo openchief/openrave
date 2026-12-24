@@ -177,6 +177,7 @@ Flickable {
                         parent: host ?? video
                         anchors.fill: parent
                         cacheWhole: true
+                        webVideo: page.webVideo
                         // Playing, not just open: the first frames are on screen.
                         readonly property bool rolling: loaded && !paused && position > 0.3
                         // Fade back to the backdrop a second before the end, then pause there (kept, cached).
@@ -189,7 +190,11 @@ Flickable {
                         onOpacityChanged: if (!host && (ending || background.dismissed) && opacity === 0) background.done = true
                         onLoadedChanged: if (loaded) setPaused(!(host || shown)) // opened paused, like any file
                         onErrorChanged: if (error !== "") background.done = true
-                        onHostChanged: if (!host) { setPaused(true); background.done = true } // back from Watch trailer
+                        onHostChanged: {
+                            // Watch trailer's M key or volume bar sets muted outright, which ends the binding: bind again.
+                            muted = Qt.binding(() => host ? false : page.backgroundMuted)
+                            if (!host) { setPaused(true); background.done = true } // back from Watch trailer
+                        }
                         Component.onCompleted: loadVideo(page.trailer)
                         // A stream that opens but never gets going: keep the backdrop.
                         Timer { interval: 30000; running: player.shown && !player.rolling && !player.host; onTriggered: background.done = true }
@@ -276,7 +281,7 @@ Flickable {
                         color: "transparent"
                         border.width: 1
                         border.color: Theme.gray500
-                        Label { id: certText; anchors.centerIn: parent; text: page.certification; color: Theme.gray300; font.pixelSize: Theme.fontSmall }
+                        Label { textFormat: Text.PlainText; id: certText; anchors.centerIn: parent; text: page.certification; color: Theme.gray300; font.pixelSize: Theme.fontSmall }
                     }
                     IconImage {
                         visible: (page.details?.vote_average ?? 0) > 0
@@ -294,6 +299,7 @@ Flickable {
                     Layout.fillWidth: true
                     visible: text !== ""
                     text: (page.details?.genres ?? []).map((g) => g.name).join(", ")
+                    textFormat: Text.PlainText
                     color: Theme.accent
                     wrapMode: Text.Wrap
                 }
@@ -394,6 +400,7 @@ Flickable {
                             anchors.centerIn: parent
                             visible: !modelData.profile_path
                             text: (modelData.name ?? "?").slice(0, 1)
+                            textFormat: Text.PlainText
                             color: Theme.textTertiary
                             font.pixelSize: 32
                         }

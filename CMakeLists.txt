@@ -233,7 +233,7 @@ if(NOT ANDROID AND NOT IOS)
     qt_add_executable(iptv_test tests/iptv_test.cpp)
     set_target_properties(iptv_test PROPERTIES MACOSX_BUNDLE FALSE WIN32_EXECUTABLE FALSE)
     target_include_directories(iptv_test PRIVATE ${OPENRAVE_SRC_DIRS})
-    target_link_libraries(iptv_test PRIVATE Qt6::Gui) # IptvCatalog::tileColor reads logos (QImage)
+    target_link_libraries(iptv_test PRIVATE Qt6::Gui Qt6::Network) # tileColor reads logos (QImage); PublicHost.h
     add_test(NAME iptv COMMAND iptv_test)
 
     qt_add_executable(favorites_test tests/favorites_test.cpp)

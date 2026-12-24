@@ -20,6 +20,7 @@ Item {
         Label {
             Layout.fillWidth: true
             text: root.title
+            textFormat: Text.PlainText
             color: Theme.textPrimary
             font.pixelSize: Theme.fontTitle
             font.weight: Font.DemiBold

@@ -6,6 +6,8 @@
 #include "Features.h"
 #include "VideoLink.h"
 
+#include <QDateTime>
+#include <clocale>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -130,10 +132,18 @@ private:
 
 } // namespace
 
+// libmpv refuses to start unless numbers are read the C way. main.cpp sets that at launch, but something else in the
+// process (a plugin, a dialog) can change it later, when a trailer's or a title page's player is made: set it again.
+static mpv_handle *createMpv()
+{
+    std::setlocale(LC_NUMERIC, "C");
+    return mpv_create();
+}
+
 MpvPlayer::MpvPlayer(QQuickItem *parent)
     : QQuickFramebufferObject(parent)
     , m_link(std::make_shared<MpvLink>())
-    , m_mpv(mpv_create(), mpv_terminate_destroy)
+    , m_mpv(createMpv(), mpv_terminate_destroy)
 {
     if (!m_mpv)
         qFatal("libmpv: mpv_create failed");
@@ -149,6 +159,8 @@ MpvPlayer::MpvPlayer(QQuickItem *parent)
     mpv_set_option_string(mpv, "ytdl", "no"); // never hand a path to mpv's external downloader hook
     mpv_set_option_string(mpv, "video-timing-offset", "0"); // with BLOCK_FOR_TARGET_TIME off (MpvRenderer::render)
     mpv_set_option_string(mpv, "sub-auto", "fuzzy"); // subtitles next to the video load by themselves
+    // Check HTTPS certificates: libmpv before 0.42 doesn't by default, so a network attacker could swap any stream.
+    mpv_set_option_string(mpv, "tls-verify", "yes");
     // None of mpv's own Lua scripts (stats, console, menus, profiles...): our QML is the interface. This keeps LuaJIT
     // from running at all, which the hardened runtime of a signed release would kill (its JIT isn't MAP_JIT).
     for (const char *script : {"load-scripts", "load-stats-overlay", "load-console", "load-commands", "load-context-menu",
@@ -237,8 +249,10 @@ void MpvPlayer::setCacheWhole(bool on)
     // mpv's demuxer cache, on disk, big enough for any trailer and kept behind the playhead too, read all the way
     // ahead even while paused: one download, then seeking anywhere (back to the start) never touches the network.
     // Its files are unlinked as soon as they're made, so nothing is left in the folder after a crash either.
-    const QString dir = QDir::tempPath() + QStringLiteral("/openrave-trailers");
-    QDir().mkpath(dir);
+    // Under our own home (owner-only), not a shared temp folder another user could make first.
+    const QString dir = AppHome::path() + QStringLiteral("/cache/trailers");
+    if (!AppHome::ensure() || !QDir().mkpath(dir))
+        qWarning("libmpv: can't create %s", qPrintable(dir));
     const QByteArray d = dir.toUtf8();
     mpv_handle *mpv = m_mpv.get();
     for (const auto &[name, value] : {std::pair<const char *, const char *>{"cache", "yes"},
@@ -299,6 +313,10 @@ void MpvPlayer::loadVideo(const QString &linkOrId)
     const QString id = VideoLink::id(linkOrId);
     if (id.isEmpty()) {
         setError(tr("That isn't a video link."));
+        return;
+    }
+    if (!m_webVideo) {
+        setError(tr("Web videos are off. Turn them on in Settings to play this."));
         return;
     }
     stopResolving();
@@ -377,6 +395,7 @@ void MpvPlayer::loadChannel(const QString &channelId, int stream)
             setError(tr("The IPTV channel list couldn't be loaded."));
             return;
         }
+        stopResolving(); // a web video still being looked up must not open while we wait
         stopCurrent(); // the list may take a while: nothing old plays meanwhile
         m_waitForChannels = connect(iptv, &IptvClient::statusChanged, this, [this, channelId, stream] {
             const QString status = IptvClient::instance()->status();
@@ -501,16 +520,24 @@ void MpvPlayer::setQuality(int height)
 
 // loadfile with named arguments, so the audio URL (commas and all) goes in as one option value, unparsed.
 void MpvPlayer::openStream(const QByteArray &video, const QByteArray &audio, double start, const QByteArray &referrer,
-                           const QByteArray &userAgent)
+                           const QByteArray &userAgent, bool unverified)
 {
     loadExtensions();
-    QByteArray v = video, a = audio, at = QByteArray::number(start, 'f', 3), ref = referrer, ua = userAgent;
+    m_lastStream = {video, audio, referrer, userAgent, start};
+    m_certificateFailed = false;
+    QByteArray v = video, a = audio, at = QByteArray::number(start, 'f', 3), ref = referrer, ua = userAgent, no = "no";
     char name[] = "name", urlKey[] = "url", flags[] = "flags", options[] = "options", audioFile[] = "audio-file";
     char startKey[] = "start", loadfile[] = "loadfile", replace[] = "replace", referrerKey[] = "referrer", uaKey[] = "user-agent";
-    mpv_node optionValues[4]{};
-    char *optionKeys[4]{};
+    char tlsKey[] = "tls-verify";
+    mpv_node optionValues[5]{};
+    char *optionKeys[5]{};
     int count = 0;
     // Just for this file (loadfile options): the next one goes back to mpv's own.
+    if (unverified) {
+        optionKeys[count] = tlsKey;
+        optionValues[count].format = MPV_FORMAT_STRING;
+        optionValues[count++].u.string = no.data();
+    }
     for (auto [key, value] : {std::pair<char *, QByteArray *>{referrerKey, &ref}, {uaKey, &ua}}) {
         if (value->isEmpty())
             continue;
@@ -545,6 +572,22 @@ void MpvPlayer::openStream(const QByteArray &video, const QByteArray &audio, dou
     mpv_command_node_async(m_mpv.get(), 0, &cmd); // copies everything before returning
 }
 
+QString MpvPlayer::certificateMessage() const
+{
+    return tr("Couldn't play %1: its HTTPS certificate isn't valid, so it may not be the real stream.").arg(m_pendingName);
+}
+
+void MpvPlayer::openAnyway()
+{
+    if (!m_certificateError || m_lastStream.video.isEmpty())
+        return;
+    const LastStream s = m_lastStream;
+    stopResolving();
+    setError({});
+    setOpening(true);
+    openStream(s.video, s.audio, s.start, s.referrer, s.userAgent, true);
+}
+
 void MpvPlayer::stopResolving()
 {
     if (QProcess *proc = m_resolver) {
@@ -555,6 +598,7 @@ void MpvPlayer::stopResolving()
     // The last open's loose ends, so none of them acts on this one: a channel waiting for the channel list (it would
     // replace whatever opens now), a cached stream's one retry, a quality switch in flight.
     QObject::disconnect(m_waitForChannels);
+    m_certificateFailed = false;
     m_retried = false;
     m_fromCache = false;
     m_switching = false;
@@ -564,10 +608,12 @@ void MpvPlayer::setError(const QString &error, const QUrl &page)
 {
     if (!error.isEmpty())
         setOpening(false);
-    if (error == m_error && page == m_errorPage)
+    const bool certificate = !error.isEmpty() && m_certificateFailed;
+    if (error == m_error && page == m_errorPage && certificate == m_certificateError)
         return;
     m_error = error;
     m_errorPage = page;
+    m_certificateError = certificate;
     emit errorChanged();
 }
 
@@ -790,7 +836,9 @@ void MpvPlayer::onEvents()
             }
             if (end->reason == MPV_END_FILE_REASON_ERROR) {
                 m_switching = false; // a quality that won't open: the video is gone, as with any failure
-                setError(tr("Couldn't play %1: %2").arg(m_pendingName, QString::fromUtf8(mpv_error_string(end->error))));
+                m_streamFailedAt = QDateTime::currentMSecsSinceEpoch();
+                setError(m_certificateFailed ? certificateMessage()
+                                             : tr("Couldn't play %1: %2").arg(m_pendingName, QString::fromUtf8(mpv_error_string(end->error))));
             }
             if (m_switching && end->reason == MPV_END_FILE_REASON_STOP)
                 break; // setQuality replacing the stream: still loaded, as far as anyone can tell
@@ -808,6 +856,15 @@ void MpvPlayer::onEvents()
         case MPV_EVENT_LOG_MESSAGE: {
             auto *m = static_cast<mpv_event_log_message *>(e->data);
             qWarning("mpv %s: %s", m->prefix, QByteArray(m->text).trimmed().constData());
+            // How a failed certificate check shows (curl's or ffmpeg's TLS): it tells that failure from the rest. Log
+            // lines reach us apart from events, so this can come just after the stream's failure: then it updates it.
+            if (QByteArray(m->text).toLower().contains("certificate")) {
+                const bool justFailed = !m_error.isEmpty() && QDateTime::currentMSecsSinceEpoch() - m_streamFailedAt < 3000;
+                if (m_opening || justFailed)
+                    m_certificateFailed = true;
+                if (justFailed && !m_certificateError)
+                    setError(certificateMessage());
+            }
             break;
         }
         default:

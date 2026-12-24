@@ -40,8 +40,14 @@ inline QString loadOrCreate(const QString &file, QString *error)
 #ifdef Q_OS_UNIX
     // O_NOFOLLOW refuses a link in the same step as the open, so nothing can be swapped in between a check and the
     // open; the chmod then goes through this descriptor, never the path.
-    const int fd = ::open(QFile::encodeName(file).constData(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    // O_NONBLOCK: a FIFO put there would otherwise block startup in open(); fstat then refuses anything not a file.
+    const int fd = ::open(QFile::encodeName(file).constData(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
     if (fd < 0) {
+        *error = badFile;
+        return {};
+    }
+    if (struct stat st; ::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+        ::close(fd);
         *error = badFile;
         return {};
     }

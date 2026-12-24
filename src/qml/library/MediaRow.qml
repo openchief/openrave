@@ -39,6 +39,7 @@ ColumnLayout {
     Label {
         Layout.leftMargin: row.sidePadding
         text: row.title
+        textFormat: Text.PlainText
         color: Theme.textPrimary
         font.pixelSize: 20
         font.weight: Font.DemiBold

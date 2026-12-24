@@ -161,6 +161,7 @@ FocusScope {
         id: player
         anchors.fill: parent // always visible: mpv needs our renderer to exist before a file opens
         extensions: Features.extensions
+        webVideo: view.webVideo
         // Extensions that seek or pause would fight the room's clock: not for a member without control.
         playbackExtensions: view.bridge.state !== "inRoom" || sync.canControl || view.bridge.freePlay
         Component.onCompleted: if (Features.extensions) Extensions.player = player // for UI extensions
@@ -219,7 +220,7 @@ FocusScope {
     // Something couldn't be opened: say so in a dialog, not over the picture (the last video may still be playing).
     ThemedDialog {
         id: errorDialog
-        width: Math.min(440, view.width - 32)
+        width: Math.min(540, view.width - 32) // three buttons fit in a row
         title: qsTr("Couldn't play this")
         // Closed for good (not on to another video): a channel picked on the IPTV screen goes back there.
         // Not when it closed because something new is opening (the error went with it): that isn't the user leaving.
@@ -241,6 +242,12 @@ FocusScope {
                     visible: player.errorPage.toString() !== ""
                     text: qsTr("Open on the site")
                     onClicked: { errorDialog.close(); Qt.openUrlExternally(player.errorPage) }
+                }
+                FlatButton { // the user's call, for this stream only: the error goes, which closes this dialog
+                    objectName: "openAnyway" // DevHooks: click=openAnyway
+                    visible: player.certificateError
+                    text: qsTr("Open anyway")
+                    onClicked: player.openAnyway()
                 }
                 FlatButton {
                     text: qsTr("Open another video")
@@ -489,6 +496,7 @@ FocusScope {
                     ToolTip.delay: 500
                     contentItem: Label {
                         text: qualityButton.text
+                        textFormat: Text.PlainText
                         color: "white"
                         font.weight: Font.DemiBold
                         horizontalAlignment: Text.AlignHCenter

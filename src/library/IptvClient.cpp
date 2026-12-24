@@ -1,5 +1,6 @@
 #include "IptvClient.h"
 #include "AppHome.h"
+#include "PublicHost.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -99,8 +100,11 @@ void IptvClient::load()
             reply->deleteLater();
             const int code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
             if (reply->error() == QNetworkReply::NoError && code == 200) {
+                const QByteArray bytes = reply->readAll();
                 QSaveFile out(file(name));
-                if (!(out.open(QIODevice::WriteOnly) && out.write(reply->readAll()) >= 0 && out.commit()))
+                if (!QJsonDocument::fromJson(bytes).isArray()) // a broken download would count as fresh for a day
+                    qWarning("iptv: %s isn't a JSON list; keeping the old copy", qPrintable(name));
+                else if (!(out.open(QIODevice::WriteOnly) && out.write(bytes) >= 0 && out.commit()))
                     qWarning("iptv: couldn't save %s", qPrintable(name));
             } else if (code == 304) {
                 QFile f(file(name)); // unchanged: fresh for another day
@@ -128,7 +132,13 @@ void IptvClient::fetched()
             read(QStringLiteral("channels")), read(QStringLiteral("streams")), read(QStringLiteral("logos")),
             read(QStringLiteral("countries")), read(QStringLiteral("categories")), read(QStringLiteral("blocklist"))));
         QMetaObject::invokeMethod(this, [this, catalog] {
-            m_catalog = catalog;
+            if (catalog->channels.isEmpty()) // unreadable: don't keep it as fresh, so Try again downloads it anew
+                for (const QString &name : {QStringLiteral("channels"), QStringLiteral("streams")})
+                    QFile::remove(file(name));
+            {
+                QMutexLocker guard(&m_catalogLock); // logoUrl reads it from Qt's image thread
+                m_catalog = catalog;
+            }
             // Checks from earlier runs that still hold.
             const qint64 now = QDateTime::currentMSecsSinceEpoch();
             for (const QJsonValue &v : QJsonDocument::fromJson(read(QStringLiteral("checks"))).array()) {
@@ -136,9 +146,6 @@ void IptvClient::fetched()
                 if (now - at < CheckMs)
                     m_checks.insert(v[QLatin1String("url")].toString(), {v[QLatin1String("online")].toBool(), at});
             }
-            m_byId.clear();
-            for (int i = 0; i < catalog->channels.size(); ++i)
-                m_byId.insert(catalog->channels[i].id, i);
             setStatus(catalog->channels.isEmpty() ? QStringLiteral("error") : QStringLiteral("ready"),
                       catalog->channels.isEmpty() ? tr("The channel list from iptv-org couldn't be read.") : QString());
         }, Qt::QueuedConnection);
@@ -158,17 +165,17 @@ QVariantList IptvClient::categories() const
 
 QVariantMap IptvClient::channel(const QString &channelId) const
 {
-    if (!m_catalog || !m_byId.contains(channelId))
+    if (!m_catalog || !m_catalog->byId.contains(channelId))
         return {};
-    return tile(m_catalog->channels[m_byId.value(channelId)]);
+    return tile(m_catalog->channels[m_catalog->byId.value(channelId)]);
 }
 
 QVariantList IptvClient::streams(const QString &channelId) const
 {
     QVariantList out;
-    if (!m_catalog || !m_byId.contains(channelId))
+    if (!m_catalog || !m_catalog->byId.contains(channelId))
         return out;
-    const IptvChannel &c = m_catalog->channels[m_byId.value(channelId)];
+    const IptvChannel &c = m_catalog->channels[m_catalog->byId.value(channelId)];
     const QStringList states = streamStates(c);
     for (int i = 0; i < c.streams.size(); ++i) {
         const IptvStream &s = c.streams[i];
@@ -185,9 +192,9 @@ QVariantList IptvClient::streams(const QString &channelId) const
 
 bool IptvClient::stream(const QString &channelId, int index, IptvStream *out, QString *channelName) const
 {
-    if (!m_catalog || !m_byId.contains(channelId))
+    if (!m_catalog || !m_catalog->byId.contains(channelId))
         return false;
-    const IptvChannel &c = m_catalog->channels[m_byId.value(channelId)];
+    const IptvChannel &c = m_catalog->channels[m_catalog->byId.value(channelId)];
     if (c.streams.isEmpty())
         return false;
     *out = c.streams.value(index, c.streams.first());
@@ -276,17 +283,17 @@ QVariantList IptvClient::find(const QString &text, bool all, int limit) const
 
 QString IptvClient::stateOf(const QString &channelId) const
 {
-    if (!m_catalog || !m_byId.contains(channelId))
+    if (!m_catalog || !m_catalog->byId.contains(channelId))
         return {};
-    const IptvChannel &c = m_catalog->channels[m_byId.value(channelId)];
+    const IptvChannel &c = m_catalog->channels[m_catalog->byId.value(channelId)];
     return IptvCatalog::channelState(c.streams, streamStates(c));
 }
 
 int IptvClient::bestStream(const QString &channelId) const
 {
-    if (!m_catalog || !m_byId.contains(channelId))
+    if (!m_catalog || !m_catalog->byId.contains(channelId))
         return 0;
-    const IptvChannel &c = m_catalog->channels[m_byId.value(channelId)];
+    const IptvChannel &c = m_catalog->channels[m_catalog->byId.value(channelId)];
     return IptvCatalog::bestStream(c.streams, streamStates(c));
 }
 
@@ -318,7 +325,12 @@ void IptvClient::bump()
 
 QString IptvClient::logoUrl(const QString &channelId) const
 {
-    return m_catalog && m_byId.contains(channelId) ? m_catalog->channels[m_byId.value(channelId)].logo : QString();
+    std::shared_ptr<const IptvCatalog> catalog;
+    {
+        QMutexLocker guard(&m_catalogLock); // called from Qt's image thread (ArtworkProvider)
+        catalog = m_catalog;
+    }
+    return catalog && catalog->byId.contains(channelId) ? catalog->channels[catalog->byId.value(channelId)].logo : QString();
 }
 
 QStringList IptvClient::streamStates(const IptvChannel &c) const
@@ -335,9 +347,9 @@ QStringList IptvClient::streamStates(const IptvChannel &c) const
 
 void IptvClient::check(const QString &channelId)
 {
-    if (!m_catalog || !m_byId.contains(channelId))
+    if (!m_catalog || !m_catalog->byId.contains(channelId))
         return;
-    const int index = m_byId.value(channelId);
+    const int index = m_catalog->byId.value(channelId);
     const QStringList states = streamStates(m_catalog->channels[index]);
     if (!states.contains(QString()))
         return; // none to check: all checked lately, or no streams
@@ -363,36 +375,44 @@ void IptvClient::pump()
                 break;
             }
             m_running.insert(s.url);
-            QNetworkRequest request{QUrl(s.url)};
-            request.setTransferTimeout(CheckTimeoutMs);
-            // HTTP/1.1, as mpv asks: some stream hosts get HTTP/2 wrong, and a check must see what the player will.
-            request.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
-            if (!s.referrer.isEmpty())
-                request.setRawHeader("Referer", s.referrer.toUtf8().replace('\r', "").replace('\n', ""));
-            if (!s.userAgent.isEmpty())
-                request.setHeader(QNetworkRequest::UserAgentHeader, QString(s.userAgent).remove(QLatin1Char('\r')).remove(QLatin1Char('\n')));
-            QNetworkReply *reply = m_net.get(request);
-            auto done = std::make_shared<bool>(false);
-            const QString url = s.url;
-            const auto judge = [this, reply, done, url] {
-                if (*done)
-                    return;
-                *done = true;
-                const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-                const bool online = reply->error() == QNetworkReply::NoError || reply->bytesAvailable() > 0
-                    ? IptvCatalog::looksLive(status, reply->rawHeader("Content-Type"), reply->peek(CheckBytes))
-                    : false;
-                reply->abort(); // a live stream never ends on its own: stop reading here
-                reply->deleteLater();
-                checked(url, online);
-            };
-            connect(reply, &QNetworkReply::readyRead, this, [reply, judge] {
-                if (reply->bytesAvailable() >= CheckBytes)
-                    judge();
-            });
-            connect(reply, &QNetworkReply::finished, this, judge);
+            // Only to a public host: nobody clicked this (PublicHost.h). A local one is never checked: it counts as dead.
+            PublicHost::check(QUrl(s.url), this, [this, s](bool ok) { ok ? startCheck(s) : checked(s.url, false); });
         }
     }
+}
+
+void IptvClient::startCheck(const IptvStream &s)
+{
+    QNetworkRequest request{QUrl(s.url)};
+    request.setTransferTimeout(CheckTimeoutMs);
+    // HTTP/1.1, as mpv asks: some stream hosts get HTTP/2 wrong, and a check must see what the player will.
+    request.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
+    PublicHost::guardRedirects(request);
+    if (!s.referrer.isEmpty())
+        request.setRawHeader("Referer", s.referrer.toUtf8().replace('\r', "").replace('\n', ""));
+    if (!s.userAgent.isEmpty())
+        request.setHeader(QNetworkRequest::UserAgentHeader, QString(s.userAgent).remove(QLatin1Char('\r')).remove(QLatin1Char('\n')));
+    QNetworkReply *reply = m_net.get(request);
+    PublicHost::guardRedirects(reply);
+    auto done = std::make_shared<bool>(false);
+    const QString url = s.url;
+    const auto judge = [this, reply, done, url] {
+        if (*done)
+            return;
+        *done = true;
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const bool online = reply->error() == QNetworkReply::NoError || reply->bytesAvailable() > 0
+            ? IptvCatalog::looksLive(status, reply->rawHeader("Content-Type"), reply->peek(CheckBytes))
+            : false;
+        reply->abort(); // a live stream never ends on its own: stop reading here
+        reply->deleteLater();
+        checked(url, online);
+    };
+    connect(reply, &QNetworkReply::readyRead, this, [reply, judge] {
+        if (reply->bytesAvailable() >= CheckBytes)
+            judge();
+    });
+    connect(reply, &QNetworkReply::finished, this, judge);
 }
 
 void IptvClient::checked(const QString &url, bool online)

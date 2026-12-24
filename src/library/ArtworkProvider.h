@@ -1,6 +1,8 @@
 #pragma once
 
+#include <QHash>
 #include <QNetworkAccessManager>
+#include <QPointer>
 #include <QQuickAsyncImageProvider>
 #include <QSet>
 
@@ -17,6 +19,12 @@ private:
     // quiet: a failure is an empty picture, not an error (iptv-org lists many logos that are gone; the row shows a letter)
     void fetch(QQuickImageResponse *response, const QString &dir, const QString &name, const QUrl &url, const QSize &requestedSize,
                bool quiet = false);
+    void fetchLogo(QQuickImageResponse *response, const QString &channel, const QSize &requestedSize); // main thread
+    void finishWaiting(const QUrl &url, const QByteArray &bytes, const QString &file, const QString &dir, bool quiet,
+                       const QString &name, bool ok, const QString &error); // main thread
+    struct Waiter { QQuickImageResponse *response; QSize size; };
+    QHash<QUrl, QList<Waiter>> m_inflight; // downloads under way and who waits for each; main thread only
+    QHash<QUrl, QPointer<QNetworkReply>> m_replies; // their replies, once started
     QNetworkAccessManager m_net; // lives on the main thread, where the provider is made; used only from there
     QSet<QString> m_gone; // quiet downloads that failed this run (dead logos): not asked again; main thread only
 };

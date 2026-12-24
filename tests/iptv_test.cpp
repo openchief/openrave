@@ -2,6 +2,7 @@
 // dropped, each channel gets its best logo, its streams and feed count, and the list is ordered by country, then name.
 // Run with ctest.
 #include "IptvData.h"
+#include "PublicHost.h"
 
 #include <cstdio>
 
@@ -68,6 +69,13 @@ int main()
 
     expect(IptvCatalog::web("http://a.test/x") && IptvCatalog::web("https://a.test/x"), "http and https are fine");
     expect(!IptvCatalog::web("ftp://a.test/x") && !IptvCatalog::web("http:///x") && !IptvCatalog::web(""), "nothing else");
+
+    // Automatic requests (checks, logos) only go to public hosts.
+    for (const char *local : {"localhost", "printer.local", "router.lan", "127.0.0.1", "10.0.0.8", "192.168.1.1", "172.16.4.2",
+                              "169.254.1.1", "100.64.0.1", "0.0.0.0", "::1", "fe80::1", "fd00::2", "app.localhost", "nas"})
+        expect(!PublicHost::name(local), QStringLiteral("local host refused: %1").arg(local).toStdString().c_str());
+    for (const char *open : {"iptv-org.github.io", "8.8.8.8", "2001:4860:4860::8888", "cdn.example.com"})
+        expect(PublicHost::name(open), QStringLiteral("public host allowed: %1").arg(open).toStdString().c_str());
 
     // Natural order: "1TV" before "11 TV".
     const IptvCatalog n = IptvCatalog::build(R"([{"id": "a", "name": "11 TV", "country": "AF"}, {"id": "b", "name": "1TV", "country": "AF"}])",

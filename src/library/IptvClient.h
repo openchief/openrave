@@ -4,6 +4,7 @@
 
 #include <QColor>
 #include <QNetworkAccessManager>
+#include <QMutex>
 #include <QObject>
 #include <QSet>
 #include <QtQml/qqmlregistration.h>
@@ -80,12 +81,13 @@ private:
     QVariantMap tile(const IptvChannel &c) const;
     void bump(); // revision + 1, once per event loop pass
     void pump(); // start queued checks while there's room
+    void startCheck(const IptvStream &s); // its host is public: read the start of the stream
     void checked(const QString &url, bool online);
     void saveChecks();
 
     QNetworkAccessManager m_net;
-    std::shared_ptr<const IptvCatalog> m_catalog;
-    QHash<QString, int> m_byId; // channel id -> index in the catalogue
+    std::shared_ptr<const IptvCatalog> m_catalog; // replaced whole, never changed: a copy stays valid on any thread
+    mutable QMutex m_catalogLock; // around m_catalog for logoUrl, the one reader off the main thread
     QHash<QString, QString> m_colors; // channel id -> tile colour "#rrggbb"
     QString m_status, m_error, m_country;
     int m_pending = 0;

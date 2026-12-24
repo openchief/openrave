@@ -36,6 +36,7 @@ struct IptvCatalog
 {
     QList<IptvChannel> channels; // by country name, then channel name
     QList<std::pair<QString, QString>> categories; // id, name: those the channels use, by name
+    QHash<QString, int> byId; // channel id -> index in channels
 
     static QJsonArray array(const QByteArray &json) { return QJsonDocument::fromJson(json).array(); }
 
@@ -118,6 +119,8 @@ struct IptvCatalog
             const int byCountry = natural.compare(a.countryName, b.countryName);
             return byCountry != 0 ? byCountry < 0 : natural.compare(a.name, b.name) < 0;
         });
+        for (int i = 0; i < out.channels.size(); ++i)
+            out.byId.insert(out.channels[i].id, i);
         for (const QString &id : usedCategories)
             out.categories.append({id, categoryNames.value(id, id)});
         std::sort(out.categories.begin(), out.categories.end(),

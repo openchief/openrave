@@ -467,6 +467,7 @@ ApplicationWindow {
                     spacing: 6
                     Label {
                         text: categoryButton.text
+                        textFormat: Text.PlainText
                         color: categoryButton.current !== "" || categoryButton.hovered ? Theme.textPrimary : Theme.gray300
                         font.weight: Font.DemiBold
                         elide: Text.ElideRight
@@ -512,6 +513,7 @@ ApplicationWindow {
                                 Label {
                                     Layout.fillWidth: true
                                     text: choice.modelData.name
+                                    textFormat: Text.PlainText
                                     color: Theme.textPrimary
                                     elide: Text.ElideRight
                                 }
@@ -637,6 +639,7 @@ ApplicationWindow {
     TrailerPlayer {
         id: trailer
         objectName: "trailer" // DevHooks: OPENRAVE_TRAILER
+        webVideo: window.webVideo
         property bool filmWasMuted: false
         onAboutToShow: { filmWasMuted = playerView.film.muted; playerView.film.muted = true }
         onClosed: playerView.film.muted = filmWasMuted

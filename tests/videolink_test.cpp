@@ -35,6 +35,9 @@ int main()
     expect(VideoLink::id("https://www.example.com/playlist/" + id), "", "unknown path prefix");
     expect(VideoLink::id("file:///tmp/" + id), "", "file link");
     expect(VideoLink::id("javascript:alert(1)//?v=" + id), "", "other scheme");
+    // A stream or media file is played as one, whatever its query says (the host isn't checked).
+    expect(VideoLink::id("https://tv.example.net/live/index.m3u8?v=" + id), "", "stream playlist with ?v=");
+    expect(VideoLink::id("https://cdn.example.net/files/movie.MP4?v=" + id), "", "media file with ?v=");
 
     if (failures == 0)
         std::printf("videolink: all passed\n");

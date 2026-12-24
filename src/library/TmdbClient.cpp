@@ -31,7 +31,7 @@ void TmdbClient::get(const QString &path, const QVariantMap &query, int maxAgeHo
 
     QUrlQuery q;
     for (auto it = query.constBegin(); it != query.constEnd(); ++it) // QVariantMap is sorted: same query, same file
-        q.addQueryItem(it.key(), it.value().toString());
+        q.addQueryItem(it.key(), QString::fromLatin1(QUrl::toPercentEncoding(it.value().toString()))); // it expects encoded text
     QUrl url(QStringLiteral("https://api.themoviedb.org/3/") + path);
     url.setQuery(q);
 

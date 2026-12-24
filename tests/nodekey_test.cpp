@@ -2,6 +2,10 @@
 // file is reported, never replaced. Run with ctest.
 #include "NodeKey.h"
 
+#ifdef Q_OS_UNIX
+#include <sys/stat.h>
+#endif
+
 #include <QTemporaryDir>
 
 #include <cstdio>
@@ -45,6 +49,14 @@ int main()
     expect(QFile::link(real, link), "test link made");
     error.clear();
     expect(NodeKey::loadOrCreate(link, &error).isEmpty() && !error.isEmpty() && !seed2.isEmpty(), "a symlinked key is refused");
+
+#ifdef Q_OS_UNIX
+    // A FIFO in its place is refused at once, not waited on (opening one for reading blocks until a writer comes).
+    const QString fifo = dir.filePath("fifo.json");
+    expect(::mkfifo(QFile::encodeName(fifo).constData(), 0600) == 0, "test fifo made");
+    error.clear();
+    expect(NodeKey::loadOrCreate(fifo, &error).isEmpty() && !error.isEmpty(), "a fifo key is refused");
+#endif
 
     // An oversized file is refused, not read whole.
     const QString big = dir.filePath("big.json");
