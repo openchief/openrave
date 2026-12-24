@@ -612,8 +612,7 @@ FocusScope {
                     visible: player.loaded
                     icon.source: player.recording ? "../../assets/icons/record-fill.svg" : "../../assets/icons/record.svg" // Phosphor "record"
                     icon.color: player.recording ? "#ff4d4d" : "white"
-                    tip: player.recording ? qsTr("Stop recording (R)")
-                         : player.canRecord ? qsTr("Record (R)") : qsTr("Can't record this: its sound comes as a separate stream")
+                    tip: player.recording ? qsTr("Stop recording (R)") : qsTr("Record (R)")
                     onClicked: view.toggleRecording()
                 }
                 Label {

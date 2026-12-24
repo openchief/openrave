@@ -121,6 +121,17 @@ int main()
     }
     expect(videoCount == 36 && audioCount == 36, "36 frames and 36 sound packets kept");
 
+    // A stretch, as mpv's dump-cache needs: from the first keyframe at or after 0.5 s (frame 14, 0.56 s) to 1.2 s.
+    const QString part = dir.filePath("part.mkv");
+    make(part, 40, 4, true, true);
+    expect(std::abs(RecordingTrim::toFirstKeyframe(part, 0.5, 1.2) - 0.64) < 0.01, "0.64 s left of the stretch");
+    int partVideo = -1, partFrames = 0, partSound = 0;
+    for (const Packet &p : read(part, &partVideo)) {
+        expect(p.time > -0.001 && p.time < 0.65, "only the stretch, from zero");
+        (p.stream == partVideo ? partFrames : partSound)++;
+    }
+    expect(partFrames == 17 && partSound == 17, "frames 14 to 30, picture and sound");
+
     // Already starting at a keyframe: left as it was, byte for byte.
     const QString clean = dir.filePath("clean.mkv");
     make(clean, 40, 0, true, true);

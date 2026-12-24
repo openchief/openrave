@@ -6,6 +6,7 @@
 #include <QThread>
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 
 extern "C" {
@@ -74,39 +75,45 @@ void RecordingTrim::waitUntilWritten(const QString &file)
     }
 }
 
-double RecordingTrim::toFirstKeyframe(const QString &file)
+double RecordingTrim::toFirstKeyframe(const QString &file, double from, double to, double endsAt)
 {
     Input in = open(file);
     if (!in)
         return 0;
     const double length = in->duration > 0 ? double(in->duration) / AV_TIME_BASE : 0;
-    const double startUs = in->start_time != AV_NOPTS_VALUE ? double(in->start_time) : 0;
+    if (endsAt >= 0) { // onto the file's own timeline, which starts where endsAt - length is
+        from -= endsAt - length;
+        to -= endsAt - length;
+    }
+    const double start = in->start_time != AV_NOPTS_VALUE ? double(in->start_time) / AV_TIME_BASE : 0;
+    const auto seconds = [&](const AVPacket *p) { return timeOf(p) * av_q2d(in->streams[p->stream_index]->time_base) - start; };
     const int video = av_find_best_stream(in.get(), AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
-    if (video < 0)
-        return length; // sound only: every packet stands on its own
-    const AVRational videoBase = in->streams[video]->time_base;
     std::unique_ptr<AVPacket, void (*)(AVPacket *)> pkt(av_packet_alloc(), [](AVPacket *p) { av_packet_free(&p); });
     if (!pkt)
         return 0;
 
-    // First pass: where the first keyframe is, and whether any picture comes before it.
+    // First pass: where the first keyframe at or after `from` is, and whether anything comes before it. Sound only:
+    // every packet stands on its own, so it starts at `from`.
     int64_t key = AV_NOPTS_VALUE;
-    bool before = false;
-    while (key == AV_NOPTS_VALUE && av_read_frame(in.get(), pkt.get()) >= 0) {
+    double cut = std::max(0.0, from);
+    bool before = from > 0.0005;
+    while (video >= 0 && key == AV_NOPTS_VALUE && av_read_frame(in.get(), pkt.get()) >= 0) {
         if (pkt->stream_index == video) {
-            if (pkt->flags & AV_PKT_FLAG_KEY)
+            if ((pkt->flags & AV_PKT_FLAG_KEY) && seconds(pkt.get()) >= from - 0.0005) {
                 key = timeOf(pkt.get());
-            else
+                cut = seconds(pkt.get());
+            } else {
                 before = true;
+            }
         }
         av_packet_unref(pkt.get());
     }
-    if (key == AV_NOPTS_VALUE)
+    if (video >= 0 && key == AV_NOPTS_VALUE)
         return NoPicture;
-    if (!before)
-        return length; // already starts at a keyframe: not worth rewriting
+    if (!before && to >= length)
+        return length; // already starts at a keyframe and ends where asked: not worth rewriting
 
-    // Second pass: copy from that keyframe on, into a new file that replaces this one.
+    // Second pass: copy that stretch into a new file that replaces this one.
     in = open(file);
     if (!in)
         return 0;
@@ -141,28 +148,27 @@ double RecordingTrim::toFirstKeyframe(const QString &file)
     if (avformat_write_header(out.get(), nullptr) < 0)
         return 0; // QSaveFile drops what was written: the recording stays as it was
 
-    const int64_t cutUs = av_rescale_q(key, videoBase, AV_TIME_BASE_Q);
-    bool started = false;
+    bool started = video < 0;
     bool ok = true;
     while (ok && av_read_frame(in.get(), pkt.get()) >= 0) {
         const int s = pkt->stream_index;
-        const int64_t t = timeOf(pkt.get());
-        const int64_t cut = av_rescale_q(cutUs, AV_TIME_BASE_Q, in->streams[s]->time_base);
+        const double t = seconds(pkt.get());
         bool keep;
         if (s == video) {
-            started = started || ((pkt->flags & AV_PKT_FLAG_KEY) && t == key);
+            started = started || ((pkt->flags & AV_PKT_FLAG_KEY) && timeOf(pkt.get()) == key);
             keep = started && (pkt->pts == AV_NOPTS_VALUE || pkt->pts >= key); // not frames shown before the keyframe
         } else {
-            keep = t != AV_NOPTS_VALUE && t >= cut;
+            keep = timeOf(pkt.get()) != AV_NOPTS_VALUE && t >= cut - 0.0005;
         }
-        if (!keep) {
+        if (!keep || t > to) {
             av_packet_unref(pkt.get());
             continue;
         }
+        const int64_t shift = int64_t(std::llround((cut + start) / av_q2d(in->streams[s]->time_base)));
         if (pkt->pts != AV_NOPTS_VALUE)
-            pkt->pts -= cut;
+            pkt->pts -= shift;
         if (pkt->dts != AV_NOPTS_VALUE)
-            pkt->dts -= cut;
+            pkt->dts -= shift;
         av_packet_rescale_ts(pkt.get(), in->streams[s]->time_base, out->streams[s]->time_base);
         pkt->pos = -1;
         ok = av_interleaved_write_frame(out.get(), pkt.get()) >= 0; // takes the packet
@@ -172,5 +178,5 @@ double RecordingTrim::toFirstKeyframe(const QString &file)
     avio_flush(io);
     if (io->error < 0 || !save.commit())
         return 0;
-    return std::max(0.0, length - std::max(0.0, (cutUs - startUs) / AV_TIME_BASE));
+    return std::max(0.0, std::min(to, length) - cut);
 }

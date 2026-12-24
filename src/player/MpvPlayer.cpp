@@ -340,7 +340,6 @@ void MpvPlayer::load(const QUrl &file)
     if (!file.isLocalFile())
         return; // shortcut: local files only until torrents (Phase 2)
     stopResolving(); // a web video still being looked up must not replace this file when it arrives
-    m_separateAudio = false;
     m_openKind = QStringLiteral("file");
     const QString path = file.toLocalFile();
     const QFileInfo info(path);
@@ -677,10 +676,9 @@ void MpvPlayer::openStream(const QByteArray &video, const QByteArray &audio, dou
 {
     loadExtensions();
     m_lastStream = {video, audio, referrer, userAgent, start};
-    m_separateAudio = !audio.isEmpty();
     m_certificateFailed = false;
     QByteArray v = video, a = audio, at = QByteArray::number(start, 'f', 3), ref = referrer, ua = userAgent, no = "no";
-    char name[] = "name", urlKey[] = "url", flags[] = "flags", options[] = "options", audioFile[] = "audio-file";
+    char name[] = "name", urlKey[] = "url", flags[] = "flags", options[] = "options";
     char startKey[] = "start", loadfile[] = "loadfile", replace[] = "replace", referrerKey[] = "referrer", uaKey[] = "user-agent";
     char tlsKey[] = "tls-verify";
     mpv_node optionValues[11]{};
@@ -715,10 +713,12 @@ void MpvPlayer::openStream(const QByteArray &video, const QByteArray &audio, dou
         optionValues[count].format = MPV_FORMAT_STRING;
         optionValues[count++].u.string = value->data();
     }
+    // Picture and sound in two files (a web video): one EDL input with a stream from each, so mpv's cache, and so a
+    // recording (dump-cache), holds both as it would one file. Each address goes in with its length: nothing in it is
+    // read as EDL.
     if (!a.isEmpty()) {
-        optionKeys[count] = audioFile;
-        optionValues[count].format = MPV_FORMAT_STRING;
-        optionValues[count++].u.string = a.data();
+        const auto stream = [](const QByteArray &url) { return "!new_stream;!no_clip;%" + QByteArray::number(url.size()) + '%' + url; };
+        v = "edl://" + stream(video) + ';' + stream(audio);
     }
     if (start >= 0) {
         optionKeys[count] = startKey;
@@ -763,7 +763,7 @@ void MpvPlayer::openAnyway()
 QString MpvPlayer::startRecording()
 {
     if (!canRecord())
-        return m_loaded ? tr("This can't be recorded: its sound comes as a separate stream.") : tr("Nothing is playing.");
+        return tr("Nothing is playing.");
     if (recording())
         return {};
     const QString dir = AppHome::path() + QStringLiteral("/recordings");
@@ -792,7 +792,18 @@ QString MpvPlayer::startRecording()
             setString("sid", "no");
         }
     }
-    setString("stream-record", file.toUtf8());
+    if (m_openKind == QLatin1String("file")) {
+        // A file is read only a little ahead of what plays (no cache), so what mpv reads from now on is what plays.
+        m_dumpFrom = -1;
+        setString("stream-record", file.toUtf8());
+    } else {
+        // A stream is read ahead into mpv's cache, as far as the network allows: written from what plays, out of that
+        // cache and on as more arrives, so nothing is downloaded twice. The end is cut where it stops (stopRecording).
+        m_dumpFrom = m_position;
+        const QByteArray from = QByteArray::number(m_position, 'f', 3), path = file.toUtf8();
+        const char *dump[] = {"dump-cache", from.constData(), "no", path.constData(), nullptr};
+        mpv_command_async(m_mpv.get(), 0, dump);
+    }
     emit recordingChanged();
     return {};
 }
@@ -803,8 +814,19 @@ void MpvPlayer::stopRecording()
         return;
     const QString file = std::exchange(m_recordingFile, {});
     const double since = std::exchange(m_recordingSince, 0);
-    // mpv finishes and closes the file on its demuxer thread a moment later: the trim below waits for that.
-    mpv_set_property_string(m_mpv.get(), "stream-record", "");
+    // mpv finishes and closes the file on its demuxer thread a moment later: the trim below waits for that. A dump runs
+    // to the end of the cache: it's stopped first, then where the cache ends is read, so the two agree (a segment
+    // arriving in between would make the cut miss by its length).
+    const double from = std::exchange(m_dumpFrom, -1), to = m_position;
+    double cacheEnd = -1;
+    if (from >= 0) {
+        const char *stop[] = {"dump-cache", "0", "no", "", nullptr};
+        mpv_command(m_mpv.get(), stop);
+        if (mpv_get_property(m_mpv.get(), "demuxer-cache-time", MPV_FORMAT_DOUBLE, &cacheEnd) < 0)
+            cacheEnd = -1;
+    } else {
+        mpv_set_property_string(m_mpv.get(), "stream-record", "");
+    }
     if (const int captions = std::exchange(m_captionsOffForRecording, 0); captions > 0 && m_loaded)
         setString("sid", QByteArray::number(captions)); // as they were before recording (startRecording)
     emit recordingChanged();
@@ -821,10 +843,12 @@ void MpvPlayer::stopRecording()
     const char *shot[] = {"screenshot-to-file", picture.constData(), "video", nullptr};
     if (mpv_command_async(m_mpv.get(), RecordingPicture, shot) < 0)
         savedPart(std::exchange(m_savedRecording, {})); // no picture, but saved all the same
-    m_trimming.start([this, file] {
+    m_trimming.start([this, file, from, to, cacheEnd] {
         RecordingTrim::waitUntilWritten(file);
         // Under 4 KB is a file with no picture or sound in it (an empty .mkv is about 400 bytes): nothing was recorded.
-        const double length = QFileInfo(file).size() < 4096 ? RecordingTrim::NoPicture : RecordingTrim::toFirstKeyframe(file);
+        const double length = QFileInfo(file).size() < 4096 ? RecordingTrim::NoPicture
+                              : cacheEnd >= 0 ? RecordingTrim::toFirstKeyframe(file, from, to, cacheEnd)
+                                              : RecordingTrim::toFirstKeyframe(file);
         QMetaObject::invokeMethod(this, [this, file, length] {
             m_saving[file].length = length;
             savedPart(file);
@@ -1083,22 +1107,6 @@ void MpvPlayer::onEvents()
             } else if (e->reply_userdata == TrackList) {
                 m_tracks.clear();
                 const QVariantList all = has ? fromNode(*static_cast<mpv_node *>(p->data)).toList() : QVariantList();
-                // An HLS stream's chosen audio with no variant bitrate while its video has one: the audio is a playlist
-                // of its own, which mpv's recorder can't record with the picture (canRecord).
-                bool videoInVariant = false, audioOnItsOwn = false;
-                for (const QVariant &v : all) {
-                    const QVariantMap t = v.toMap();
-                    if (!t.value("selected").toBool())
-                        continue;
-                    if (t.value("type") == QLatin1String("video"))
-                        videoInVariant = t.contains("hls-bitrate");
-                    else if (t.value("type") == QLatin1String("audio"))
-                        audioOnItsOwn = !t.contains("hls-bitrate");
-                }
-                if (const bool separate = videoInVariant && audioOnItsOwn; separate != m_separateAudioTrack) {
-                    m_separateAudioTrack = separate;
-                    emit loadedChanged(); // canRecord moved (its notify signal)
-                }
                 for (const QVariant &v : all) {
                     const QVariantMap t = v.toMap();
                     const QString type = t.value("type").toString();
