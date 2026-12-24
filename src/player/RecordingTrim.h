@@ -7,7 +7,7 @@
 #include <QString>
 
 namespace RecordingTrim {
-constexpr double NoPicture = -1; // has video but not one keyframe: nothing in it can be shown
+constexpr double NoPicture = -1; // has video but no keyframe (where asked): nothing in it can be shown
 // Waits (up to 10 s) until whoever writes the file has finished it: its header has the length, or it hasn't grown for
 // a second. mpv closes a recording on its demuxer thread a moment after stream-record is turned off.
 void waitUntilWritten(const QString &file);

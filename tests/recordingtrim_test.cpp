@@ -132,6 +132,12 @@ int main()
     }
     expect(partFrames == 17 && partSound == 17, "frames 14 to 30, picture and sound");
 
+    // A stretch with no keyframe in it (a short recording of a channel whose keyframes are far apart): the next one is
+    // past where it stopped, so nothing in it can be shown.
+    const QString gap = dir.filePath("gap.mkv");
+    make(gap, 40, 4, true, true);
+    expect(RecordingTrim::toFirstKeyframe(gap, 0.6, 0.9) == RecordingTrim::NoPicture, "no keyframe in the stretch, no picture");
+
     // Already starting at a keyframe: left as it was, byte for byte.
     const QString clean = dir.filePath("clean.mkv");
     make(clean, 40, 0, true, true);

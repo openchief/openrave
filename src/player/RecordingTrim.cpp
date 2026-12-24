@@ -108,8 +108,8 @@ double RecordingTrim::toFirstKeyframe(const QString &file, double from, double t
         }
         av_packet_unref(pkt.get());
     }
-    if (video >= 0 && key == AV_NOPTS_VALUE)
-        return NoPicture;
+    if ((video >= 0 && key == AV_NOPTS_VALUE) || cut > to)
+        return NoPicture; // no keyframe before where it stopped (a dump goes on past it): no picture to keep
     if (!before && to >= length)
         return length; // already starts at a keyframe and ends where asked: not worth rewriting
 
