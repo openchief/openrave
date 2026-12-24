@@ -200,7 +200,7 @@ if(NOT ANDROID AND (OPENRAVE_ROOMS OR OPENRAVE_WEB_VIDEO OR OPENRAVE_EXTENSIONS)
         set(BARE_FOREIGN android-* ios-* darwin-* win32-*)
     endif()
     set(BARE_EXCLUDES PATTERN test.js EXCLUDE PATTERN package-lock.json EXCLUDE PATTERN bare-subprocess EXCLUDE
-        PATTERN bare-runtime-* EXCLUDE)
+        PATTERN bare-runtime-* EXCLUDE PATTERN .bin EXCLUDE) # .bin: CLI links into dev packages left out, dangling
     foreach(platform IN LISTS BARE_FOREIGN)
         list(APPEND BARE_EXCLUDES PATTERN ${platform} EXCLUDE)
     endforeach()
