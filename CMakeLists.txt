@@ -57,6 +57,7 @@ qt_add_qml_module(openrave
         src/qml/library/MediaRow.qml
         src/qml/library/MediaCard.qml
         src/qml/library/FavoritesPage.qml
+        src/qml/library/AvailablePage.qml
         src/qml/components/RoundImage.qml
         src/qml/components/EmptyState.qml
         src/qml/library/TmdbAttribution.qml
@@ -77,12 +78,13 @@ qt_add_qml_module(openrave
         src/library/TmdbClient.h src/library/TmdbClient.cpp src/library/ArtworkProvider.h src/library/ArtworkProvider.cpp
         src/library/IptvData.h src/library/IptvClient.h src/library/IptvClient.cpp
         src/library/FavoritesData.h src/library/Favorites.h src/library/Favorites.cpp
+        src/library/Recordings.h src/library/Recordings.cpp
         src/extensions/ExtensionManifest.h src/extensions/Extensions.h src/extensions/Extensions.cpp
     RESOURCES src/assets/icons/door.svg src/assets/icons/gear.svg src/assets/icons/copy.svg src/assets/icons/check.svg
         src/assets/icons/user-switch.svg src/assets/icons/user-circle-minus.svg src/assets/icons/dots-three-vertical.svg src/assets/images/logo.svg src/assets/images/tmdb-logo.svg
         src/assets/icons/chat-circle-text.svg
         src/assets/icons/warehouse.svg src/assets/icons/list-plus.svg src/assets/icons/arrows-down-up.svg
-        src/assets/icons/record.svg src/assets/icons/record-fill.svg
+        src/assets/icons/record.svg src/assets/icons/record-fill.svg src/assets/icons/trash.svg
         src/assets/icons/play.svg src/assets/icons/pause.svg src/assets/icons/folder-open.svg
         src/assets/icons/arrow-counter-clockwise.svg src/assets/icons/rewind.svg src/assets/icons/fast-forward.svg src/assets/icons/frame-corners.svg src/assets/icons/crop.svg src/assets/icons/subtitles.svg
         src/assets/icons/translate.svg src/assets/icons/speaker-high.svg src/assets/icons/speaker-x.svg
@@ -293,6 +295,13 @@ if(NOT ANDROID AND NOT IOS)
     target_include_directories(cachetrim_test PRIVATE ${OPENRAVE_SRC_DIRS})
     target_link_libraries(cachetrim_test PRIVATE Qt6::Core)
     add_test(NAME cachetrim COMMAND cachetrim_test)
+
+    qt_add_executable(recordings_test tests/recordings_test.cpp src/library/Recordings.cpp)
+    set_target_properties(recordings_test PROPERTIES MACOSX_BUNDLE FALSE WIN32_EXECUTABLE FALSE AUTOMOC ON)
+    target_include_directories(recordings_test PRIVATE ${OPENRAVE_SRC_DIRS})
+    target_compile_definitions(recordings_test PRIVATE OPENRAVE_AVAILABLE) # the section that lists them
+    target_link_libraries(recordings_test PRIVATE Qt6::Core Qt6::Qml)
+    add_test(NAME recordings COMMAND recordings_test)
 
     qt_add_executable(extensions_test tests/extensions_test.cpp)
     set_target_properties(extensions_test PROPERTIES MACOSX_BUNDLE FALSE WIN32_EXECUTABLE FALSE)

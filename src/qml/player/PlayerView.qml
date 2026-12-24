@@ -29,6 +29,7 @@ FocusScope {
     Connections {
         target: player
         function onRecordingSaved(file) {
+            if (Features.available) Recordings.reload() // Available shows it now
             view.notice(file !== "" ? qsTr("Recording saved. Click to open the folder.") : qsTr("Nothing was recorded."),
                         file !== "" ? Qt.resolvedUrl("file://" + file.substring(0, file.lastIndexOf("/"))) : "")
         }
@@ -54,6 +55,10 @@ FocusScope {
     // button would. If it won't play, closing the error goes back to the channels.
     property bool playWhenOpen: false
     property bool channelPicked: false
+    function playFile(file) { // a file on this computer, just here (as the folder button opens one), and play it
+        playWhenOpen = true
+        player.load(file)
+    }
     function playChannel(channelId, stream) {
         playWhenOpen = true
         channelPicked = true

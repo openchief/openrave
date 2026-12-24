@@ -9,6 +9,7 @@
 #include <QDateTime>
 #include <clocale>
 #include <QFileInfo>
+#include <QSaveFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -37,6 +38,7 @@ namespace {
 
 enum Observed : uint64_t { Pause = 1, TimePos, Duration, PausedForCache, Volume, Mute, TrackList, Width, Height, Bars, CacheState };
 
+constexpr uint64_t RecordingPicture = 1000; // reply id of a stopped recording's screenshot (never an Observed value)
 constexpr double LiveRewindSecs = 60; // live TV keeps this much behind the playhead to go back into
 
 QVariant fromNode(const mpv_node &n)
@@ -337,6 +339,7 @@ void MpvPlayer::load(const QUrl &file)
         return; // shortcut: local files only until torrents (Phase 2)
     stopResolving(); // a web video still being looked up must not replace this file when it arrives
     m_separateAudio = false;
+    m_openKind = QStringLiteral("file");
     const QString path = file.toLocalFile();
     const QFileInfo info(path);
     m_pendingName = info.fileName();
@@ -501,6 +504,7 @@ void MpvPlayer::loadChannelStream(const QString &url, const QString &referrer, c
     setError({});
     m_pendingVideoId.clear(); // not a web video: nothing for the room to open by ID
     setLive(live);
+    m_openKind = live ? QStringLiteral("live") : QStringLiteral("stream");
     m_pendingChannel.clear();
     m_pendingName = title;
     m_pendingSize = 0;
@@ -562,6 +566,7 @@ bool MpvPlayer::loadFromExtension(const QString &link)
     setError({});
     m_pendingVideoId.clear(); // never a room's video: nothing to share
     setLive(false);
+    m_openKind = QStringLiteral("stream");
     m_pendingChannel.clear();
     setOpening(true);
     if (!AppHome::ensure() || !QDir().mkpath(source.stateDir))
@@ -786,11 +791,28 @@ void MpvPlayer::stopRecording()
     if (!recording())
         return;
     const QString file = std::exchange(m_recordingFile, {});
-    m_recordingSince = 0;
+    const double since = std::exchange(m_recordingSince, 0);
     // Synchronously, so the file is closed and complete before anyone is told it's saved.
     mpv_set_property_string(m_mpv.get(), "stream-record", "");
+    const bool saved = QFileInfo(file).size() > 0;
     emit recordingChanged();
-    emit recordingSaved(QFileInfo(file).size() > 0 ? file : QString());
+    if (!saved)
+        return emit recordingSaved(QString());
+    // Beside it, for Available (Recordings): a note of what it was, and the picture as it stops. The picture is taken
+    // asynchronously: a blocking screenshot waits on the render thread, which can be waiting on this one. The
+    // recording counts as saved once mpv answers (MPV_EVENT_COMMAND_REPLY), so the picture is there when it's listed.
+    {
+        QSaveFile note(file + QStringLiteral(".json"));
+        const QJsonObject o{{"title", m_fileName}, {"source", m_openKind.isEmpty() ? QStringLiteral("file") : m_openKind},
+                            {"started", since}, {"duration", (double(QDateTime::currentMSecsSinceEpoch()) - since) / 1000}};
+        if (note.open(QIODevice::WriteOnly) && note.write(QJsonDocument(o).toJson(QJsonDocument::Compact)) > 0)
+            note.commit();
+    }
+    m_savedRecording = file;
+    const QByteArray picture = (file + QStringLiteral(".jpg")).toUtf8();
+    const char *shot[] = {"screenshot-to-file", picture.constData(), "video", nullptr};
+    if (mpv_command_async(m_mpv.get(), RecordingPicture, shot) < 0)
+        emit recordingSaved(std::exchange(m_savedRecording, {})); // no picture, but saved all the same
 }
 
 void MpvPlayer::stopResolving()
@@ -1089,6 +1111,10 @@ void MpvPlayer::onEvents()
             }
             break;
         }
+        case MPV_EVENT_COMMAND_REPLY:
+            if (e->reply_userdata == RecordingPicture && !m_savedRecording.isEmpty()) // taken or not: the recording is saved
+                emit recordingSaved(std::exchange(m_savedRecording, {}));
+            break;
         case MPV_EVENT_LOG_MESSAGE: {
             auto *m = static_cast<mpv_event_log_message *>(e->data);
             qWarning("mpv %s: %s", m->prefix, QByteArray(m->text).trimmed().constData());

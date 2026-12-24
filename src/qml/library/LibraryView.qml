@@ -51,6 +51,7 @@ Item {
     signal openSettings()
     signal playTrailer(string videoId, string title, var player)
     signal playChannel(string channelId, int stream) // an IPTV channel (IptvPage)
+    signal playFile(url file) // a file on this computer (Available's recordings)
     property bool backgroundTrailers: true // Settings: trailers behind title pages' backdrops
     property bool mainBusy: false // see TitlePage.mainBusy
     property bool webVideo: false // Settings: video links and trailers at all
@@ -184,9 +185,7 @@ Item {
                 query: { with_genres: id, sort_by: "popularity.desc" } }))) } },
         iptv: { component: iptvPage, noKey: true, props: {} }, // not TMDB: shown with or without a key
         favorites: { component: favoritesPage, noKey: true, props: {} }, // the header's star: saved, so no key needed
-        available: { component: messagePage, props: {
-            title: qsTr("Nothing available yet"),
-            text: qsTr("Movies and episodes you link to files on this computer show up here, ready to play or watch together.") } },
+        available: { component: availablePage, noKey: true, props: {} }, // what's on this computer: no TMDB needed
         downloads: { component: messagePage, noKey: true, props: { // not TMDB: shown with or without a key
             title: qsTr("No downloads yet"),
             text: qsTr("Torrents you add will show here with their progress. The download client is coming.") } },
@@ -208,6 +207,10 @@ Item {
     Component {
         id: browsePage
         BrowsePage { sidePadding: library.sidePadding; onOpen: (type, id) => library.openTitle(type, id) }
+    }
+    Component {
+        id: availablePage
+        AvailablePage { sidePadding: library.sidePadding; onPlayFile: (file) => library.playFile(file) }
     }
     Component {
         id: favoritesPage

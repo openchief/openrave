@@ -222,9 +222,11 @@ private:
     bool m_background = false;
     bool m_live = false;
     double m_liveBack = 0, m_liveAhead = 0;
-    bool m_separateAudio = false; // the stream open has its sound as a second stream (audio-file): can't be recorded
+    bool m_separateAudio = false;
+    QString m_openKind; // what's open, for a recording's note: "file", "live" (TV) or "stream" (a link) // the stream open has its sound as a second stream (audio-file): can't be recorded
     QString m_recordingFile; // being written, while recording
     double m_recordingSince = 0;
+    QString m_savedRecording; // stopped, its picture being taken: recordingSaved comes with mpv's answer
     QString m_channelId, m_pendingChannel;
     int m_channelStream = 0, m_pendingStream = 0;
     QMetaObject::Connection m_waitForChannels; // loadChannel before the channel list is in

@@ -17,6 +17,8 @@ Item {
     property var logos: ({}) // "movie-603" → TMDB logo path
     signal open(string mediaType, int tmdbId)
     signal play(string channelId) // a channel's Watch
+    // Available adds recordings: { media_type: "recording", id (its file), name, picture (a file URL), url, meta }.
+    signal playFile(url file) // a recording's Play
 
     // English or language-free title logos; PNG first (the SVG ones don't all draw well).
     // A new list: stay on the slide showing, if it's still there (Favourites' list changes as you star things).
@@ -27,7 +29,7 @@ Item {
         current = kept >= 0 ? kept : 0
         currentKey = items[current] ? items[current].media_type + "-" + items[current].id : "" // also when current stayed but the list changed
         for (const it of items) {
-            if (it.media_type === "channel") continue // its own logo, from iptv-org
+            if (it.media_type === "channel" || it.media_type === "recording") continue // no TMDB logo for these
             const key = it.media_type + "-" + it.id
             if (key in logos) continue // asked already
             TmdbClient.get(it.media_type + "/" + it.id + "/images", { include_image_language: "en,null" }, 168, (data) => {
@@ -56,6 +58,7 @@ Item {
             required property int index
             readonly property string name: modelData.title ?? modelData.name ?? ""
             readonly property bool channel: modelData.media_type === "channel"
+            readonly property bool recording: modelData.media_type === "recording"
             readonly property string logo: hero.logos[modelData.media_type + "-" + modelData.id] ?? ""
             readonly property string logoColor: channel && IptvClient.revision >= 0 ? IptvClient.logoColor(modelData.id) : ""
             readonly property color tint: logoColor !== "" ? logoColor : Theme.page
@@ -94,7 +97,8 @@ Item {
                 anchors.fill: parent
                 // TMDB's 1280 px file even on a wider screen: it sits under two dark gradients and text, and the
                 // original is several times bigger to fetch, decode and hold.
-                source: slide.near && slide.modelData.backdrop_path ? "image://art/title/w1280" + slide.modelData.backdrop_path : ""
+                source: !slide.near ? "" : slide.recording ? slide.modelData.picture
+                        : slide.modelData.backdrop_path ? "image://art/title/w1280" + slide.modelData.backdrop_path : ""
                 sourceSize.width: Math.min(1280, Math.ceil(hero.width * Screen.devicePixelRatio))
                 fillMode: Image.PreserveAspectCrop
                 verticalAlignment: Image.AlignTop
@@ -179,7 +183,8 @@ Item {
                 RowLayout {
                     spacing: 10
                     Label {
-                        text: slide.channel ? [qsTr("Live TV"), [slide.modelData.flag ?? "", slide.modelData.countryName ?? ""].join(" ").trim()]
+                        text: slide.recording ? slide.modelData.meta
+                            : slide.channel ? [qsTr("Live TV"), [slide.modelData.flag ?? "", slide.modelData.countryName ?? ""].join(" ").trim()]
                                               .filter((s) => s !== "").join("  ·  ")
                             : [(slide.modelData.release_date ?? slide.modelData.first_air_date ?? "").slice(0, 4),
                                slide.modelData.media_type === "tv" ? qsTr("Series") : qsTr("Movie")].filter((s) => s !== "").join("  ·  ")
@@ -211,9 +216,10 @@ Item {
                 FlatButton {
                     Layout.topMargin: 6
                     accent: true
-                    icon.source: slide.channel ? "../../assets/icons/play.svg" : "../../assets/icons/info.svg" // Phosphor "play-fill", "info"
-                    text: slide.channel ? qsTr("Watch") : qsTr("More info")
-                    onClicked: slide.channel ? hero.play(slide.modelData.id) : hero.open(slide.modelData.media_type, slide.modelData.id)
+                    icon.source: slide.channel || slide.recording ? "../../assets/icons/play.svg" : "../../assets/icons/info.svg" // Phosphor "play-fill", "info"
+                    text: slide.recording ? qsTr("Play") : slide.channel ? qsTr("Watch") : qsTr("More info")
+                    onClicked: slide.recording ? hero.playFile(slide.modelData.url)
+                               : slide.channel ? hero.play(slide.modelData.id) : hero.open(slide.modelData.media_type, slide.modelData.id)
                 }
             }
         }

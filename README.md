@@ -27,7 +27,9 @@ What you leave out isn't in the app at all.
 - **Record** what plays (the ⏺ button or <kbd>R</kbd>), as VLC does: the stream is saved as it arrives, in the same
   quality with no re-encoding, as an `.mkv` in `~/.openrave/recordings`. Files, live TV and stream links record; web
   videos don't (their sound comes as a separate stream). Opening something else ends the recording. Recording what
-  you don't have the right to copy is on you.
+  you don't have the right to copy is on you. With `available`, recordings show up in **Available** (the warehouse
+  icon), laid out like Favourites: a hero of the latest, then rows of Live TV, Stream links and Files, each with its
+  picture, date, length and size. Click one to play it; hover for Show in folder and Delete.
 - Keys: <kbd>Space</kbd> play/pause, <kbd>←</kbd>/<kbd>→</kbd> 10 s, <kbd>↑</kbd>/<kbd>↓</kbd> volume,
   <kbd>M</kbd> mute, <kbd>R</kbd> record, <kbd>F</kbd> or double-click full screen.
 

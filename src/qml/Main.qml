@@ -221,6 +221,11 @@ ApplicationWindow {
                         window.showSettings = false
                         window.showPlayer = true
                     }
+                    onPlayFile: (file) => {
+                        playerView.playFile(file)
+                        window.showSettings = false
+                        window.showPlayer = true
+                    }
                     backgroundTrailers: window.backgroundTrailers
                     webVideo: window.webVideo
                     mainBusy: p2p.state === "inRoom"
