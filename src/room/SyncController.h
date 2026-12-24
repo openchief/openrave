@@ -84,6 +84,7 @@ private:
     void broadcast(bool force = false);
     void follow(bool force = false); // member: move our player to where the host is (force: even in free play)
     void reportReady();
+    void notify(); // emit changed() if a property's value really changed
     void onRoomChanged();
     void onMedia(const QJsonObject &state);
     void followHostMedia(); // member: open the web video or channel the host plays, if it changed
@@ -110,5 +111,6 @@ private:
     qint64 m_lastHostOpen = 0;
     QTimer m_heartbeat; // leader: resend the state; member: re-check drift between states
     int m_ticks = 0;
+    QVariantList m_notified; // the properties' values at the last changed()
     QJsonObject m_lastSent; // leader: the last state sent, without the position (broadcast)
 };

@@ -24,25 +24,28 @@ FocusScope {
 
     objectName: "iptvScreen" // DevHooks: showall=, the hooks' state
     property bool showAll: false
-    property var rows: [] // IptvClient.rows
-    property var results: [] // IptvClient.find, while searching
+    property var rows: [] // IptvClient.rowModels: [{ id, name, channels: IptvChannels }]
+    property var results: null // IptvClient.findModel (IptvChannels), while searching
     readonly property bool searching: search.trim() !== ""
     property int rowIndex: 0
     property int colIndex: 0
-    readonly property var focusedChannel: searching ? results[grid.currentIndex] ?? null
-                                                    : rows[rowIndex]?.channels[colIndex] ?? null
+    readonly property var focusedChannel: {
+        const c = searching ? results?.get(grid.currentIndex) : rows[rowIndex]?.channels.get(colIndex)
+        return c?.id ? c : null
+    }
     readonly property string tint: focusedChannel && IptvClient.revision >= 0 ? IptvClient.logoColor(focusedChannel.id) : ""
     property color glow: tint !== "" ? tint : Theme.page
     Behavior on glow { ColorAnimation { duration: 400 } }
 
     function reload() {
         if (IptvClient.status !== "ready") return
-        rows = IptvClient.rows(IptvClient.country, showAll)
+        rows = IptvClient.rowModels(IptvClient.country, showAll)
         rowIndex = 0
         colIndex = 0
         jumpToCategory()
     }
-    function find() { results = searching && IptvClient.status === "ready" ? IptvClient.find(search, showAll) : [] }
+    // From search itself: called from onSearchChanged, before the searching binding has caught up.
+    function find() { results = search.trim() !== "" && IptvClient.status === "ready" ? IptvClient.findModel(search, showAll) : null }
     function jumpToCategory() {
         const i = category !== "" ? rows.findIndex((r) => r.id === category) : -1
         if (i < 0) return
@@ -51,7 +54,7 @@ FocusScope {
     function moveTo(row, col) {
         if (rows.length === 0) return
         rowIndex = Math.max(0, Math.min(row, rows.length - 1))
-        colIndex = Math.max(0, Math.min(col, rows[rowIndex].channels.length - 1))
+        colIndex = Math.max(0, Math.min(col, rows[rowIndex].channels.count - 1))
         rowsView.positionViewAtIndex(rowIndex, ListView.Contain)
         const item = rowsView.itemAtIndex(rowIndex)
         if (item) item.tiles.positionViewAtIndex(colIndex, ListView.Contain)
@@ -247,15 +250,12 @@ FocusScope {
                     reuseItems: true // ChannelTile takes another channel in place (onChannelIdChanged)
                     model: rowItem.modelData.channels
                     delegate: ChannelTile {
-                        required property var modelData
                         required property int index
-                        channelId: modelData.id
-                        name: modelData.name
-                        info: modelData
+                        info: tiles.model.get(index)
                         focused: rowItem.index === screen.rowIndex && index === screen.colIndex
                         onHovered: { screen.rowIndex = rowItem.index; screen.colIndex = index }
-                        onActivated: screen.play(modelData)
-                        onMenu: picker.show(modelData)
+                        onActivated: screen.play(tiles.model.get(index))
+                        onMenu: picker.show(tiles.model.get(index))
                     }
                 }
             }
@@ -276,15 +276,12 @@ FocusScope {
             reuseItems: true
             model: screen.results
             delegate: ChannelTile {
-                required property var modelData
                 required property int index
-                channelId: modelData.id
-                name: modelData.name
-                info: modelData
+                info: grid.model.get(index)
                 focused: index === grid.currentIndex
                 onHovered: grid.currentIndex = index
-                onActivated: screen.play(modelData)
-                onMenu: picker.show(modelData)
+                onActivated: screen.play(grid.model.get(index))
+                onMenu: picker.show(grid.model.get(index))
             }
         }
     }
@@ -292,7 +289,7 @@ FocusScope {
     EmptyState {
         anchors.centerIn: parent
         width: parent.width // its text wraps to this (centred alone it had no width, and the lines piled up)
-        visible: IptvClient.status !== "ready" || (screen.searching ? screen.results.length === 0 : screen.rows.length === 0)
+        visible: IptvClient.status !== "ready" || (screen.searching ? (screen.results?.count ?? 0) === 0 : screen.rows.length === 0)
         title: IptvClient.status === "error" ? qsTr("Couldn't load the channels")
              : IptvClient.status !== "ready" ? qsTr("Loading channels…")
              : screen.searching ? qsTr("No channels match") : qsTr("No working channels here")

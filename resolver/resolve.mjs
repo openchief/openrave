@@ -1,5 +1,8 @@
 // Turns one video ID into stream URLs mpv can play. Runs in its own bare process, never the room's.
 // Usage: bare resolve.mjs <11-char id> <state dir> [--fresh]
+//        bare resolve.mjs --serve <state dir>: stays up, one request per stdin line {n, id, fresh}, one answer line
+//        {n, ...} each (any order); the site client is made once and reused, and it exits after IDLE_MS with nothing to
+//        do, or when stdin closes. Saves starting a runtime and loading the library for every video (MpvPlayer).
 //   -> one JSON line { title, duration, video, audio, height, qualities, cached }, exit code 0, or
 //      { error, blocked, page }, exit code 1. audio is null when the video stream carries its own sound; qualities is
 //      every resolution on offer, highest first, as [{ height, video, audio }] (the viewer's choice; video/audio is the
@@ -25,9 +28,9 @@ import { Constants, Innertube, Platform } from 'youtubei.js/web.bundle'
 const MAX_BANDWIDTH = 6000000 // bits/s: the best 1080p stream, not 1440p or 4K
 const KEEP_MS = 3 * 60 * 60 * 1000
 
-const id = Bare.argv[2] ?? ''
+const IDLE_MS = 5 * 60 * 1000
+const serving = Bare.argv[2] === '--serve'
 const dir = Bare.argv[3] ?? ''
-const fresh = Bare.argv.includes('--fresh')
 const out = (o) => console.log(JSON.stringify(o))
 
 globalThis.TextEncoder ??= class { encode (s) { return b4a.from(s, 'utf8') } }
@@ -72,20 +75,25 @@ Platform.load({
   Headers: fetch.Headers
 })
 
-try {
-  if (!/^[A-Za-z0-9_-]{11}$/.test(id)) throw new Error('not a video ID')
-  if (!dir) throw new Error('no state directory')
+// One user agent for good: a new one on every visit is what bots look like. The client is made once per process.
+let clientMade = null
+const client = () => (clientMade ??= (async () => {
+  const userAgent = b4a.toString(read('user-agent') ?? b4a.alloc(0)).trim()
+  const c = await Innertube.create({ retrieve_player: false, cache: new Cache(), user_agent: userAgent || undefined })
+  if (!userAgent) write('user-agent', c.session.context.client.userAgent ?? '')
+  return c
+})().catch((err) => { clientMade = null; throw err })) // a failed start (offline) is tried again next time
 
-  let kept = null // a kept answer; a damaged file is just a miss (asked again, and written over)
-  try { kept = fresh ? null : JSON.parse(read('result-' + id + '.json') ?? 'null') } catch {}
-  if (kept && kept.result && Number.isFinite(kept.at) && Date.now() - kept.at < KEEP_MS) {
-    out({ ...kept.result, cached: true })
-  } else {
-    // One user agent for good: a new one on every visit is what bots look like.
-    const userAgent = b4a.toString(read('user-agent') ?? b4a.alloc(0)).trim()
-    const client = await Innertube.create({ retrieve_player: false, cache: new Cache(), user_agent: userAgent || undefined })
-    if (!userAgent) write('user-agent', client.session.context.client.userAgent ?? '')
-    const info = await client.getBasicInfo(id, { client: 'VISIONOS' })
+// The answer for one ID: { title, ... , cached } or { error, blocked, page }.
+async function resolve (id, fresh) {
+  try {
+    if (!/^[A-Za-z0-9_-]{11}$/.test(id)) throw new Error('not a video ID')
+    if (!dir) throw new Error('no state directory')
+
+    let kept = null // a kept answer; a damaged file is just a miss (asked again, and written over)
+    try { kept = fresh ? null : JSON.parse(read('result-' + id + '.json') ?? 'null') } catch {}
+    if (kept && kept.result && Number.isFinite(kept.at) && Date.now() - kept.at < KEEP_MS) return { ...kept.result, cached: true }
+    const info = await (await client()).getBasicInfo(id, { client: 'VISIONOS' })
     const status = info.playability_status?.status
     if (status !== 'OK') {
       const e = new Error(info.playability_status?.reason || 'not playable')
@@ -101,10 +109,50 @@ try {
     if (!stream) throw new Error('the playlist has no streams')
     const result = { title: info.basic_info.title, duration: info.basic_info.duration, ...stream, qualities: playlist.variants(text) }
     write('result-' + id + '.json', JSON.stringify({ at: Date.now(), result }))
-    out({ ...result, cached: false })
+    return { ...result, cached: false }
+  } catch (err) {
+    // The video's page on the site, for "open it there" when we can't play it here.
+    return { error: err.message, blocked: err.blocked === true, page: Constants.URLS.YT_BASE + '/watch?v=' + id }
   }
-} catch (err) {
-  // The video's page on the site, for "open it there" when we can't play it here.
-  out({ error: err.message, blocked: err.blocked === true, page: Constants.URLS.YT_BASE + '/watch?v=' + id })
-  Bare.exitCode = 1
+}
+
+if (!serving) {
+  const answer = await resolve(Bare.argv[2] ?? '', Bare.argv.includes('--fresh'))
+  out(answer)
+  if (answer.error) Bare.exitCode = 1
+} else {
+  // Lines from the app; requests run side by side and answer in whatever order they finish.
+  let pending = 0
+  let idle = null
+  const quiet = () => { clearTimeout(idle); if (pending === 0) idle = setTimeout(() => Bare.exit(0), IDLE_MS) }
+  // stdin read through bare-fs (fd 0): the packages this ships with have no stream for it, and the one that does is
+  // only a development dependency here.
+  let buf = ''
+  const onData = (chunk) => {
+    buf += b4a.toString(chunk)
+    if (buf.length > 64 * 1024) buf = '' // requests are tiny; nothing sane sends this much without a newline
+    let i
+    while ((i = buf.indexOf('\n')) !== -1) {
+      const line = buf.slice(0, i)
+      buf = buf.slice(i + 1)
+      let req
+      try { req = JSON.parse(line) } catch { continue }
+      if (!req || !Number.isSafeInteger(req.n)) continue
+      pending++
+      clearTimeout(idle)
+      resolve(String(req.id ?? ''), req.fresh === true).then((answer) => {
+        out({ n: req.n, ...answer })
+        pending--
+        quiet()
+      })
+    }
+  }
+  quiet()
+  const chunk = b4a.alloc(4096)
+  for (;;) {
+    let n = 0
+    try { n = await fs.read(0, chunk, 0, chunk.byteLength, -1) } catch {}
+    if (n <= 0) Bare.exit(0) // the app closed our stdin, or went away
+    onData(chunk.subarray(0, n))
+  }
 }

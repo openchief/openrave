@@ -257,34 +257,134 @@ QVariantList IptvClient::countries() const
     return out;
 }
 
-QVariantList IptvClient::rows(const QString &country, bool all) const
+// A country's channels by category, as positions in the catalogue: biggest category first, "Other" last.
+QList<IptvClient::Row> IptvClient::rowIndices(const QString &country, bool all) const
 {
-    QVariantList out;
+    QList<Row> out;
     if (!m_catalog)
         return out;
-    QHash<QString, QVariantList> byCategory;
-    for (const IptvChannel &c : m_catalog->channels) {
+    QHash<QString, QList<int>> byCategory;
+    for (int i = 0; i < m_catalog->channels.size(); ++i) {
+        const IptvChannel &c = m_catalog->channels[i];
         if (c.country != country || !shown(c, all))
             continue;
-        const QVariantMap t = tile(c);
         if (c.categories.isEmpty())
-            byCategory[QString()] << t;
+            byCategory[QString()] << i;
         for (const QString &cat : c.categories) // in each of its categories, as a TV guide would
-            byCategory[cat] << t;
+            byCategory[cat] << i;
     }
     QHash<QString, QString> names;
     for (const auto &[id, name] : m_catalog->categories)
         names.insert(id, name);
     QStringList ids = byCategory.keys();
-    std::sort(ids.begin(), ids.end(), [&](const QString &a, const QString &b) { // biggest first, "Other" last
+    std::sort(ids.begin(), ids.end(), [&](const QString &a, const QString &b) {
         if (a.isEmpty() != b.isEmpty())
             return b.isEmpty();
         return byCategory[a].size() != byCategory[b].size() ? byCategory[a].size() > byCategory[b].size()
                                                             : names.value(a) < names.value(b);
     });
     for (const QString &id : ids)
-        out << QVariantMap{{"id", id}, {"name", id.isEmpty() ? tr("Other") : names.value(id, id)}, {"channels", byCategory[id]}};
+        out.append({id, id.isEmpty() ? tr("Other") : names.value(id, id), byCategory[id]});
     return out;
+}
+
+QVariantList IptvClient::rows(const QString &country, bool all) const
+{
+    QVariantList out;
+    for (const Row &r : rowIndices(country, all)) {
+        QVariantList channels;
+        for (int i : r.channels)
+            channels << tile(m_catalog->channels[i]);
+        out << QVariantMap{{"id", r.id}, {"name", r.name}, {"channels", channels}};
+    }
+    return out;
+}
+
+IptvChannels::IptvChannels(const IptvClient *client, std::shared_ptr<const IptvCatalog> catalog, QList<int> indices, QObject *parent)
+    : QAbstractListModel(parent), m_client(client), m_catalog(std::move(catalog)), m_indices(std::move(indices))
+{
+    for (int row = 0; row < m_indices.size(); ++row)
+        m_rowsOf[m_indices[row]].append(row);
+}
+
+QHash<int, QByteArray> IptvChannels::roleNames() const
+{
+    return {{ChannelId, "channelId"}, {Name, "name"}, {AltName, "altName"}, {Flag, "flag"}, {CountryName, "countryName"},
+            {ChannelState, "channelState"}, {TileColor, "tileColor"}};
+}
+
+QVariant IptvChannels::data(const QModelIndex &index, int role) const
+{
+    if (!index.isValid() || index.row() >= m_indices.size())
+        return {};
+    const IptvChannel &c = m_catalog->channels[m_indices[index.row()]];
+    switch (role) {
+    case ChannelId: return c.id;
+    case Name: return c.name;
+    case AltName: return c.altName;
+    case Flag: return c.flag;
+    case CountryName: return c.countryName;
+    case ChannelState: return m_client->stateOf(c.id);
+    case TileColor: return m_client->logoColor(c.id);
+    default: return {};
+    }
+}
+
+QVariantMap IptvChannels::get(int row) const
+{
+    if (row < 0 || row >= m_indices.size())
+        return {};
+    const IptvChannel &c = m_catalog->channels[m_indices[row]];
+    return {{"id", c.id}, {"name", c.name}, {"altName", c.altName}, {"flag", c.flag}, {"countryName", c.countryName}};
+}
+
+void IptvChannels::channelChanged(int catalogIndex)
+{
+    for (int row : m_rowsOf.value(catalogIndex))
+        emit dataChanged(index(row), index(row), {ChannelState, TileColor});
+}
+
+IptvChannels *IptvClient::model(QList<int> indices)
+{
+    auto *m = new IptvChannels(this, m_catalog, std::move(indices), this);
+    m_models.removeIf([](const QPointer<IptvChannels> &p) { return p.isNull(); });
+    m_models.append(m);
+    return m;
+}
+
+QVariantList IptvClient::rowModels(const QString &country, bool all)
+{
+    for (const auto &m : std::exchange(m_rowModels, {}))
+        if (m) m->deleteLater(); // after the views let go of them
+    QVariantList out;
+    if (!m_catalog)
+        return out;
+    for (const Row &r : rowIndices(country, all)) {
+        IptvChannels *m = model(r.channels);
+        m_rowModels.append(m);
+        out << QVariantMap{{"id", r.id}, {"name", r.name}, {"channels", QVariant::fromValue<QObject *>(m)}};
+    }
+    return out;
+}
+
+QObject *IptvClient::findModel(const QString &text, bool all, int limit)
+{
+    for (const auto &m : std::exchange(m_findModels, {}))
+        if (m) m->deleteLater();
+    QList<int> indices;
+    if (m_catalog)
+        for (const QVariant &c : find(text, all, limit))
+            indices.append(m_catalog->byId.value(c.toMap().value("id").toString()));
+    IptvChannels *m = model(indices);
+    m_findModels.append(m);
+    QQmlEngine::setObjectOwnership(m, QQmlEngine::CppOwnership); // ours (deleted on the next call), not QML's to collect
+    return m;
+}
+
+void IptvClient::channelChanged(int catalogIndex)
+{
+    for (const auto &m : std::as_const(m_models))
+        if (m) m->channelChanged(catalogIndex);
 }
 
 QVariantList IptvClient::find(const QString &text, bool all, int limit) const
@@ -330,6 +430,8 @@ void IptvClient::setLogoColor(const QString &channelId, const QColor &color)
     if (m_colors.value(channelId) == name)
         return;
     m_colors.insert(channelId, name);
+    if (m_catalog && m_catalog->byId.contains(channelId))
+        channelChanged(m_catalog->byId.value(channelId));
     bump();
 }
 
@@ -443,7 +545,13 @@ void IptvClient::checked(const QString &url, bool online)
 {
     m_running.remove(url);
     m_checks.insert(url, {online, QDateTime::currentMSecsSinceEpoch()});
-    bump(); // tiles showing this channel read stateOf again
+    if (m_channelsOfUrl.isEmpty() && m_catalog) // made once, the first time a check comes back
+        for (int i = 0; i < m_catalog->channels.size(); ++i)
+            for (const IptvStream &s : m_catalog->channels[i].streams)
+                m_channelsOfUrl[s.url].append(i);
+    for (int i : m_channelsOfUrl.value(url))
+        channelChanged(i); // the tiles showing this channel, alone
+    bump(); // others reading stateOf through revision (the stream menu, Favourites)
     if (!m_saveQueued) { // one write for many checks, and one at exit (constructor)
         m_saveQueued = true;
         QTimer::singleShot(30000, this, [this] { saveChecks(); });

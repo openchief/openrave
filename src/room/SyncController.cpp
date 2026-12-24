@@ -52,7 +52,7 @@ void SyncController::setBridge(P2PBridge *bridge)
         connect(bridge, &P2PBridge::peersChanged, this, [this] {
             if (leading())
                 apply(); // someone who was buffering may have left
-            emit changed();
+            notify();
         });
         connect(bridge, &P2PBridge::mediaReceived, this, &SyncController::onMedia);
         connect(bridge, &P2PBridge::controlRequested, this, &SyncController::onControl);
@@ -65,7 +65,7 @@ void SyncController::setBridge(P2PBridge *bridge)
         });
     }
     emit bridgeChanged();
-    emit changed();
+    notify();
 }
 
 void SyncController::setPlayer(MpvPlayer *player)
@@ -87,6 +87,18 @@ void SyncController::setPlayer(MpvPlayer *player)
         connect(player, &MpvPlayer::bufferingChanged, this, onPlayer);
     }
     emit playerChanged();
+    notify();
+}
+
+// The eleven properties share one signal, and states arrive every 2 s: tell QML only when one of them moved, so no
+// binding runs again for nothing.
+void SyncController::notify()
+{
+    const QVariantList now{playing(), rate(), canControl(), m_localPause, canSyncToHost(), waitingFor(), hostFile(),
+                           hostFileSize(), hostVideo(), hostChannel(), m_webVideo};
+    if (now == m_notified)
+        return;
+    m_notified = now;
     emit changed();
 }
 
@@ -122,7 +134,7 @@ void SyncController::syncToHost()
     m_nudging = false;
     m_catchUpUntil = now() + 6000; // a jump lands a little late while the decoder catches up; play that away too
     follow(true);
-    emit changed();
+    notify();
 }
 
 bool SyncController::playing() const
@@ -179,7 +191,7 @@ void SyncController::play()
         m_localPause = false;
         m_settleUntil = 0;
         follow();
-        emit changed();
+        notify();
     } else if (canControl()) {
         m_bridge->control(QStringLiteral("play"));
     }
@@ -197,7 +209,7 @@ void SyncController::pause()
         m_localPause = true;
         if (m_player)
             m_player->setPaused(true);
-        emit changed();
+        notify();
     }
 }
 
@@ -232,7 +244,7 @@ void SyncController::setWebVideo(bool on)
     m_webVideo = on;
     if (on && !m_remote.isEmpty())
         onMedia(m_remote); // turned on in a room where the host plays a web video: open it now
-    emit changed();
+    notify();
 }
 
 void SyncController::openVideo(const QString &linkOrId)
@@ -279,7 +291,7 @@ void SyncController::apply()
         m_player->setPaused(!(m_wantPlay && m_player->loaded() && waitingIds().isEmpty()));
     }
     broadcast();
-    emit changed();
+    notify();
 }
 
 void SyncController::broadcast(bool force)
@@ -389,7 +401,7 @@ void SyncController::onRoomChanged()
     if (!inRoom() || m_bridge->isHost())
         m_catchUpUntil = 0;
     m_wasLeading = lead;
-    emit changed();
+    notify();
 }
 
 void SyncController::onMedia(const QJsonObject &state)
@@ -412,7 +424,7 @@ void SyncController::onMedia(const QJsonObject &state)
     else
         followHostMedia();
     follow();
-    emit changed();
+    notify();
 }
 
 void SyncController::followHostMedia()

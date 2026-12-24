@@ -45,7 +45,9 @@ Flickable {
         }
     }
     onChannelsChanged: matchChannels()
-    Component.onCompleted: { if (Features.iptv) IptvClient.load(); matchChannels() }
+    // The IPTV catalogue isn't loaded for this: starred channels' logos and colours come from disk (ArtworkProvider
+    // loads it only for a logo never fetched), and playing one loads it then (MpvPlayer::loadChannel).
+    Component.onCompleted: matchChannels()
 
     // Newest first, mixed: titles with a backdrop, and every channel (the carousel reads each channel's colour itself).
     readonly property var heroItems: Favorites.items

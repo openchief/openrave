@@ -112,6 +112,18 @@ Item {
         }
     }
     property var keptPages: ({}) // section -> its browse page, kept between visits (reset)
+    // Under a long stretch of the full player (Main.qml): let every page and its pictures go; come back to the
+    // section's page, rebuilt. A title page you had open isn't kept through a whole film.
+    property bool unloaded: false
+    function unload() {
+        dropKeptPages()
+        unloaded = true
+    }
+    function reload() {
+        if (!unloaded) return
+        unloaded = false
+        reset()
+    }
     function dropKeptPages() {
         stack.clear() // off the stack first: an instance pushed there is the stack's to show, not to destroy
         for (const key in keptPages)

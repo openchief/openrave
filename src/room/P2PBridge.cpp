@@ -188,7 +188,8 @@ void P2PBridge::setMuted(const QString &id, bool muted)
         m_muted.insert(id);
     else
         m_muted.remove(id);
-    emit peersChanged();
+    m_peerList.clear();
+        emit peersChanged();
 }
 
 void P2PBridge::sendChat(const QString &text)
@@ -250,13 +251,14 @@ void P2PBridge::setReady(const QString &state)
 
 QVariantList P2PBridge::peers() const
 {
-    QVariantList out;
+    if (!m_peerList.isEmpty() || m_peers.isEmpty())
+        return m_peerList; // made once per change (cleared where peersChanged is emitted), not per binding
     for (auto it = m_peers.cbegin(); it != m_peers.cend(); ++it)
-        out.append(QVariantMap{{"id", it.key()}, {"label", it.value()}, {"host", it.key() == m_hostId}});
-    std::sort(out.begin(), out.end(), [](const QVariant &a, const QVariant &b) {
+        m_peerList.append(QVariantMap{{"id", it.key()}, {"label", it.value()}, {"host", it.key() == m_hostId}});
+    std::sort(m_peerList.begin(), m_peerList.end(), [](const QVariant &a, const QVariant &b) {
         return a.toMap().value("label").toString().localeAwareCompare(b.toMap().value("label").toString()) < 0;
     });
-    return out;
+    return m_peerList;
 }
 
 void P2PBridge::send(const QJsonObject &msg)
@@ -305,6 +307,7 @@ void P2PBridge::handle(const QJsonObject &msg)
         m_freePlay = msg.value("media").toString() == "free";
         m_invitesOpen = msg.value("open").toBool(true);
         emit roomChanged();
+        m_peerList.clear();
         emit peersChanged(); // the host mark may have moved
     } else if (type == "code") {
         m_code = msg.value("code").toString();
@@ -339,12 +342,14 @@ void P2PBridge::handle(const QJsonObject &msg)
         else
             m_labelOwners.insert(label, id);
         m_peers.insert(id, label);
+        m_peerList.clear();
         emit peersChanged();
         emit peerJoined(label);
     } else if (type == "peer-left") {
         const QString label = m_peers.take(msg.value("id").toString());
         if (label.isEmpty())
             return;
+        m_peerList.clear();
         emit peersChanged();
         emit peerLeft(label);
     } else if (type == "message") {
@@ -422,6 +427,7 @@ void P2PBridge::setState(const QString &state)
     if (hadRequests)
         emit requestsChanged();
     if (cleared) {
+        m_peerList.clear();
         emit peersChanged();
         emit roomChanged();
     }

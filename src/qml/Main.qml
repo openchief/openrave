@@ -88,7 +88,13 @@ ApplicationWindow {
     // (e.g. the IPTV screen's tiles) gets them back when it closes.
     // Only on leaving the full player: the small one coming or going leaves focus where it is (e.g. the search field).
     property string lastPlayerMode: "hidden"
+    Timer { // the library's pages hold their pictures while hidden: after a while of watching, let them go
+        interval: 120000
+        running: window.playerMode === "full" && Features.library
+        onTriggered: library.unload()
+    }
     onPlayerModeChanged: {
+        if (playerMode !== "full") library.reload()
         if (playerMode === "full") playerView.forceActiveFocus()
         else if (lastPlayerMode === "full" && !showSettings && !roomOpen) Qt.callLater(library.focusPage)
         lastPlayerMode = playerMode

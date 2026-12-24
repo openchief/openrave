@@ -18,6 +18,7 @@
 #include <QOpenGLContext>
 #include <QOpenGLFramebufferObject>
 #include <QQuickOpenGLUtils>
+#include <QQuickWindow>
 #include <vector>
 
 #include <mpv/client.h>
@@ -29,6 +30,7 @@
 struct MpvLink {
     QMutex lock;
     MpvPlayer *item;
+    mpv_render_context *ctx = nullptr; // the renderer's, while it lives: frameSwapped reports to it (MpvPlayer ctor)
 };
 
 namespace {
@@ -71,8 +73,13 @@ public:
     MpvRenderer(std::shared_ptr<MpvLink> link, std::shared_ptr<mpv_handle> mpv) : m_link(std::move(link)), m_mpv(std::move(mpv)) {}
     ~MpvRenderer() override
     {
-        if (m_ctx)
+        if (m_ctx) {
+            {
+                QMutexLocker guard(&m_link->lock);
+                m_link->ctx = nullptr;
+            }
             mpv_render_context_free(m_ctx); // before m_mpv lets go, as libmpv requires
+        }
     }
 
     QOpenGLFramebufferObject *createFramebufferObject(const QSize &size) override
@@ -97,6 +104,8 @@ public:
                     if (link->item)
                         QMetaObject::invokeMethod(link->item, &QQuickItem::update, Qt::QueuedConnection);
                 }, m_link.get());
+                QMutexLocker guard(&m_link->lock);
+                m_link->ctx = m_ctx;
             }
         }
         return QQuickFramebufferObject::Renderer::createFramebufferObject(size);
@@ -134,6 +143,78 @@ private:
     std::shared_ptr<mpv_handle> m_mpv;
     mpv_render_context *m_ctx = nullptr;
     QOpenGLFramebufferObject *m_drawnInto = nullptr; // the FBO the last frame went into (a resize makes a new one)
+};
+
+// One resolver process for every player, kept running while web videos are in use (resolve.mjs --serve): starting a
+// runtime and loading the site library was most of each lookup's second. It closes itself after a few idle minutes,
+// and the next lookup starts a new one.
+class LookupServer : public QObject
+{
+public:
+    static LookupServer *instance()
+    {
+        static LookupServer *one = new LookupServer; // lives as long as the app
+        return one;
+    }
+
+    // done(answer) once, on the main thread, unless forget(ticket) comes first.
+    int ask(const QString &id, bool fresh, std::function<void(const QJsonObject &)> done)
+    {
+        const int n = m_next++;
+        m_waiting.insert(n, std::move(done));
+        const QByteArray line = QJsonDocument(QJsonObject{{"n", n}, {"id", id}, {"fresh", fresh}}).toJson(QJsonDocument::Compact) + '\n';
+        if (m_proc.state() == QProcess::Running) {
+            m_proc.write(line);
+        } else {
+            m_outbox += line;
+            if (m_proc.state() == QProcess::NotRunning)
+                start();
+        }
+        return n;
+    }
+    void forget(int ticket) { m_waiting.remove(ticket); } // its answer, if it comes, is dropped
+
+private:
+    LookupServer()
+    {
+        connect(&m_proc, &QProcess::started, this, [this] { m_proc.write(std::exchange(m_outbox, {})); });
+        connect(&m_proc, &QProcess::readyReadStandardOutput, this, [this] {
+            while (m_proc.canReadLine()) {
+                const QJsonObject answer = QJsonDocument::fromJson(m_proc.readLine()).object();
+                if (auto done = m_waiting.take(answer.value(QLatin1String("n")).toInt()))
+                    done(answer);
+            }
+        });
+        connect(&m_proc, &QProcess::readyReadStandardError, this, [this] {
+            qWarning().noquote() << "resolve:" << m_proc.readAllStandardError().trimmed();
+        });
+        connect(&m_proc, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+            if (error == QProcess::FailedToStart)
+                failAll(tr("Couldn't start the video lookup (run npm ci --prefix resolver)."));
+        });
+        connect(&m_proc, &QProcess::finished, this, [this] { failAll(tr("the video lookup stopped")); });
+    }
+    void start()
+    {
+        const QString dir = BareRuntime::scriptsDir(QStringLiteral("resolver"));
+        // Where it keeps its session and recent results: private, like the rest of the app's home.
+        const QString state = AppHome::path() + QStringLiteral("/video");
+        if (!AppHome::ensure() || !QDir().mkpath(state))
+            qWarning("resolve: can't create %s; nothing will be kept", qPrintable(state));
+        m_proc.setWorkingDirectory(dir);
+        m_proc.start(BareRuntime::binary(dir), {dir + QStringLiteral("/resolve.mjs"), QStringLiteral("--serve"), state});
+    }
+    void failAll(const QString &why)
+    {
+        m_outbox.clear();
+        for (const auto &done : std::exchange(m_waiting, {}))
+            done(QJsonObject{{"error", why}});
+    }
+
+    QProcess m_proc;
+    QByteArray m_outbox; // asked while it was starting
+    QHash<int, std::function<void(const QJsonObject &)>> m_waiting;
+    int m_next = 1;
 };
 
 } // namespace
@@ -198,10 +279,32 @@ MpvPlayer::MpvPlayer(QQuickItem *parent)
         if (link->item)
             QMetaObject::invokeMethod(link->item, &MpvPlayer::onEvents, Qt::QueuedConnection);
     }, m_link.get());
+
+    m_lookupTimeout.setSingleShot(true);
+    m_lookupTimeout.setInterval(20000);
+    connect(&m_lookupTimeout, &QTimer::timeout, this, [this] {
+        if (!m_lookupTicket)
+            return;
+        LookupServer::instance()->forget(std::exchange(m_lookupTicket, 0));
+        openLookup(QJsonObject{{"error", tr("the lookup took too long")}}, true);
+    });
+
+    // Tell mpv when a frame actually reached the screen, so its frame timing is real rather than guessed.
+    // frameSwapped comes on the render thread, where the render context lives.
+    connect(this, &QQuickItem::windowChanged, this, [this](QQuickWindow *window) {
+        QObject::disconnect(m_swapped);
+        if (window)
+            m_swapped = connect(window, &QQuickWindow::frameSwapped, window, [link = m_link] {
+                QMutexLocker guard(&link->lock);
+                if (link->ctx)
+                    mpv_render_context_report_swap(link->ctx);
+            }, Qt::DirectConnection);
+    });
 }
 
 MpvPlayer::~MpvPlayer()
 {
+    QObject::disconnect(m_swapped);
     // From here on mpv's threads can't post to us. Calls already queued go with this object (Qt drops them).
     QMutexLocker guard(&m_link->lock);
     m_link->item = nullptr;
@@ -361,20 +464,25 @@ static bool streamUrl(const QUrl &url)
 
 void MpvPlayer::resolve(const QString &id, bool fresh)
 {
-    const QString dir = BareRuntime::scriptsDir(QStringLiteral("resolver"));
-    QString script = dir + QStringLiteral("/resolve.mjs");
 #ifdef OPENRAVE_HOOKS
-    if (const QString env = qEnvironmentVariable("OPENRAVE_RESOLVER"); !env.isEmpty())
-        script = env; // a stand-in that never asks the site (tests/fake_resolve.mjs)
+    if (const QString env = qEnvironmentVariable("OPENRAVE_RESOLVER"); !env.isEmpty()) { // a stand-in that never asks
+        const QString dir = BareRuntime::scriptsDir(QStringLiteral("resolver")); // the site (tests/fake_resolve.mjs)
+        QStringList args{env, id, AppHome::path() + QStringLiteral("/video")};
+        if (fresh)
+            args.append(QStringLiteral("--fresh"));
+        return runLookup(BareRuntime::binary(dir), dir, args, true);
+    }
 #endif
-    // Where the resolver keeps its session and recent results: private, like the rest of the app's home.
-    const QString state = AppHome::path() + QStringLiteral("/video");
-    if (!AppHome::ensure() || !QDir().mkpath(state))
-        qWarning("resolve: can't create %s; nothing will be kept", qPrintable(state));
-    QStringList args{script, id, state};
-    if (fresh)
-        args.append(QStringLiteral("--fresh"));
-    runLookup(BareRuntime::binary(dir), dir, args, true);
+    const int ticket = LookupServer::instance()->ask(id, fresh, [this, guard = QPointer<MpvPlayer>(this)](const QJsonObject &answer) {
+        if (!guard)
+            return;
+        m_lookupTicket = 0;
+        m_lookupTimeout.stop();
+        openLookup(answer, true);
+    });
+    m_lookupTicket = ticket;
+    // A lookup takes about a second; one that hangs (no network) gives up here, as the one-shot process did.
+    m_lookupTimeout.start();
 }
 
 void MpvPlayer::loadChannelStream(const QString &url, const QString &referrer, const QString &userAgent, const QString &title, bool live)
@@ -458,6 +566,48 @@ bool MpvPlayer::loadFromExtension(const QString &link)
     return true;
 }
 
+// A lookup's answer (the resolver's, or an extension source's): open its stream, or say why not.
+void MpvPlayer::openLookup(const QJsonObject &out, bool builtIn)
+{
+    const QUrl video(out.value(QLatin1String("video")).toString());
+    const QUrl audio(out.value(QLatin1String("audio")).toString()); // empty: the video has its own sound
+    if (!streamUrl(video) || (!audio.isEmpty() && !streamUrl(audio))) {
+        const QUrl page(out.value(QLatin1String("page")).toString());
+        const QString why = builtIn && out.value(QLatin1String("blocked")).toBool()
+            ? tr("The video site wants to check you're not a bot, so it won't play here for now. It usually passes in a few hours.")
+            : tr("Couldn't play this video: %1").arg(out.value(QLatin1String("error")).toString(tr("the lookup failed")));
+        setError(why, builtIn && page.scheme() == QLatin1String("https") ? page : QUrl());
+        return;
+    }
+    m_fromCache = builtIn && out.value(QLatin1String("cached")).toBool(); // the retry below asks the resolver again
+    m_pendingName = out.value(QLatin1String("title")).toString();
+    m_pendingSize = 0;
+    m_position = 0;
+    emit positionChanged();
+    setPaused(true);
+    m_streams.clear();
+    for (const QJsonValue &q : out.value(QLatin1String("qualities")).toArray()) {
+        const QJsonObject o = q.toObject();
+        const QUrl qv(o.value(QLatin1String("video")).toString()), qa(o.value(QLatin1String("audio")).toString());
+        const int height = o.value(QLatin1String("height")).toInt();
+        if (height > 0 && streamUrl(qv) && (qa.isEmpty() || streamUrl(qa)))
+            m_streams.append({height, qv.toEncoded(), qa.toEncoded()});
+    }
+    m_quality = out.value(QLatin1String("height")).toInt();
+    QByteArray v = video.toEncoded(), a = audio.toEncoded();
+    if (m_background && m_quality > 720) { // a backdrop under gradients and text: 720p shows no difference
+        for (const Stream &s : std::as_const(m_streams)) {
+            if (s.height <= 720) {
+                std::tie(m_quality, v, a) = std::tuple(s.height, s.video, s.audio);
+                break;
+            }
+        }
+    }
+    emit qualitiesChanged();
+    m_switching = false;
+    openStream(v, a, -1);
+}
+
 void MpvPlayer::runLookup(const QString &bare, const QString &workDir, const QStringList &args, bool builtIn)
 {
     auto *proc = new QProcess(this);
@@ -477,46 +627,9 @@ void MpvPlayer::runLookup(const QString &bare, const QString &workDir, const QSt
         // One JSON line: { title, duration, video, audio, height, qualities, cached } or { error, blocked, page }
         // (resolver/resolve.mjs).
         const QList<QByteArray> lines = proc->readAllStandardOutput().trimmed().split('\n');
-        const QJsonObject out = QJsonDocument::fromJson(lines.last()).object();
-        const QUrl video(out.value(QLatin1String("video")).toString());
-        const QUrl audio(out.value(QLatin1String("audio")).toString()); // empty: the video has its own sound
-        if (!streamUrl(video) || (!audio.isEmpty() && !streamUrl(audio))) {
-            if (const QByteArray err = proc->readAllStandardError().trimmed(); !err.isEmpty())
-                qWarning().noquote() << "resolve:" << err;
-            const QUrl page(out.value(QLatin1String("page")).toString());
-            const QString why = builtIn && out.value(QLatin1String("blocked")).toBool()
-                ? tr("The video site wants to check you're not a bot, so it won't play here for now. It usually passes in a few hours.")
-                : tr("Couldn't play this video: %1").arg(out.value(QLatin1String("error")).toString(tr("the lookup failed")));
-            setError(why, builtIn && page.scheme() == QLatin1String("https") ? page : QUrl());
-            return;
-        }
-        m_fromCache = builtIn && out.value(QLatin1String("cached")).toBool(); // the retry below asks the resolver again
-        m_pendingName = out.value(QLatin1String("title")).toString();
-        m_pendingSize = 0;
-        m_position = 0;
-        emit positionChanged();
-        setPaused(true);
-        m_streams.clear();
-        for (const QJsonValue &q : out.value(QLatin1String("qualities")).toArray()) {
-            const QJsonObject o = q.toObject();
-            const QUrl qv(o.value(QLatin1String("video")).toString()), qa(o.value(QLatin1String("audio")).toString());
-            const int height = o.value(QLatin1String("height")).toInt();
-            if (height > 0 && streamUrl(qv) && (qa.isEmpty() || streamUrl(qa)))
-                m_streams.append({height, qv.toEncoded(), qa.toEncoded()});
-        }
-        m_quality = out.value(QLatin1String("height")).toInt();
-        QByteArray v = video.toEncoded(), a = audio.toEncoded();
-        if (m_background && m_quality > 720) { // a backdrop under gradients and text: 720p shows no difference
-            for (const Stream &s : std::as_const(m_streams)) {
-                if (s.height <= 720) {
-                    std::tie(m_quality, v, a) = std::tuple(s.height, s.video, s.audio);
-                    break;
-                }
-            }
-        }
-        emit qualitiesChanged();
-        m_switching = false;
-        openStream(v, a, -1);
+        if (const QByteArray err = proc->readAllStandardError().trimmed(); !err.isEmpty())
+            qWarning().noquote() << "resolve:" << err;
+        openLookup(QJsonDocument::fromJson(lines.last()).object(), builtIn);
     });
     // A lookup takes about a second; one that hangs (no network) ends in finished() with no output.
     QTimer::singleShot(20000, proc, [proc] { proc->kill(); });
@@ -619,6 +732,10 @@ void MpvPlayer::openAnyway()
 
 void MpvPlayer::stopResolving()
 {
+    if (m_lookupTicket) { // the warm resolver's answer to the last open, still on its way: dropped when it comes
+        LookupServer::instance()->forget(std::exchange(m_lookupTicket, 0));
+        m_lookupTimeout.stop();
+    }
     if (QProcess *proc = m_resolver) {
         m_resolver = nullptr; // first: its finished() now sees it was cancelled
         proc->kill();

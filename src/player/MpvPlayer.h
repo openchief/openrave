@@ -5,6 +5,8 @@
 #include <QQuickFramebufferObject>
 #include <QSet>
 #include <QUrl>
+#include <QJsonObject>
+#include <QTimer>
 #include <QtQml/qqmlregistration.h>
 #include <memory>
 
@@ -163,6 +165,7 @@ private:
     // Run a Bare lookup (the resolver, or an extension's source) and open the stream it prints. builtIn: the resolver,
     // whose answers can come from its cache and may say the site is blocking us.
     void runLookup(const QString &bare, const QString &workDir, const QStringList &args, bool builtIn);
+    void openLookup(const QJsonObject &answer, bool builtIn); // a lookup's answer: open its stream or say why not
     void setOpening(bool opening);
     void openStream(const QByteArray &video, const QByteArray &audio, double start, const QByteArray &referrer = {},
                     const QByteArray &userAgent = {}, bool unverified = false); // start < 0: from the beginning
@@ -222,5 +225,8 @@ private:
     QByteArray m_bars; // while filling: the crop that removes black bars inside the picture, "" if none found
     qint64 m_videoWidth = 0; // the video's size in pixels, for the crop rectangle
     qint64 m_videoHeight = 0;
-    QPointer<QProcess> m_resolver; // loadVideo's lookup while it runs
+    QPointer<QProcess> m_resolver; // a one-shot lookup (an extension's source, the test stand-in) while it runs
+    int m_lookupTicket = 0; // the warm resolver's lookup for the last open (LookupServer in MpvPlayer.cpp)
+    QTimer m_lookupTimeout;
+    QMetaObject::Connection m_swapped; // our window's frameSwapped -> mpv_render_context_report_swap
 };

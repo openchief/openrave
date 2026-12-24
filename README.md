@@ -120,7 +120,8 @@ Web videos are **left out of the build by default** (build with `FEATURES=web-vi
 built in they're **off** until you turn them on; while they're off the app never contacts any video site. Turning them on in
 Settings lets OpenRave look up a pasted link (or a title's trailer, as listed by TMDB) and stream it into the player.
 The lookup runs in its own small process (`resolver/resolve.mjs`) and only ever handles a video's ID; rooms share that ID,
-never a link.
+never a link. That process stays up while you use web videos, so only the first lookup pays for starting it, and it
+closes itself after five idle minutes.
 
 **OpenRave is not affiliated with, endorsed by or connected to any video site.** It is a general-purpose player.
 Whether you turn web videos on, and what you watch with them, is up to you; you are responsible for using them in line

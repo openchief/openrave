@@ -116,6 +116,7 @@ private:
     struct Request { QString id, label; bool answering = false; };
     QList<Request> m_requests;
     QSet<QString> m_muted;
+    mutable QVariantList m_peerList; // peers(), sorted; empty until asked after a change
     QString m_username;
     bool m_leaving = false;
     QTimer m_leaveKill;

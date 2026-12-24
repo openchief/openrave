@@ -10,6 +10,9 @@ Item {
     id: tile
     required property string channelId
     required property string name
+    // From the row's model (IptvChannels): updated for this channel alone as its checks and logo come in.
+    required property string channelState
+    required property string tileColor
     property bool focused: false
     property var info: ({ id: channelId, name: name }) // kept with a favourite (IptvScreen gives the whole channel)
     readonly property bool starred: Favorites.items.length >= 0 && Favorites.has("channel", channelId)
@@ -17,10 +20,8 @@ Item {
     signal menu() // right-click: its streams
     signal hovered()
 
-    // Read through revision, so they update as checks come back and logos are decoded (a plain function call has no
-    // dependency of its own; a comma expression's first part can be compiled away).
-    readonly property string state_: IptvClient.revision >= 0 ? IptvClient.stateOf(channelId) : ""
-    readonly property string color_: IptvClient.revision >= 0 ? IptvClient.logoColor(channelId) : ""
+    readonly property string state_: channelState
+    readonly property string color_: tileColor
     readonly property bool dead: state_ === "offline" || state_ === "none"
 
     implicitWidth: 240
