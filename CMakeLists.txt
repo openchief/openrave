@@ -97,7 +97,7 @@ qt_add_qml_module(openrave
         src/assets/icons/translate.svg src/assets/icons/speaker-high.svg src/assets/icons/speaker-x.svg
         src/assets/icons/corners-out.svg src/assets/icons/corners-in.svg
         src/assets/icons/trend-up.svg src/assets/icons/info.svg src/assets/icons/magnifying-glass.svg src/assets/icons/monitor-play.svg
-        src/assets/icons/x.svg src/assets/icons/caret-left.svg src/assets/icons/caret-right.svg src/assets/icons/arrow-left.svg
+        src/assets/icons/x.svg src/assets/icons/caret-left.svg src/assets/icons/caret-right.svg src/assets/icons/caret-up.svg src/assets/icons/arrow-left.svg
         src/assets/icons/star-fill.svg src/assets/icons/star.svg
 )
 

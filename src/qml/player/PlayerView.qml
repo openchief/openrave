@@ -38,6 +38,14 @@ FocusScope {
     readonly property bool chromeVisible: controlsShown || !player.loaded
     property bool controlsShown: true
     property int popupsOpen: 0 // a track or speed list is open: keep the controls up
+    // The second row of controls (the caret at the right): down again when the controls hide or recording starts,
+    // where the REC badge then shows.
+    property bool moreOpen: false
+    onControlsShownChanged: if (!controlsShown) moreOpen = false
+    Connections {
+        target: player
+        function onRecordingChanged() { if (player.recording) view.moreOpen = false }
+    }
 
     function time(s) {
         s = Math.max(0, Math.floor(s))
@@ -398,7 +406,87 @@ FocusScope {
                 textFormat: Text.PlainText
             }
 
+            // The second row (moreOpen): what's used now and then, kept out of the way until the caret opens it.
+            Item {
+                Layout.fillWidth: true
+                Layout.preferredHeight: view.moreOpen ? moreRow.implicitHeight : 0
+                Behavior on Layout.preferredHeight { NumberAnimation { duration: Theme.duration; easing.type: Theme.easing } }
+                visible: Layout.preferredHeight > 0
+                clip: true
+                RowLayout {
+                    id: moreRow
+                    anchors { right: parent.right; bottom: parent.bottom }
+                    spacing: 4
+                // Record what plays (MpvPlayer.startRecording): red while it does, with the REC badge for the time.
+                BarButton {
+                    objectName: "recordButton" // DevHooks: click=recordButton (in the second row: click=moreButton first)
+                    visible: player.loaded
+                    icon.source: player.recording ? "../../assets/icons/record-fill.svg" : "../../assets/icons/record.svg" // Phosphor "record"
+                    icon.color: player.recording ? "#ff4d4d" : "white"
+                    tip: player.recording ? qsTr("Stop recording (R)") : qsTr("Record (R)")
+                    onClicked: view.toggleRecording()
+                }
+                BarButton {
+                    objectName: "aspectButton"
+                    icon.source: "../../assets/icons/frame-corners.svg" // Phosphor "frame-corners"
+                    tip: qsTr("Aspect ratio")
+                    onClicked: aspectList.open()
+                    PickList {
+                        id: aspectList
+                        // VLC's list. Each viewer's own: it only changes how this screen shows the picture.
+                        choices: ["", "16:9", "4:3", "1:1", "16:10", "2.21:1", "2.35:1", "2.39:1", "5:4"].map((a) => ({
+                            text: a === "" ? qsTr("Default") : a,
+                            checked: player.aspect === a,
+                            run: () => player.aspect = a
+                        }))
+                    }
+                }
+                BarButton {
+                    icon.source: "../../assets/icons/crop.svg" // Phosphor "crop"
+                    tip: qsTr("Crop")
+                    onClicked: cropList.open()
+                    PickList {
+                        id: cropList
+                        // VLC's list; each viewer's own, like the aspect ratio.
+                        choices: ["", "16:10", "16:9", "4:3", "1.85:1", "2.21:1", "2.35:1", "2.39:1", "5:3", "5:4", "1:1"].map((c) => ({
+                            text: c === "" ? qsTr("Default") : c,
+                            checked: player.crop === c,
+                            run: () => player.crop = c
+                        }))
+                    }
+                }
+                BarButton {
+                    icon.source: "../../assets/icons/folder-open.svg"
+                    tip: qsTr("Open video")
+                    onClicked: openDialog.open()
+                }
+                // UI extensions' buttons (ExtensionLoader.qml): each opens its own QML in a popup above it.
+                Repeater {
+                    model: Extensions.list.filter((e) => e.enabled && e.error === "" && e.ui.button !== "")
+                    delegate: BarButton {
+                        id: extButton
+                        required property var modelData
+                        icon.source: modelData.ui.icon
+                        tip: modelData.ui.tip
+                        checked: extPopup.visible
+                        onClicked: extPopup.visible ? extPopup.close() : extPopup.open()
+                        Popup {
+                            id: extPopup
+                            x: parent.width - width
+                            y: -height - 8
+                            padding: 12
+                            onOpened: view.popupsOpen++
+                            onClosed: { view.popupsOpen--; view.wake() }
+                            background: Rectangle { color: Theme.surface; radius: Theme.radiusTile; border.width: 1; border.color: Theme.divider }
+                            contentItem: ExtensionLoader { ext: extButton.modelData; file: extButton.modelData.ui.button }
+                        }
+                    }
+                }
+                }
+            }
+
             RowLayout {
+                id: mainRow
                 Layout.fillWidth: true
                 spacing: 4
 
@@ -606,25 +694,6 @@ FocusScope {
                         }))
                     }
                 }
-                // Record what plays, as it arrives (MpvPlayer.startRecording): red, with the time, while it does.
-                BarButton {
-                    objectName: "recordButton" // DevHooks: click=recordButton
-                    visible: player.loaded
-                    icon.source: player.recording ? "../../assets/icons/record-fill.svg" : "../../assets/icons/record.svg" // Phosphor "record"
-                    icon.color: player.recording ? "#ff4d4d" : "white"
-                    tip: player.recording ? qsTr("Stop recording (R)") : qsTr("Record (R)")
-                    onClicked: view.toggleRecording()
-                }
-                Label {
-                    visible: player.recording
-                    property real now: Date.now()
-                    Timer { interval: 1000; repeat: true; running: player.recording; onTriggered: parent.now = Date.now() }
-                    text: qsTr("REC %1").arg(view.time(Math.max(0, (now - player.recordingSince) / 1000)))
-                    color: "#ff4d4d"
-                    font.weight: Font.DemiBold
-                    font.pixelSize: Theme.fontSmall
-                    font.features: { "tnum": 1 }
-                }
                 // Star the channel playing, for Favourites (as on its tile on the IPTV screen).
                 BarButton {
                     objectName: "playerStar" // DevHooks: OPENRAVE_STEPS click=playerStar
@@ -643,34 +712,6 @@ FocusScope {
                         id: audioList
                         choices: view.tracksOf("audio").map((t) => ({
                             text: t.label, checked: t.selected, run: () => player.setTrack("audio", t.id)
-                        }))
-                    }
-                }
-                BarButton {
-                    icon.source: "../../assets/icons/frame-corners.svg" // Phosphor "frame-corners"
-                    tip: qsTr("Aspect ratio")
-                    onClicked: aspectList.open()
-                    PickList {
-                        id: aspectList
-                        // VLC's list. Each viewer's own: it only changes how this screen shows the picture.
-                        choices: ["", "16:9", "4:3", "1:1", "16:10", "2.21:1", "2.35:1", "2.39:1", "5:4"].map((a) => ({
-                            text: a === "" ? qsTr("Default") : a,
-                            checked: player.aspect === a,
-                            run: () => player.aspect = a
-                        }))
-                    }
-                }
-                BarButton {
-                    icon.source: "../../assets/icons/crop.svg" // Phosphor "crop"
-                    tip: qsTr("Crop")
-                    onClicked: cropList.open()
-                    PickList {
-                        id: cropList
-                        // VLC's list; each viewer's own, like the aspect ratio.
-                        choices: ["", "16:10", "16:9", "4:3", "1.85:1", "2.21:1", "2.35:1", "2.39:1", "5:3", "5:4", "1:1"].map((c) => ({
-                            text: c === "" ? qsTr("Default") : c,
-                            checked: player.crop === c,
-                            run: () => player.crop = c
                         }))
                     }
                 }
@@ -699,33 +740,6 @@ FocusScope {
                     target: player
                 }
                 BarButton {
-                    icon.source: "../../assets/icons/folder-open.svg"
-                    tip: qsTr("Open video")
-                    onClicked: openDialog.open()
-                }
-                // UI extensions' buttons (ExtensionLoader.qml): each opens its own QML in a popup above it.
-                Repeater {
-                    model: Extensions.list.filter((e) => e.enabled && e.error === "" && e.ui.button !== "")
-                    delegate: BarButton {
-                        id: extButton
-                        required property var modelData
-                        icon.source: modelData.ui.icon
-                        tip: modelData.ui.tip
-                        checked: extPopup.visible
-                        onClicked: extPopup.visible ? extPopup.close() : extPopup.open()
-                        Popup {
-                            id: extPopup
-                            x: parent.width - width
-                            y: -height - 8
-                            padding: 12
-                            onOpened: view.popupsOpen++
-                            onClosed: { view.popupsOpen--; view.wake() }
-                            background: Rectangle { color: Theme.surface; radius: Theme.radiusTile; border.width: 1; border.color: Theme.divider }
-                            contentItem: ExtensionLoader { ext: extButton.modelData; file: extButton.modelData.ui.button }
-                        }
-                    }
-                }
-                BarButton {
                     visible: Features.rooms
                     icon.source: "../../assets/icons/chat-circle-text.svg" // Phosphor "chat-circle-text"
                     checked: view.roomOpen // shown, not toggled by the click: the window owns roomOpen
@@ -737,7 +751,55 @@ FocusScope {
                     tip: view.fullscreen ? qsTr("Exit full screen (F)") : qsTr("Full screen (F)")
                     onClicked: view.toggleFullscreen()
                 }
+                BarButton {
+                    objectName: "moreButton" // DevHooks: click=moreButton (opens and closes the second row)
+                    icon.source: "../../assets/icons/caret-up.svg" // Phosphor "caret-up"
+                    rotation: view.moreOpen ? 180 : 0
+                    Behavior on rotation { NumberAnimation { duration: Theme.duration } }
+                    checked: view.moreOpen
+                    tip: view.moreOpen ? qsTr("Fewer controls") : qsTr("More controls")
+                    onClicked: view.moreOpen = !view.moreOpen
+                }
             }
         }
+    }
+
+    // While recording, with the second row down: the time so far, just above the controls, and in the corner when
+    // they hide. A click stops it, as R does.
+    AbstractButton {
+        id: recordingBadge
+        objectName: "recordingBadge" // DevHooks: click=recordingBadge (stops recording)
+        visible: player.recording && !view.moreOpen && !view.mini
+        anchors { right: parent.right; bottom: parent.bottom; rightMargin: 24 }
+        anchors.bottomMargin: bar.visible ? 16 + mainRow.height + 8 : 16 // the bar's row sits 16 above the bottom
+        Behavior on anchors.bottomMargin { NumberAnimation { duration: Theme.duration; easing.type: Theme.easing } }
+        property real now: Date.now()
+        Timer { interval: 1000; repeat: true; running: recordingBadge.visible; triggeredOnStart: true; onTriggered: recordingBadge.now = Date.now() }
+        hoverEnabled: true
+        Accessible.name: qsTr("Stop recording")
+        ToolTip.visible: hovered
+        ToolTip.text: qsTr("Stop recording (R)")
+        ToolTip.delay: 500
+        padding: 8
+        leftPadding: 12
+        rightPadding: 12
+        contentItem: RowLayout {
+            spacing: 8
+            Rectangle { width: 10; height: 10; radius: 5; color: "#ff4d4d" }
+            Label {
+                text: qsTr("REC %1").arg(view.time(Math.max(0, (recordingBadge.now - player.recordingSince) / 1000)))
+                color: "white"
+                font.weight: Font.DemiBold
+                font.pixelSize: Theme.fontSmall
+                font.features: { "tnum": 1 }
+            }
+        }
+        background: Rectangle {
+            radius: height / 2
+            color: recordingBadge.hovered ? Qt.rgba(0, 0, 0, 0.8) : Qt.rgba(0, 0, 0, 0.6)
+            border.width: 1
+            border.color: Qt.rgba(1, 0.3, 0.3, 0.6)
+        }
+        onClicked: view.toggleRecording()
     }
 }

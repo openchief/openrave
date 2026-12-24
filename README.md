@@ -20,18 +20,21 @@ What you leave out isn't in the app at all.
 ### The player (always in)
 
 - Plays nearly any format through libmpv, inside the window, with the controls over the picture: ±10 s, speed,
-  audio and subtitle tracks (or load a subtitle file), aspect ratio and crop (as in VLC), volume and full screen.
+  audio and subtitle tracks (or load a subtitle file), aspect ratio and crop (as in VLC), volume and full screen. Aspect
+  ratio, crop, record, open video and extensions' buttons sit in a second row, opened with the caret at the right.
 - Open a file from this computer, or paste a direct link to a stream or video file (`http(s)://…`, e.g. an IPTV
   source's `.m3u8`): it plays just for you, also in a room. Links ending in `.m3u8`, `.m3u` or `.ts` play as live TV;
   others as an ordinary video. Anything that can't be played says why in a dialog.
-- **Record** what plays (the ⏺ button or <kbd>R</kbd>), as VLC does: the stream is saved as it arrives, in the same
-  quality with no re-encoding, as an `.mkv` in `~/.openrave/recordings`. Files, live TV, stream links and web videos all
-  record, picture and sound in one file, from where it plays to where you stop. A stream is recorded out of what the
-  player has already downloaded, so nothing is fetched twice. A recording that caught nothing isn't kept. A recording starts at the first keyframe after you press record
-  (usually within a second or two), so its picture is whole from the start. Opening something else ends the recording. Recording what
-  you don't have the right to copy is on you. With `available`, recordings show up in **Available** (the warehouse
-  icon), laid out like Favourites: a hero of the latest, then rows of Live TV, Stream links and Files, each with its
-  picture, date, length and size. Click one to play it; hover for Show in folder and Delete.
+- **Record** what plays (the ⏺ button in the second row, or <kbd>R</kbd>), as VLC does: in the same quality, with no
+  re-encoding, as an `.mkv` in `~/.openrave/recordings`. Files, live TV, stream links and web videos all record,
+  picture and sound in one file, from where it plays to where you stop. A stream is recorded out of what the player
+  has already downloaded, so nothing is fetched twice. A recording that caught nothing isn't kept. A recording starts
+  at the first keyframe after you press record (usually within a second or two), so its picture is whole from the
+  start. Opening something else ends the recording. While it records, a REC badge with the time shows above the
+  controls (in the corner when they hide); clicking it stops. Recording what you don't have the right to copy is on
+  you. With `available`, recordings show up in **Available** (the warehouse icon), laid out like Favourites: a hero of
+  the latest, then rows of Live TV, Stream links and Files, each with its picture, date, length and size. Click one to
+  play it; hover for Show in folder and Delete.
 - Keys: <kbd>Space</kbd> play/pause, <kbd>←</kbd>/<kbd>→</kbd> 10 s, <kbd>↑</kbd>/<kbd>↓</kbd> volume,
   <kbd>M</kbd> mute, <kbd>R</kbd> record, <kbd>F</kbd> or double-click full screen.
 
