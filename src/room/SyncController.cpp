@@ -32,8 +32,7 @@ SyncController::SyncController(QObject *parent) : QObject(parent)
             m_wantPlay = m_remote.value("playing").toBool(); // the host paused meanwhile: so do we, after too
             follow(true);
         }
-    });
-    m_heartbeat.start();
+    }); // started on entering a room (onRoomChanged)
 }
 
 void SyncController::setBridge(P2PBridge *bridge)
@@ -249,7 +248,16 @@ void SyncController::openVideo(const QString &linkOrId)
         m_player->loadChannelStream(url.toString(), {}, {}, url.fileName().isEmpty() ? url.host() : url.host() + QStringLiteral(" · ") + url.fileName(), live);
         // It opens paused (as a channel does): play once it's open, or give up if it fails or something else opens first.
         auto *once = new QObject(this);
-        connect(m_player, &MpvPlayer::loadedChanged, once, [this, once] { if (m_player->loaded()) { play(); delete once; } });
+        // Just here: as a member with a say, play() would ask the host to play the room's film for everyone.
+        connect(m_player, &MpvPlayer::loadedChanged, once, [this, once] {
+            if (!m_player->loaded())
+                return;
+            if (leading())
+                play();
+            else
+                m_player->setPaused(false);
+            delete once;
+        });
         connect(m_player, &MpvPlayer::errorChanged, once, [this, once] { if (!m_player->error().isEmpty()) delete once; });
         connect(m_player, &MpvPlayer::openingChanged, once, [this, once] { if (!m_player->opening() && !m_player->loaded()) delete once; });
         return;
@@ -313,9 +321,15 @@ void SyncController::follow(bool force)
         return; // live TV: each viewer's stream has its own timeline, so only play and pause are the room's
     if (t < m_settleUntil)
         return;
-    const double target = Drift::target(playing, m_remote.value("position").toDouble(),
+    double target = Drift::target(playing, m_remote.value("position").toDouble(),
                                         // a double: the clock offset makes it fractional, and toInteger() gives 0 then
                                         qint64(m_remote.value("at").toDouble()), t, rate);
+    // Our copy may be shorter than the host's: stop at its end rather than seek past it again on every check.
+    if (const double end = m_player->duration(); end > 0 && target > end - 0.5) {
+        if (m_player->position() >= end - 1.5)
+            return;
+        target = end - 0.5;
+    }
     const Drift::Step step = Drift::decide(target - m_player->position(), playing, m_nudging);
     m_nudging = step.speed != 1.0;
     if (step.seek) {
@@ -327,7 +341,7 @@ void SyncController::follow(bool force)
 
 void SyncController::reportReady()
 {
-    if (!m_bridge || !m_player)
+    if (!m_bridge || !m_player || !inRoom()) // outside a room there's nobody to tell; entering one sends it
         return;
     const QString state = !m_player->loaded() ? QStringLiteral("none")
                           : m_player->buffering() ? QStringLiteral("buffering")
@@ -340,6 +354,9 @@ void SyncController::reportReady()
 
 void SyncController::onRoomChanged()
 {
+    const QJsonObject room = m_remote; // what the room was doing, for carrying on as it was below
+    if (inRoom() != m_heartbeat.isActive())
+        inRoom() ? m_heartbeat.start() : m_heartbeat.stop();
     if (!inRoom() || leading())
         m_localPause = false;
     if (!inRoom()) {
@@ -354,8 +371,10 @@ void SyncController::onRoomChanged()
     reportReady();
     const bool lead = leading();
     if (lead && !m_wasLeading) {
-        m_wantPlay = m_remote.value("playing").toBool(); // took over, or free play: carry on as the room was
-        m_rate = m_remote.value("rate").toDouble(1);
+        if (!room.isEmpty()) { // took over, left, or free play: carry on as the room was
+            m_wantPlay = room.value("playing").toBool();
+            m_rate = room.value("rate").toDouble(1);
+        }
         if (!freePlay() || m_bridge->isHost())
             m_remote = {}; // a free-play member keeps the host's state for syncToHost
         apply();

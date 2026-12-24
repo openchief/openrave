@@ -21,7 +21,7 @@
 //              {type:'room', me, host, invite, media, open}   our key, the host's key, the options and whether
 //                                                    invitations are open; on every change
 //              {type:'closed', reason}                  'ended' (by the host) or 'kicked': the app should leave
-//              {type:'join-request', id, name} | {type:'join-closed', id}  (answered elsewhere, or the guest gave up)
+//              {type:'join-request', id, name} | {type:'join-closed', id}  (answered, here or elsewhere, or the guest gave up)
 //              {type:'peer', id, name} | {type:'peer-left', id, name} | {type:'message', from, name, data} | {type:'error', message}
 //              {type:'media', playing, position, rate, file, waiting, at}   from the host; at is in our clock (ms)
 //              {type:'control', from, action, position | rate | video | channel+stream}   to the host only
@@ -977,6 +977,7 @@ function approve (id, allow) {
     if (!canBring(roomstate.root(view, me), conn.peerId)) throw new Error('you have let in as many people as you can; ask the host to let them in')
   }
   pending.delete(String(id))
+  emit({ type: 'join-closed', id: conn.peerId }) // answered: the app drops it from the list (refused above: it stays)
   if (!allow) {
     send(conn, { denied: 1 })
     return conn.end()

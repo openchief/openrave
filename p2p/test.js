@@ -670,10 +670,11 @@ async function main () {
   const [reqSh, reqSa] = await Promise.all([host.next('join-request'), alice.next('join-request')])
   assert(reqSh.name === 'Sam' && reqSa.name === 'Sam', 'everyone gets the request')
   // Wait on everything before acting: these events can fire before an await placed after the send.
-  const samIn = Promise.all([sam.next('joined'), host.next('join-closed'), host.next('peer'), sam.next('peer')])
+  const samIn = Promise.all([sam.next('joined'), host.next('join-closed'), host.next('peer'), sam.next('peer'), alice.next('join-closed')])
   alice.send({ type: 'approve', id: reqSa.id, allow: true })
-  const [, closedAtHost, hostSawSam] = await samIn
+  const [, closedAtHost, hostSawSam, , closedAtAlice] = await samIn
   assert(closedAtHost.id === reqSh.id && hostSawSam.id === reqSh.id, 'host request for Sam not resolved')
+  assert(closedAtAlice.id === reqSa.id, 'the member who answered should be told the request is closed')
   console.log('a guest approved a newcomer; the host was updated')
 
   // Tom asks; the host declines: Tom is told and keeps waiting. Only once everyone he asked has declined is he out.

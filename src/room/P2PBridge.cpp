@@ -37,8 +37,10 @@ P2PBridge::P2PBridge(QObject *parent)
         qWarning().noquote() << "p2p:" << m_proc.readAllStandardError().trimmed();
     });
     connect(&m_proc, &QProcess::started, this, [this] {
-        m_proc.write(m_outbox); // commands sent while the sidecar was starting
-        m_outbox.clear();
+        // The identity goes first, over stdin: it never shows up in the process list or environment.
+        if (!m_seed.isEmpty())
+            m_proc.write(QJsonDocument(QJsonObject{{"type", "identity"}, {"seed", m_seed}}).toJson(QJsonDocument::Compact) + '\n');
+        m_proc.write(std::exchange(m_outbox, {})); // commands sent while the sidecar was starting
     });
     // Only a failed start is reported here; crashes and exits are reported once, by finished().
     connect(&m_proc, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
@@ -48,31 +50,22 @@ P2PBridge::P2PBridge(QObject *parent)
         setState(QStringLiteral("idle"));
         emit errorOccurred(tr("P2P core failed to start: %1").arg(m_proc.errorString()));
     });
+    // All bookkeeping first, signals last: a handler may send a command, and that must find this finished.
     connect(&m_proc, &QProcess::finished, this, [this] {
         m_leaveKill.stop();
-        m_code.clear();
-        m_invitesOpen = true;
-        m_peers.clear();
-        m_labelOwners.clear();
-        m_myId.clear();
-        m_hostId.clear();
-        emit peersChanged();
-        emit roomChanged();
-        if (m_leaving) {
-            // Leaving a room = a fresh sidecar with no room state, ready to create or join again.
-            // A Create/Join clicked during the leave waits in the outbox and keeps its state.
-            m_leaving = false;
-            if (m_outbox.isEmpty())
-                setState(QStringLiteral("idle"));
+        const bool left = std::exchange(m_leaving, false);
+        const QString notice = std::exchange(m_leaveNotice, {});
+        if (!left)
+            m_outbox.clear(); // crashed or exited on its own: the next Create or Join starts a new one
+        const bool queued = !m_outbox.isEmpty(); // a Create or Join clicked while we were leaving
+        if (queued)
             startSidecar();
-            if (!m_leaveNotice.isEmpty()) // after going idle, which clears old errors
-                emit errorOccurred(std::exchange(m_leaveNotice, {}));
-        } else {
-            // Crashed or exited on its own. The next action starts a new one (see send()).
-            m_outbox.clear();
-            setState(QStringLiteral("idle"));
-            emit errorOccurred(tr("P2P core stopped; it restarts on your next action"));
-        }
+        else
+            setState(QStringLiteral("idle")); // also clears the room
+        if (!left)
+            emit errorOccurred(tr("P2P core stopped; create or join to start it again"));
+        else if (!notice.isEmpty()) // after going idle, which clears old errors
+            emit errorOccurred(notice);
     });
 
     m_leaveKill.setSingleShot(true);
@@ -87,7 +80,7 @@ P2PBridge::P2PBridge(QObject *parent)
     m_seed = NodeKey::loadOrCreate(AppHome::nodeKeyFile(), &m_identityError);
     if (m_seed.isEmpty())
         qWarning().noquote() << "identity:" << m_identityError; // shown again on Create/Join
-    startSidecar();
+    // Not started yet: the first Create or Join starts it, so sessions without rooms run no P2P process.
 }
 
 void P2PBridge::startSidecar()
@@ -103,9 +96,6 @@ void P2PBridge::startSidecar()
         });
         return;
     }
-    // The identity goes first, over stdin: it never shows up in the process list or environment.
-    if (!m_seed.isEmpty())
-        m_outbox.prepend(QJsonDocument(QJsonObject{{"type", "identity"}, {"seed", m_seed}}).toJson(QJsonDocument::Compact) + '\n');
     m_proc.setWorkingDirectory(dir);
     m_proc.start(bare, {dir + QStringLiteral("/index.js")});
 }
@@ -159,17 +149,16 @@ void P2PBridge::leave()
         return;
     m_leaving = true;
     m_outbox.clear();
-    // Written directly: send() holds commands back while leaving. The sidecar exits; finished() starts a new one.
+    // Written directly: send() holds commands back while leaving. The sidecar exits; the next Create or Join starts a
+    // new one.
     m_proc.write(QJsonDocument(QJsonObject{{"type", "leave"}}).toJson(QJsonDocument::Compact) + '\n');
     m_leaveKill.start();
+    setState(QStringLiteral("idle")); // out of the room now, not once the old sidecar has finished closing its links
 }
 
 void P2PBridge::approve(const QString &id, bool allow)
 {
-    send({{"type", "approve"}, {"id", id}, {"allow", allow}});
-    // Answered here, by the dialog's buttons or anything else (hooks): its dialog goes. The P2P core only reports a
-    // request closed when someone else answers it or the guest gives up.
-    emit joinRequestClosed(id);
+    send({{"type", "approve"}, {"id", id}, {"allow", allow}}); // the core answers join-closed, or an error and keeps it open
 }
 
 void P2PBridge::sendChat(const QString &text)
@@ -245,20 +234,26 @@ void P2PBridge::send(const QJsonObject &msg)
     if (!BuildFeatures::Rooms)
         return;
     const QByteArray line = QJsonDocument(msg).toJson(QJsonDocument::Compact) + '\n';
-    if (m_leaving) { // the old sidecar is on its way out: this goes to the next one
-        m_outbox += line;
+    // Only Create and Join start a sidecar or wait for the next one; anything else belongs to a room that's gone.
+    const QString type = msg.value("type").toString();
+    const bool starts = type == QLatin1String("create") || type == QLatin1String("join");
+    if (m_leaving) { // the old sidecar is on its way out
+        if (starts)
+            m_outbox += line;
         return;
     }
     switch (m_proc.state()) {
     case QProcess::Running:
         m_proc.write(line);
         break;
-    case QProcess::Starting: // e.g. a quick Create right after Disconnect
+    case QProcess::Starting:
         m_outbox += line;
         break;
-    case QProcess::NotRunning: // crashed earlier: start a new one and send this once it's up
-        m_outbox += line;
-        startSidecar();
+    case QProcess::NotRunning:
+        if (starts) {
+            m_outbox += line;
+            startSidecar();
+        }
         break;
     }
 }
@@ -363,5 +358,18 @@ void P2PBridge::setState(const QString &state)
     if (m_state == state)
         return;
     m_state = state;
+    const bool cleared = state == QLatin1String("idle") && (!m_myId.isEmpty() || !m_peers.isEmpty() || !m_code.isEmpty());
+    if (state == QLatin1String("idle")) { // out of any room: nothing of the last one may count (a failed create, a leave)
+        m_code.clear();
+        m_invitesOpen = true;
+        m_peers.clear();
+        m_labelOwners.clear();
+        m_myId.clear();
+        m_hostId.clear();
+    }
     emit stateChanged();
+    if (cleared) {
+        emit peersChanged();
+        emit roomChanged();
+    }
 }
