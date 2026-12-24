@@ -23,11 +23,12 @@ option(OPENRAVE_LIBRARY "Media library: TMDB movies and series; off, the app ope
 option(OPENRAVE_IPTV "The library's IPTV section" OFF)
 option(OPENRAVE_AVAILABLE "The library's Available section" OFF)
 option(OPENRAVE_REQUESTS "The library's Requests section" OFF)
+option(OPENRAVE_DOWNLOADS "The library's download client (torrents to come; for now its page only)" OFF)
 option(OPENRAVE_EXTENSIONS "Extensions from <OpenRave home>/extensions, each turned on in Settings: mpv scripts and video sources (ships the Bare runtime)" OFF)
 # Testing and automation only (src/app/DevHooks.h): a local socket and environment variables that drive the app, and
 # Bare code taken from the environment. Off unless asked for, so no other build runs what the environment points at.
 option(OPENRAVE_HOOKS "Hooks: control the app from tests and agents (a local socket with a token, OPENRAVE_* variables)" OFF)
-set(OPENRAVE_FEATURES ROOMS WEB_VIDEO LIBRARY IPTV AVAILABLE REQUESTS EXTENSIONS HOOKS)
+set(OPENRAVE_FEATURES ROOMS WEB_VIDEO LIBRARY IPTV AVAILABLE REQUESTS DOWNLOADS EXTENSIONS HOOKS)
 
 # src/ is grouped by area; headers include each other by name, so every area is on the include path.
 set(OPENRAVE_SRC_DIRS src/app src/player src/room src/library src/extensions)
@@ -80,6 +81,7 @@ qt_add_qml_module(openrave
     RESOURCES src/assets/icons/door.svg src/assets/icons/gear.svg src/assets/icons/copy.svg src/assets/icons/check.svg
         src/assets/icons/user-switch.svg src/assets/icons/user-circle-minus.svg src/assets/icons/dots-three-vertical.svg src/assets/images/logo.svg src/assets/images/tmdb-logo.svg
         src/assets/icons/chat-circle-text.svg
+        src/assets/icons/warehouse.svg src/assets/icons/list-plus.svg src/assets/icons/arrows-down-up.svg
         src/assets/icons/play.svg src/assets/icons/pause.svg src/assets/icons/folder-open.svg
         src/assets/icons/arrow-counter-clockwise.svg src/assets/icons/rewind.svg src/assets/icons/fast-forward.svg src/assets/icons/frame-corners.svg src/assets/icons/crop.svg src/assets/icons/subtitles.svg
         src/assets/icons/translate.svg src/assets/icons/speaker-high.svg src/assets/icons/speaker-x.svg

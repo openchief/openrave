@@ -42,11 +42,12 @@ NOTARY_PROFILE ?=
 #   web-video  video links and trailers
 #   library    the TMDB media library; without it the app opens to the player
 #   iptv, available, requests   the library's sections of those names (need library)
+#   downloads  the library's download client (need library; for now its page only, torrents to come)
 #   extensions mpv scripts and video sources from ~/.openrave/extensions, each turned on in Settings (ships Bare)
 # rooms (p2p/) and web-video (resolver/) run on the Bare runtime; with neither, the app has no Bare inside.
 # make build asks with a checkbox menu (scripts/choose_features.py) when FEATURES isn't given and it runs in a
 # terminal; otherwise it builds with none. make test defaults to all of them.
-KNOWN_FEATURES := rooms web-video library iptv available requests extensions hooks
+KNOWN_FEATURES := rooms web-video library iptv available requests downloads extensions hooks
 $(if $(filter-out $(KNOWN_FEATURES),$(FEATURES)),$(error unknown FEATURES: $(filter-out $(KNOWN_FEATURES),$(FEATURES)) (known: $(KNOWN_FEATURES))))
 # -DOPENRAVE_<NAME>=ON|OFF for every known feature, ON for those in $(1); web-video -> OPENRAVE_WEB_VIDEO
 feature_flags = $(foreach f,$(KNOWN_FEATURES),-DOPENRAVE_$(shell echo $(f) | tr a-z- A-Z_)=$(if $(filter $(f),$(1)),ON,OFF))

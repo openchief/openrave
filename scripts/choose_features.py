@@ -16,13 +16,14 @@ DESCRIPTIONS = {
     "iptv": "The library's IPTV section",
     "available": "The library's Available section",
     "requests": "The library's Requests section",
+    "downloads": "The library's download client (for now its page only; torrents to come)",
     "extensions": "Add-ons from ~/.openrave/extensions (mpv scripts, video sources; adds the Bare runtime)",
     "hooks": "Testing and automation: lets tests and agents control the app (a local socket; the openrave:hooks skill)",
 }
 # Not for everyday builds: shown with a warning, and never ticked by "all".
 EXPERIMENTAL = {"hooks"}
 WARNING = "EXPERIMENTAL: hooks can break things, and anything running as you can drive the app. Only for testing."
-PARENT = {"iptv": "library", "available": "library", "requests": "library"}  # a section needs its library
+PARENT = {"iptv": "library", "available": "library", "requests": "library", "downloads": "library"}  # a section needs its library
 
 
 def toggle(chosen, name):

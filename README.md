@@ -50,7 +50,7 @@ What you leave out isn't in the app at all.
 - **Room dock:** on the right on desktop (resizable), next to the video, full screen on mobile. Toggle with the door
   button or <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>B</kbd>.
 
-### Media library (`library`, with `iptv`, `available`, `requests`)
+### Media library (`library`, with `iptv`, `available`, `requests`, `downloads`)
 
 - Browse movies and series with information and artwork from [TMDB](https://www.themoviedb.org) (bring your own API
   key, in Settings): a trending hero, rows to scroll, title pages with cast, seasons and episodes, and a film's whole
@@ -59,7 +59,8 @@ What you leave out isn't in the app at all.
   player's bar while it plays); the ☆ in the header opens them, with a hero of the latest and rows of Movies, Series
   and Channels. A starred channel gets the backdrop of a TMDB series with exactly its name, if there is one, else its
   logo's colour. Kept on this computer, so the page also opens offline and without a TMDB key.
-- IPTV, Available and Requests are sections of their own, each its own feature.
+- IPTV, Available and Requests are sections of their own, each its own feature. Available, Requests and the download
+  client are icons on the right of the header, next to Favourites.
 
 ### Live TV (`iptv`, a library section)
 
@@ -111,6 +112,7 @@ without them has no Bare inside. See [docs/build.md](docs/build.md#build-feature
 | `web-video` | Video links and trailers |
 | `library` | The TMDB media library |
 | `iptv`, `available`, `requests` | Those library sections |
+| `downloads` | The download client (for now its page only; torrents come later) |
 | `extensions` | Extensions from `~/.openrave/extensions` |
 | `hooks` | **Experimental**, things can break. For testing and automation: tests and agents control the running app over a local socket (the `openrave:hooks` skill, [docs/build.md](docs/build.md#controlling-the-app-hooks)). Not for everyday builds |
 

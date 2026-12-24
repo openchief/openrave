@@ -408,8 +408,8 @@ ApplicationWindow {
                 spacing: 4
                 Repeater {
                     model: [["discover", qsTr("Discover")], ["movies", qsTr("Movies")], ["series", qsTr("Series")],
-                            ["iptv", qsTr("IPTV")], ["available", qsTr("Available")], ["requests", qsTr("Requests")]]
-                           .filter(s => Features[s[0]] ?? true) // iptv/available/requests are build features
+                            ["iptv", qsTr("IPTV")]]
+                           .filter(s => Features[s[0]] ?? true) // iptv is a build feature
                            .concat(Extensions.list.filter((e) => e.enabled && e.error === "" && e.ui.section !== "")
                                                   .map((e) => ["ext:" + e.id, e.ui.sectionTitle])) // UI extensions' tabs
                     delegate: AbstractButton {
@@ -575,6 +575,24 @@ ApplicationWindow {
                 checkable: true
                 checked: window.section === "favorites" && window.playerMode !== "full" && !window.showSettings
                 onClicked: window.openSection("favorites")
+            }
+
+            // Available, Requests and the download client: icons beside Favourites, each a build feature.
+            Repeater {
+                model: [["available", qsTr("Available"), "warehouse"], ["requests", qsTr("Requests"), "list-plus"],
+                        ["downloads", qsTr("Download client"), "arrows-down-up"]].filter((s) => Features[s[0]])
+                delegate: IconButton {
+                    required property var modelData
+                    objectName: modelData[0] + "Button" // DevHooks: click=availableButton, requestsButton, downloadsButton
+                    large: true
+                    icon.source: "../assets/icons/" + modelData[2] + ".svg" // Phosphor
+                    Accessible.name: modelData[1]
+                    ToolTip.visible: hovered
+                    ToolTip.text: modelData[1]
+                    checkable: true
+                    checked: window.section === modelData[0] && window.playerMode !== "full" && !window.showSettings
+                    onClicked: window.openSection(modelData[0])
+                }
             }
 
             IconButton {

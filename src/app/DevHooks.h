@@ -17,7 +17,8 @@
 //                               (also video=<link>, channel=<id>#<stream>, quality=, crop=, sync); prints "media" lines
 // OPENRAVE_OPEN_VIDEO=<link>    open a web video link in the room's player (MpvPlayer::loadVideo), like OPENRAVE_OPEN
 // OPENRAVE_OPEN_LINK=<link>     open a link the way the link field does (SyncController::openVideo)
-// OPENRAVE_SECTION=<name>       start on that nav section (discover, movies, series, iptv, favorites, available, requests)
+// OPENRAVE_SECTION=<name>       start on that nav section (discover, movies, series, iptv, favorites, available, requests,
+//                               downloads)
 // OPENRAVE_CATEGORY=<id>        and pick that category there (a TMDB genre id, or an iptv-org category like news)
 // OPENRAVE_TITLE=movie/<id>     open that title page in the library (tv/<id> for a series)
 // OPENRAVE_SCROLL=<s>[:<px>]    then scroll that title page down (400 px by default), that long after start

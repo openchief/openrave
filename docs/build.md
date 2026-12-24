@@ -73,6 +73,7 @@ Some parts of OpenRave are optional and **left out unless you name them**:
 | `iptv` | `-DOPENRAVE_IPTV=ON` | The library's live TV section: free channels from [iptv-org](https://github.com/iptv-org/iptv), on a TV-style screen (needs `library`; no TMDB key, Node.js or Bare) |
 | `available` | `-DOPENRAVE_AVAILABLE=ON` | The library's Available section (needs `library`) |
 | `requests` | `-DOPENRAVE_REQUESTS=ON` | The library's Requests section (needs `library`) |
+| `downloads` | `-DOPENRAVE_DOWNLOADS=ON` | The library's download client (needs `library`). For now its page only; torrents come later |
 | `extensions` | `-DOPENRAVE_EXTENSIONS=ON` | Extensions from `~/.openrave/extensions`, each turned on in Settings: mpv scripts, video sources, UI ([README](../README.md#extensions)) |
 | `hooks` | `-DOPENRAVE_HOOKS=ON` | **Experimental**, things can break. Testing and automation: tests and agents control the running app over a local socket ([below](#controlling-the-app-hooks)). Never in a build for everyday use. `make test` always has it |
 

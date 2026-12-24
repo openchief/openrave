@@ -187,6 +187,9 @@ Item {
         available: { component: messagePage, props: {
             title: qsTr("Nothing available yet"),
             text: qsTr("Movies and episodes you link to files on this computer show up here, ready to play or watch together.") } },
+        downloads: { component: messagePage, noKey: true, props: { // not TMDB: shown with or without a key
+            title: qsTr("No downloads yet"),
+            text: qsTr("Torrents you add will show here with their progress. The download client is coming.") } },
         requests: { component: messagePage, props: {
             title: qsTr("No requests yet"),
             text: qsTr("Your watchlist and what people in your room ask to watch show up here.") } },

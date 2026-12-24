@@ -37,6 +37,11 @@ constexpr bool Requests = true;
 #else
 constexpr bool Requests = false;
 #endif
+#ifdef OPENRAVE_DOWNLOADS
+constexpr bool Downloads = true;
+#else
+constexpr bool Downloads = false;
+#endif
 #ifdef OPENRAVE_EXTENSIONS
 constexpr bool Extensions = true;
 #else
@@ -61,6 +66,7 @@ class Features : public QObject
     Q_PROPERTY(bool iptv READ iptv CONSTANT)
     Q_PROPERTY(bool available READ available CONSTANT)
     Q_PROPERTY(bool requests READ requests CONSTANT)
+    Q_PROPERTY(bool downloads READ downloads CONSTANT) // the download client (torrents to come); interface only for now
     Q_PROPERTY(bool extensions READ extensions CONSTANT)
     Q_PROPERTY(bool hooks READ hooks CONSTANT) // Settings shows the "Allow hooks" switch
 
@@ -72,6 +78,7 @@ public:
     bool iptv() const { return BuildFeatures::Library && BuildFeatures::Iptv; } // sections of the library
     bool available() const { return BuildFeatures::Library && BuildFeatures::Available; }
     bool requests() const { return BuildFeatures::Library && BuildFeatures::Requests; }
+    bool downloads() const { return BuildFeatures::Library && BuildFeatures::Downloads; }
     bool extensions() const { return BuildFeatures::Extensions; }
     bool hooks() const { return BuildFeatures::Hooks; }
 };
