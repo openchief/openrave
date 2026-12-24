@@ -187,8 +187,13 @@ function create (keyPair, opts) {
 }
 
 // Signs the next op: returns { chain, state }, or throws if the op isn't allowed (e.g. we aren't the host).
+// The last few entries are kept for removing someone, a new host and ending the room, so a room that filled up with
+// joins and answered takeovers can still be run.
+const KEPT_FOR = ['kick', 'close', 'handover', 'succeed']
+const KEPT = 16
+
 function append (chain, keyPair, op, key = null, via = null, proof = null) {
-  if (chain.length >= MAX_OPS) throw new Error('the room is full')
+  if (chain.length >= MAX_OPS - (KEPT_FOR.includes(op) ? 0 : KEPT)) throw new Error('the room is full')
   const last = chain[chain.length - 1]
   const next = [...chain, sign({ room: last.room, i: chain.length, prev: digest(last), op, key, via, proof: proofOf(proof) }, keyPair)]
   const states = replay(next)

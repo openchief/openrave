@@ -5,6 +5,7 @@
 #include <QProcess>
 #include <QTimer>
 #include <QHash>
+#include <QSet>
 #include <QVariant>
 #include <QtQml/qqmlregistration.h>
 
@@ -29,6 +30,10 @@ class P2PBridge : public QObject
     Q_PROPERTY(bool mediaAll MEMBER m_mediaAll NOTIFY roomChanged) // anyone may control the room's playback
     Q_PROPERTY(bool freePlay MEMBER m_freePlay NOTIFY roomChanged) // everyone plays at their own pace; may sync to the host
     Q_PROPERTY(bool invitesOpen MEMBER m_invitesOpen NOTIFY roomChanged) // false once the host closes invitations
+    // Join requests waiting for our answer, oldest first: [{ id, label, answering }]; answering while ours is on its way
+    Q_PROPERTY(QVariantList requests READ requests NOTIFY requestsChanged)
+    // Members whose chat we don't show (ours alone; they aren't told)
+    Q_PROPERTY(QStringList muted READ muted NOTIFY peersChanged)
 
 public:
     explicit P2PBridge(QObject *parent = nullptr);
@@ -42,6 +47,9 @@ public:
     bool mediaAll() const { return m_mediaAll; }
     bool freePlay() const { return m_freePlay; }
     QString myId() const { return m_myId; }
+    QVariantList requests() const;
+    QStringList muted() const { return m_muted.values(); }
+    Q_INVOKABLE void setMuted(const QString &id, bool muted);
 
     // The options are fixed for the room's life once it is created.
     Q_INVOKABLE void create(bool inviteAll, const QString &media); // media: "host", "all" or "free"
@@ -72,6 +80,7 @@ signals:
     void joinRequest(const QString &id, const QString &label);
     // Someone else answered, or the guest gave up: close any dialog for this request
     void joinRequestClosed(const QString &id);
+    void requestsChanged();
     void chatReceived(const QString &from, const QString &text);
     void peerJoined(const QString &label);
     void peerLeft(const QString &label);
@@ -104,6 +113,9 @@ private:
     QString m_code;
     QHash<QString, QString> m_peers; // id -> display label
     QHash<QString, QString> m_labelOwners; // short label -> the first id shown with it in this room
+    struct Request { QString id, label; bool answering = false; };
+    QList<Request> m_requests;
+    QSet<QString> m_muted;
     QString m_username;
     bool m_leaving = false;
     QTimer m_leaveKill;

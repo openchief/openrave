@@ -7,8 +7,10 @@
 #include "VideoLink.h"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
+#include <QDateTime>
 #include <QJsonDocument>
 #include <QRegularExpression>
 #include <QTimer>
@@ -158,7 +160,35 @@ void P2PBridge::leave()
 
 void P2PBridge::approve(const QString &id, bool allow)
 {
-    send({{"type", "approve"}, {"id", id}, {"allow", allow}}); // the core answers join-closed, or an error and keeps it open
+    for (Request &r : m_requests) {
+        if (r.id != id)
+            continue;
+        if (r.answering)
+            return; // a second click while the first is on its way
+        r.answering = true;
+        emit requestsChanged();
+        send({{"type", "approve"}, {"id", id}, {"allow", allow}}); // the core answers join-closed, or an error and keeps it
+        return;
+    }
+}
+
+QVariantList P2PBridge::requests() const
+{
+    QVariantList out;
+    for (const Request &r : m_requests)
+        out.append(QVariantMap{{"id", r.id}, {"label", r.label}, {"answering", r.answering}});
+    return out;
+}
+
+void P2PBridge::setMuted(const QString &id, bool muted)
+{
+    if (muted == m_muted.contains(id))
+        return;
+    if (muted)
+        m_muted.insert(id);
+    else
+        m_muted.remove(id);
+    emit peersChanged();
 }
 
 void P2PBridge::sendChat(const QString &text)
@@ -284,10 +314,18 @@ void P2PBridge::handle(const QJsonObject &msg)
                                                                     : tr("The host ended the room");
         leave();
     } else if (type == "join-closed") {
-        emit joinRequestClosed(msg.value("id").toString());
+        const QString id = msg.value("id").toString();
+        if (m_requests.removeIf([&id](const Request &r) { return r.id == id; }) > 0)
+            emit requestsChanged();
+        emit joinRequestClosed(id);
     } else if (type == "join-request") {
         const QString id = msg.value("id").toString();
-        emit joinRequest(id, PeerName::label(msg.value("name").toString(), id));
+        if (id.isEmpty() || std::any_of(m_requests.cbegin(), m_requests.cend(), [&id](const Request &r) { return r.id == id; }))
+            return;
+        const QString label = PeerName::label(msg.value("name").toString(), id);
+        m_requests.append({id, label});
+        emit requestsChanged();
+        emit joinRequest(id, label);
     } else if (type == "peer") {
         const QString id = msg.value("id").toString();
         if (id.isEmpty() || m_peers.contains(id))
@@ -316,9 +354,12 @@ void P2PBridge::handle(const QJsonObject &msg)
             return;
         // Same cleaning as names (no RTL overrides, control or invisible characters, capped marks); nothing left: skip.
         const QString text = PeerName::clean(data.value("text").toString(), MaxChatLength);
-        if (!text.isEmpty())
+        if (!text.isEmpty() && !m_muted.contains(from))
             emit chatReceived(m_peers.value(from, PeerName::label(msg.value("name").toString(), from)), text);
     } else if (type == "media") {
+        // The core checked its time too; a day off can only be nonsense, and would overflow SyncController's clock maths.
+        if (const double at = msg.value("at").toDouble(); !std::isfinite(at) || std::abs(at - double(QDateTime::currentMSecsSinceEpoch())) > 86400000.0)
+            return;
         // The file name is the host's to choose: cleaned like names and chat (no direction overrides or invisibles).
         QJsonObject state = msg;
         if (QJsonObject file = state.value("file").toObject(); !file.isEmpty()) {
@@ -345,6 +386,12 @@ void P2PBridge::handle(const QJsonObject &msg)
     } else if (type == "ready") {
         emit peerReady(msg.value("id").toString(), msg.value("state").toString());
     } else if (type == "error") {
+        // An answer the core refused (e.g. a full room): its request stays, to answer again.
+        bool changed = false;
+        for (Request &r : m_requests)
+            changed |= std::exchange(r.answering, false);
+        if (changed)
+            emit requestsChanged();
         if (m_state != "inRoom")
             setState(QStringLiteral("idle")); // a failed create/join leaves us able to try again
         emit errorOccurred(msg.value("message").toString());
@@ -366,8 +413,14 @@ void P2PBridge::setState(const QString &state)
         m_labelOwners.clear();
         m_myId.clear();
         m_hostId.clear();
+        m_muted.clear();
     }
+    const bool hadRequests = state == QLatin1String("idle") && !m_requests.isEmpty();
+    if (hadRequests)
+        m_requests.clear(); // for a room we're no longer in
     emit stateChanged();
+    if (hadRequests)
+        emit requestsChanged();
     if (cleared) {
         emit peersChanged();
         emit roomChanged();

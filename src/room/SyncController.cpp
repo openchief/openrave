@@ -10,6 +10,7 @@ namespace {
 constexpr int HeartbeatMs = 2000; // the host resends its state this often (idea.md §8)
 constexpr int FollowMs = 500; // a member checks its drift this often
 constexpr int SettleMs = 1000;
+constexpr qint64 OpenGapMs = 2000; // a member opens what the host plays at most this often (followHostMedia)
 qint64 now() { return QDateTime::currentMSecsSinceEpoch(); }
 } // namespace
 
@@ -33,6 +34,8 @@ SyncController::SyncController(QObject *parent) : QObject(parent)
             follow(true);
         }
     }); // started on entering a room (onRoomChanged)
+    m_openLater.setSingleShot(true);
+    connect(&m_openLater, &QTimer::timeout, this, &SyncController::followHostMedia);
 }
 
 void SyncController::setBridge(P2PBridge *bridge)
@@ -360,6 +363,7 @@ void SyncController::onRoomChanged()
     if (!inRoom() || leading())
         m_localPause = false;
     if (!inRoom()) {
+        m_openLater.stop();
         m_remote = {};
         m_hostVideoSeen.clear();
         m_hostChannelSeen.clear();
@@ -398,10 +402,26 @@ void SyncController::onMedia(const QJsonObject &state)
         m_hostVideoSeen.clear();
     if (hostChannel().isEmpty())
         m_hostChannelSeen.clear();
+    // At most one open per OpenGapMs: a host flipping videos or channels fast would make every member start a lookup
+    // or a stream each time. The latest wins once the gap is over.
+    if (const qint64 wait = m_lastHostOpen + OpenGapMs - now(); wait > 0)
+        m_openLater.start(int(wait));
+    else
+        followHostMedia();
+    follow();
+    emit changed();
+}
+
+void SyncController::followHostMedia()
+{
+    if (inRoom() && m_bridge->isHost())
+        return;
     if (const QString video = hostVideo(); m_webVideo && m_player && !video.isEmpty() && video != m_hostVideoSeen) {
         m_hostVideoSeen = video;
-        if (video != m_player->videoId() && video != m_player->pendingVideoId())
+        if (video != m_player->videoId() && video != m_player->pendingVideoId()) {
+            m_lastHostOpen = now();
             m_player->loadVideo(video);
+        }
     }
     // The same for an IPTV channel, when this build has IPTV: from our own copy of iptv-org's list.
     if (const QString channel = hostChannel(); BuildFeatures::Library && BuildFeatures::Iptv && m_player && !channel.isEmpty()) {
@@ -411,12 +431,12 @@ void SyncController::onMedia(const QJsonObject &state)
             m_hostChannelSeen = key;
             const bool open = m_player->channelId() == channel && m_player->channelStream() == stream;
             const bool pending = m_player->pendingChannel() == channel && m_player->pendingStream() == stream; // the stream too: a switch to the same channel's other one must open
-            if (!open && !pending)
+            if (!open && !pending) {
+                m_lastHostOpen = now();
                 m_player->loadChannel(channel, stream);
+            }
         }
     }
-    follow();
-    emit changed();
 }
 
 void SyncController::openChannel(const QString &channelId, int stream)

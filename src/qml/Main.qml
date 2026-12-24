@@ -58,12 +58,12 @@ ApplicationWindow {
     Shortcut {
         id: roomShortcut
         sequence: "Ctrl+B" // Cmd+B on macOS: Qt maps Ctrl to Command there
-        enabled: Features.rooms && !approveDialog.visible // nothing moves behind a pending join request
+        enabled: Features.rooms
         onActivated: window.roomOpen = !window.roomOpen
     }
     Shortcut {
         sequence: "Esc"
-        enabled: !approveDialog.visible && !trailer.visible // the trailer closes itself on Esc
+        enabled: !trailer.visible // the trailer closes itself on Esc
         onActivated: window.back()
     }
 
@@ -147,23 +147,19 @@ ApplicationWindow {
     P2PBridge {
         id: p2p
         username: settings.username
-        onJoinRequest: (id, label) => approveDialog.enqueue(id, label)
+        // Requests wait in the room panel (p2p.requests); with the panel closed, a short note says so.
+        onJoinRequest: (id, label) => { if (!window.roomOpen) toast.show(qsTr("%1 wants to join. Open the room to answer.").arg(label), false) }
         // kind: "me" (right bubble), "peer" (left bubble) or "system" (dim centered notice)
         onChatReceived: (from, text) => chatModel.append({ kind: "peer", who: from, body: text })
         onPeerJoined: (label) => chatModel.append({ kind: "system", who: "", body: qsTr("%1 connected").arg(label) })
         onPeerLeft: (label) => chatModel.append({ kind: "system", who: "", body: qsTr("%1 disconnected").arg(label) })
+        // Errors show in the room panel. With it closed, a toast: the panel never opens by itself, since another
+        // member can cause an error, and opening it would move the keys someone is typing into the chat.
         onErrorOccurred: (message) => {
             roomPanel.error = message
-            // Errors show in the room panel; on mobile with Settings open, a toast instead of hiding Settings.
-            if (window.mobile && window.showSettings) toast.show(message)
-            else window.roomOpen = true
+            if (!window.roomOpen) toast.show(message)
         }
-        onStateChanged: {
-            if (state !== "idle") return
-            chatModel.clear() // left the room
-            approveDialog.clearAll() // requests for a room we're no longer in
-        }
-        onJoinRequestClosed: (id) => approveDialog.drop(id)
+        onStateChanged: if (state === "idle") chatModel.clear() // left the room
     }
 
     ListModel {
@@ -609,12 +605,29 @@ ApplicationWindow {
                 visible: Features.rooms
                 large: true
                 icon.source: "../assets/icons/door.svg" // Phosphor "door" (regular)
-                Accessible.name: qsTr("Room")
+                Accessible.name: p2p.requests.length > 0 ? qsTr("Room, %n waiting to join", "", p2p.requests.length) : qsTr("Room")
                 ToolTip.visible: hovered
                 ToolTip.text: qsTr("Room (%1)").arg(roomShortcut.nativeText)
                 checkable: true
                 checked: window.roomOpen
                 onClicked: window.roomOpen = !window.roomOpen
+                Rectangle { // join requests waiting for an answer
+                    visible: p2p.requests.length > 0
+                    anchors { top: parent.top; right: parent.right }
+                    width: Math.max(18, requestCount.implicitWidth + 8)
+                    height: 18
+                    radius: 9
+                    color: Theme.accent
+                    Accessible.ignored: true // the button's name says it
+                    Label {
+                        id: requestCount
+                        anchors.centerIn: parent
+                        text: p2p.requests.length
+                        color: Theme.onAccent
+                        font.pixelSize: Theme.fontSmall
+                        font.weight: Font.DemiBold
+                    }
+                }
             }
         }
     }
@@ -629,105 +642,12 @@ ApplicationWindow {
         onClosed: playerView.film.muted = filmWasMuted
     }
 
-    // Join requests wait in a queue: the dialog never changes under the user's click, and the
-    // buttons answer the request that was shown.
-    ThemedDialog {
-        id: approveDialog
-        objectName: "approveDialog" // DevHooks: the hooks' state
-        property var queue: [] // [{ id, label }], waiting to be shown
-        property var current: null // the request on screen: fixed while the dialog is up, even as it fades out
-        width: Math.min(400, window.width - 32)
-        closePolicy: Popup.NoAutoClose // an answer is required; the sidecar times out unanswered requests
-        title: qsTr("Someone wants to join")
-
-        function enqueue(id, label) {
-            if (enqueueCheck(id)) return
-            queue = queue.concat([{ id: id, label: label }])
-            if (!visible) open()
-        }
-        // Answered elsewhere or withdrawn: forget it, and if it's on screen, move on.
-        function drop(id) {
-            queue = queue.filter((r) => r.id !== id)
-            if (current !== null && current.id === id) close()
-        }
-        // Only while fully open, so a fast second click can't land on the next request.
-        function answer(allow) {
-            if (!opened || current === null) return
-            p2p.approve(current.id, allow)
-            close()
-        }
-        function clearAll() {
-            queue = []
-            close()
-        }
-        function enqueueCheck(id) { return queue.some((r) => r.id === id) || (current !== null && current.id === id) }
-        onAboutToShow: {
-            current = queue[0]
-            queue = queue.slice(1)
-        }
-        onOpened: declineButton.forceActiveFocus() // the safe default for Enter/Space
-        onClosed: {
-            current = null
-            if (queue.length > 0) open() // show the next one once this one has faded out
-        }
-
-        ColumnLayout {
-            anchors.fill: parent
-            spacing: 24
-
-            Label {
-                Layout.fillWidth: true
-                text: approveDialog.current === null ? ""
-                      : (p2p.inviteAll
-                         ? qsTr("Someone calling themselves %1 wants to join. The name is their own claim: check the key with them if unsure. Everyone in the room gets this request; whoever allows it first lets them in.")
-                         : qsTr("Someone calling themselves %1 wants to join. The name is their own claim: check the key with them if unsure. Only you, the host, get this request.")).arg(approveDialog.current.label)
-                color: Theme.textSecondary
-                wrapMode: Text.Wrap
-                textFormat: Text.PlainText
-            }
-            Label {
-                Layout.fillWidth: true
-                // A longer fingerprint than the 6 characters in the label, to tell lookalike names apart.
-                text: approveDialog.current === null ? "" : qsTr("Key %1").arg(approveDialog.current.id.slice(0, 12))
-                color: Theme.textTertiary
-                font.pixelSize: Theme.fontSmall
-                textFormat: Text.PlainText
-            }
-            Label {
-                visible: approveDialog.queue.length > 0
-                text: qsTr("%n more waiting", "", approveDialog.queue.length)
-                color: Theme.textTertiary
-                font.pixelSize: Theme.fontSmall
-            }
-
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 12
-                FlatButton {
-                    id: declineButton
-                    objectName: "declineButton" // DevHooks: click=declineButton
-                    Layout.fillWidth: true
-                    enabled: approveDialog.opened
-                    text: qsTr("Decline")
-                    onClicked: approveDialog.answer(false)
-                }
-                FlatButton {
-                    objectName: "allowButton" // DevHooks: click=allowButton
-                    Layout.fillWidth: true
-                    accent: true
-                    enabled: approveDialog.opened
-                    text: qsTr("Allow")
-                    onClicked: approveDialog.answer(true)
-                }
-            }
-        }
-    }
-
     // Short-lived message at the bottom, for errors when the room panel can't be shown.
     Rectangle {
         id: toast
-        function show(message) {
+        function show(message, isError = true) {
             toastText.text = message
+            toastText.color = isError ? Theme.danger : Theme.textPrimary
             opacity = 1
             toastTimer.restart()
         }
@@ -747,10 +667,10 @@ ApplicationWindow {
             id: toastText
             anchors.centerIn: parent
             width: parent.width - 32
-            color: Theme.danger
             wrapMode: Text.Wrap
             textFormat: Text.PlainText
         }
+        Connections { target: window; function onRoomOpenChanged() { if (window.roomOpen) toast.opacity = 0 } } // it's said there now
         Timer { id: toastTimer; interval: 5000; onTriggered: toast.opacity = 0 }
     }
 }

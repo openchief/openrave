@@ -119,8 +119,7 @@ inline void act(QObject *root, const QString &what, const Reply &reply)
         QJsonObject s{{"section", root->property("section").toString()}, {"playerMode", mode()}, {"focus", focusOf(window)},
                       {"roomOpen", root->property("roomOpen").toBool()}, {"fullscreen", root->property("fullscreen").toBool()},
                       {"settingsOpen", root->property("showSettings").toBool()},
-                      {"joinDialog", [root] { QObject *d = root->findChild<QObject *>(QStringLiteral("approveDialog"));
-                                              return d && d->property("visible").toBool(); }()},
+
                       {"search", search ? search->property("text").toString() : QString()},
                       {"category", root->property("categories").toMap().value(root->property("section").toString()).toString()}};
         if (player)
@@ -132,7 +131,8 @@ inline void act(QObject *root, const QString &what, const Reply &reply)
                                            {"rate", sync ? sync->rate() : 1.0}, {"aspect", player->aspect()}, {"crop", player->crop()},
                                            {"error", player->error()}});
         if (auto *p2p = root->findChild<P2PBridge *>())
-            s.insert("room", QJsonObject{{"state", p2p->state()}, {"code", p2p->code()}, {"host", p2p->isHost()}, {"peers", p2p->peerCount()}, {"open", p2p->property("invitesOpen").toBool()}});
+            s.insert("room", QJsonObject{{"state", p2p->state()}, {"code", p2p->code()}, {"host", p2p->isHost()}, {"peers", p2p->peerCount()}, {"open", p2p->property("invitesOpen").toBool()},
+                                         {"requests", QJsonArray::fromVariantList(p2p->requests())}});
         if (QObject *iptv = root->findChild<QObject *>(QStringLiteral("iptvScreen")))
             s.insert("iptv", QJsonObject{{"country", IptvClient::instance()->country()}, {"showAll", iptv->property("showAll").toBool()}});
         reply(true, QString::fromUtf8(QJsonDocument(s).toJson(QJsonDocument::Compact)));

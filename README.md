@@ -31,6 +31,8 @@ What you leave out isn't in the app at all.
 
 - **Invite codes.** Create a room and share its code (a long random code: copy and paste it). Anyone in the room can
   approve a join request (or only the host, if the room was created that way); the first to allow it lets them in.
+  Requests wait in the room panel, so nothing pops up over what you're watching; you can hide one member's messages
+  just for yourself.
 - **Encrypted and authenticated.** Every link is Noise-encrypted, and every member proves they know the room secret.
 - **Host control.** Each install has its own key, and each room gets a key derived from it, so nobody can pass as
   another member. The host signs the room's rules: who may let people in, who may control playback, who's a member.

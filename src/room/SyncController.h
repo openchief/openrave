@@ -86,6 +86,7 @@ private:
     void reportReady();
     void onRoomChanged();
     void onMedia(const QJsonObject &state);
+    void followHostMedia(); // member: open the web video or channel the host plays, if it changed
     void onControl(const QString &from, const QString &action, double position);
     void onVideoRequest(const QString &from, const QString &videoId);
     void onChannelRequest(const QString &from, const QString &channelId, int stream);
@@ -105,6 +106,8 @@ private:
     QHash<QString, QString> m_ready; // member id -> "none" / "ready" / "buffering"
     QString m_sentReady;
     qint64 m_settleUntil = 0; // member: after a seek, give the player a moment before judging drift again
+    QTimer m_openLater; // followHostMedia, after a burst of changes
+    qint64 m_lastHostOpen = 0;
     QTimer m_heartbeat; // leader: resend the state; member: re-check drift between states
     int m_ticks = 0;
     QJsonObject m_lastSent; // leader: the last state sent, without the position (broadcast)

@@ -140,13 +140,13 @@ as a server, once inside the room
                                                         whose knock doesn't prove the code
           ◄───────── {invite: 1, knock, name} ──────     same first line to every member; knock proves the
                                                         current code, keyed by the code key over this session
-each member's app: "Someone wants to join. Allow?"
+each member's app: the request joins the room panel's list (Allow / Decline)
 first member to answer:
           ──── {secret, ticket} or {denied: 1} ─────►   over the Noise session, to the approved key; the ticket
                                                         (invite "all", not from the host) is the member's signature
 allowed:  guest proves the secret to the other members on the links it already has ({auth, ticket});
-          their dialogs close (join-closed) and those links become member links
-denied:   guest closes every link; every member's dialog closes
+          their requests close (join-closed) and those links become member links
+denied:   guest closes every link; the request leaves every member's list
 ```
 
 - **Why the guest reuses its links:** Hyperswarm keeps one link per peer, so the link a guest used to ask a member must become its member link; a second connection would not open.
@@ -181,8 +181,8 @@ Make the code itself prove the guest is the invited friend, so approval becomes 
 
 | Setting | Value | Status |
 |---|---|---|
-| `approve` | always on, shared | **Built.** Every member gets "Someone wants to join. Allow?"; the first answer counts and the others' dialogs close. Host-only option and auto-admit of known members: built (§6.6). |
-| Approval timeout | 120 s | **Built.** An unanswered request is dropped. |
+| `approve` | always on, shared | **Built.** Every member gets the request in the room panel's list, never a dialog that takes over the window; the first answer counts and it leaves everyone's list. Host-only option and auto-admit of known members: built (§6.6). |
+| Approval timeout | 60 s | **Built.** An unanswered request is dropped. At most 8 wait at once, 2 from one address; a new one pushes out the oldest unanswered, so a stranger with the code can't lock real guests out from one machine. |
 | Find-room timeout | 60 s | **Built.** Guest gives up with "no room found for that code" and can retry. |
 | `done` flag | — | **Built.** Guest takes a secret that every member's proof agrees with (see above) and upgrades its other links to member links. |
 | `maxGuests` | 8 | Planned. Multi-use code for group parties (today the code stays open while anyone is in the room). |
@@ -263,7 +263,8 @@ prev  = BLAKE2b(previous entry ‖ its sig)
   share's unlisted keys too, so it can't overflow before the host's adds reach them, and drop any that turn out over it.
 - **Spread:** the whole chain goes to a member once it has proved the secret (never to an unproven peer), with
   `{secret}`, and in a `{chain}` line after every change; members pass a newer chain on. At most 256 entries, so it
-  fits one 256 KiB line. Every field is type-checked before any crypto runs, and a line that still makes the sidecar
+  fits one 256 KiB line; the last 16 are kept for kick, hand-over, succession and end, so a room that filled up with
+  joins and answered takeovers can still be run. Every field is type-checked before any crypto runs, and a line that still makes the sidecar
   throw only closes that peer's link.
 - **Choosing between two chains:** a valid chain that extends ours wins. If they fork, at the first difference:
   - two entries by the host of that moment: the host equivocated. The one seen first stays (so a key that once held
@@ -277,9 +278,9 @@ prev  = BLAKE2b(previous entry ‖ its sig)
 
 | Action | How |
 |---|---|
-| Approve joins | With invite `"host"`, other members don't show the dialog and ignore `{invite}` requests; only the host answers |
+| Approve joins | With invite `"host"`, other members don't list the request and ignore `{invite}` requests; only the host answers |
 | Control playback | With media `"host"`, members accept `play`/`pause`/`seek` only from the host; with `"all"`, the host applies any member's `request` and broadcasts `state` (§8). Enforced from Phase 1 |
-| Kick | New state removes and bans the key; the host makes a new room secret and sends `{rekey, at, sig}`: signed by the kick's author over room, kick index and secret, so members pass it on to members not linked to the host, and only the newest kick's secret is taken. Everyone moves to the new room topic. The kicked peer's links are closed |
+| Kick | New state removes and bans the key; the host makes a new room secret and sends `{rekey, at, sig}`: signed by the kick's author over room, kick index and secret, so members pass it on to members not linked to the host, and only the newest kick's secret is taken. Everyone moves to the new room topic. The kicked peer's links are closed. A listed member whose link was down through the kick comes back proving the old secret: instead of closing the link, the other side sends its chain and that `{rekey}` (both checked on arrival), and it moves over |
 | End room | State with `closed: true`; members disconnect and show "the host ended the room" |
 | New code, close invitations | An `invite` entry. With a new code the host also sends `{code}`; members check it against the signed topic and pass it on, and the app shows it only once the topic is announced (a guest who looks earlier finds nobody, and Hyperswarm won't look again for minutes). States after a kick never go to the kicked peer, so it can't learn the new topic |
 | Hand over | State signed by the current host with `host` set to the chosen member |

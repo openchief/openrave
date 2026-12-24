@@ -184,6 +184,15 @@ Item {
                                     elide: Text.ElideRight
                                     textFormat: Text.PlainText
                                 }
+                                IconButton { // ours alone: they aren't told, and still see our messages
+                                    readonly property bool muted: panel.bridge.muted.includes(member.modelData.id)
+                                    icon.source: muted ? "../../assets/icons/speaker-x.svg" : "../../assets/icons/chat-circle-text.svg"
+                                    Accessible.name: muted ? qsTr("Show messages from %1").arg(member.modelData.label)
+                                                           : qsTr("Hide messages from %1").arg(member.modelData.label)
+                                    ToolTip.visible: hovered
+                                    ToolTip.text: muted ? qsTr("Show their messages") : qsTr("Hide their messages")
+                                    onClicked: panel.bridge.setMuted(member.modelData.id, !muted)
+                                }
                                 IconButton {
                                     visible: panel.bridge.isHost
                                     icon.source: "../../assets/icons/user-switch.svg"
@@ -326,6 +335,65 @@ Item {
                 onClicked: {
                     panel.error = ""
                     panel.bridge.create(inviteAllBox.checked, freePlayBox.checked ? "free" : mediaAllBox.checked ? "all" : "host")
+                }
+            }
+        }
+
+        // Join requests: answered here, never in a dialog that takes over the window. Oldest first; the P2P core lets
+        // the oldest unanswered go when too many wait.
+        ColumnLayout {
+            visible: panel.inRoom && panel.bridge.requests.length > 0
+            Layout.fillWidth: true
+            spacing: 8
+            Label {
+                Layout.fillWidth: true
+                text: panel.bridge.isHost && !panel.bridge.inviteAll ? qsTr("Waiting to join. Names are their own claim: check the key with them if unsure.")
+                      : qsTr("Waiting to join. Names are their own claim: check the key with them if unsure. Whoever in the room answers first decides.")
+                color: Theme.textSecondary
+                font.pixelSize: Theme.fontSmall
+                wrapMode: Text.Wrap
+            }
+            Repeater {
+                model: panel.bridge.requests
+                delegate: RowLayout {
+                    id: request
+                    required property var modelData
+                    required property int index
+                    Layout.fillWidth: true
+                    spacing: 8
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 0
+                        Label {
+                            Layout.fillWidth: true
+                            text: request.modelData.label
+                            color: Theme.textPrimary
+                            elide: Text.ElideRight
+                            textFormat: Text.PlainText
+                        }
+                        Label {
+                            // A longer fingerprint than the 6 characters in the label, to tell lookalike names apart.
+                            text: qsTr("Key %1").arg(request.modelData.id.slice(0, 12))
+                            color: Theme.textTertiary
+                            font.pixelSize: Theme.fontSmall
+                            textFormat: Text.PlainText
+                        }
+                    }
+                    FlatButton {
+                        objectName: "declineButton" // DevHooks: click=declineButton (the oldest request's)
+                        enabled: !request.modelData.answering
+                        text: qsTr("Decline")
+                        Accessible.name: qsTr("Decline %1").arg(request.modelData.label)
+                        onClicked: panel.bridge.approve(request.modelData.id, false)
+                    }
+                    FlatButton {
+                        objectName: "allowButton" // DevHooks: click=allowButton (the oldest request's)
+                        accent: true
+                        enabled: !request.modelData.answering
+                        text: qsTr("Allow")
+                        Accessible.name: qsTr("Allow %1").arg(request.modelData.label)
+                        onClicked: panel.bridge.approve(request.modelData.id, true)
+                    }
                 }
             }
         }

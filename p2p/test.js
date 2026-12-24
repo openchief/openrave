@@ -165,6 +165,10 @@ function ledger () {
   assert(moved.invites === hx(kB) && roomstate.replay(c).at(-1).invites === 'first', 'invite topic not set')
   assert(roomstate.append(c, kH, 'invite', null).state.invites === 'closed', 'invitations not closed')
   assert(throws(() => roomstate.append(c, kA, 'invite', null)), 'a member closed invitations')
+  // A room whose state filled up (answered takeovers, joins) can still remove someone and end.
+  let filled = c
+  while (!throws(() => { filled = roomstate.append(filled, kH, 'here').chain }));
+  assert(filled.length < 256 && !throws(() => roomstate.append(filled, kH, 'kick', hx(kA))) && !throws(() => roomstate.append(filled, kH, 'close')), 'a full room could not kick or end')
   console.log('ledger checks pass')
 }
 
@@ -476,6 +480,55 @@ async function joinRogue (h, others, made) {
 
 const hosts = (side) => side.events.filter((e) => e.type === 'room').map((e) => e.host)
 
+// A member whose link was down through a kick comes back with the old secret's proof: it is sent the room state and
+// the kick's signed new secret, not just dropped. A stranger's second line in a frame that closed its link is ignored,
+// and one address holds at most two join requests.
+async function catchUp () {
+  const h = sidecar('ch')
+  const m = sidecar('cm')
+  const { made, hostId, ids } = await hostRoom(h, [m], 'M')
+  const bob = await joinRogue(h, [m], made)
+  const { keyPair } = bob.swarm
+  const oldSecret = bob.secret
+  await bob.swarm.destroy()
+  await until(h, 'peer-left', (e) => e.id === bob.id)
+  h.send({ type: 'kick', id: ids[0] })
+  await until(h, 'peer-left', (e) => e.id === ids[0])
+  const back = new Hyperswarm({ keyPair })
+  const sent = new Promise((resolve) => back.on('connection', (conn) => {
+    conn.on('error', () => {})
+    conn.write(JSON.stringify({ auth: mac(AUTH_NS, conn, oldSecret), name: 'Bob' }) + '\n')
+    lines(conn, (msg) => { if (msg.rekey) resolve(msg) })
+  }))
+  back.joinPeer(b4a.from(hostId, 'hex'))
+  const got = await sent
+  assert(got.rekey.rekey !== b4a.toString(oldSecret, 'hex') && got.chain.at(-1).op === 'kick', 'a member who missed a kick was not caught up')
+  await back.destroy()
+  console.log('a member who missed a kick is sent the new secret')
+
+  const strangers = []
+  const knock = (lines_) => {
+    const s = new Hyperswarm()
+    s.on('connection', (conn) => {
+      conn.on('error', () => {})
+      const k = mac(KNOCK_NS, conn, invite.key(made.code))
+      conn.write(lines_.map((l) => JSON.stringify(l === 'invite' ? { invite: 1, knock: k, name: 'ghost' } : l) + '\n').join(''))
+    })
+    s.join(invite.topic(made.code), { server: false, client: true })
+    strangers.push(s)
+  }
+  knock([{ x: 1 }, 'invite']) // the first line closes the link: the second must not count
+  await new Promise((resolve) => setTimeout(resolve, 4000))
+  assert(count(h, 'join-request') === 2, 'a line after the one that closed the link was handled') // M's and Bob's only
+  for (let i = 0; i < 3; i++) { knock(['invite']); await new Promise((resolve) => setTimeout(resolve, 1500)) }
+  await new Promise((resolve) => setTimeout(resolve, 3000))
+  assert(count(h, 'join-request') === 4, 'one address held more than two requests: ' + (count(h, 'join-request') - 2))
+  for (const s of strangers) await s.destroy()
+  console.log('lines after a closing one are ignored; one address holds at most two requests')
+  h.kill()
+  m.kill()
+}
+
 // A member takes the host role while the host is there, and builds on it (it kicks the host) so a fork rule that
 // looked only at the tip would let it stand. The other member stays with the host; a second claim, on a link that
 // could see the host, gets the claimant removed.
@@ -621,6 +674,7 @@ async function main () {
     await limits()
     await takeover()
     await election()
+    await catchUp()
     console.log('PASS (limits)')
     clearTimeout(timer)
     return
@@ -746,6 +800,7 @@ async function main () {
   await limits()
   await takeover()
   await election()
+  await catchUp()
   await playback()
 
   console.log('PASS')

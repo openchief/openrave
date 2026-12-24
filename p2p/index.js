@@ -49,12 +49,16 @@ const roomstate = require('./roomstate.js')
 
 const MAX_LINE = 256 * 1024 // a full room chain fits (roomstate.js)
 const AUTH_TIMEOUT = 10000 // to send a valid first line
-const APPROVAL_TIMEOUT = 120000 // for someone in the room to click Allow
+const APPROVAL_TIMEOUT = 60000 // for someone in the room to click Allow; unanswered requests make way after this
 const FIND_HOST_TIMEOUT = 60000 // for a guest to reach anyone in the room
 const SHUTDOWN_TIMEOUT = 3000 // leave the swarm cleanly if we can, but never hang the app
 const FLUSH_TIMEOUT = 1000 // part of the above: for our last lines (e.g. the room's end) to reach peers
-const MAX_PENDING = 8 // open join requests at once; more are refused, so spam can't push a real request out
-const REQUEST_INTERVAL = 3000 // at most one new join request this often (spam would bury real ones in dialogs)
+const MAX_PENDING = 8 // open join requests at once; a new one pushes out the oldest unanswered
+const MAX_PENDING_PER_HOST = 2 // of those, from one address, so one machine can't fill the list
+const REQUEST_INTERVAL = 1000 // at most one new join request this often
+const MAX_UNPROVEN_BYTES = 2 * 256 * 1024 // what a link may send before it proves anything (a room state fits)
+const CLOCK_SKEW = 24 * 60 * 60 * 1000 // a playback state's time further off than this is nonsense: dropped
+const FIRST_SAMPLE_WAIT = 3000 // a new link holds the host's first state this long for a clock sample
 const ENTER_TIMEOUT = 30000 // for the DHT to confirm our room and invite announcements
 const SUCCESSION_STEP = 5000 // the n-th member in line waits n steps longer before asking for votes, or falling back
 const VOTE_AFTER = 10000 // without the host this long, a member may ask for votes, and give them
@@ -122,6 +126,10 @@ const withTimeout = (promise, ms, what) => Promise.race([
   new Promise((resolve, reject) => setTimeout(() => reject(new Error(what + ' timed out')), ms))
 ])
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+// For time windows (rate limits, timeouts, the election): a clock set back mustn't keep a window shut. Wall time
+// (Date.now) only where peers compare clocks: pings, the playback state's `at`, roster numbers.
+const now = () => Number(process.hrtime.bigint() / 1000000n)
+const addressOf = (c) => (c.rawStream && c.rawStream.remoteHost) || ''
 const send = (conn, msg) => conn.write(JSON.stringify(msg) + '\n')
 const hex = (buf) => b4a.toString(buf, 'hex')
 
@@ -129,30 +137,41 @@ const hex = (buf) => b4a.toString(buf, 'hex')
 // Buffers bytes, not text, so a multi-byte character split across chunks decodes intact.
 // Nothing a line contains may throw out of here (that would end the process): onThrow decides what happens instead.
 function onLines (stream, cb, onOversize = () => {}, onThrow = (err) => emit({ type: 'error', message: err.message })) {
-  let buf = b4a.alloc(0)
+  let parts = [] // the line so far, chunk by chunk: joined once, when its newline comes (never re-copied per chunk)
+  let size = 0
   let skipping = false // inside an oversized line: drop bytes until its newline, so its tail isn't parsed as a line
   stream.on('data', (chunk) => {
-    buf = buf.length ? b4a.concat([buf, chunk]) : chunk
+    let start = 0
     let i
-    while ((i = buf.indexOf(0x0a)) !== -1) {
-      if (stream.destroyed) return // dropped mid-chunk: ignore whatever else it sent
-      const tooLong = skipping || i > MAX_LINE
-      const line = tooLong ? '' : b4a.toString(buf.subarray(0, i))
-      buf = buf.subarray(i + 1)
+    while ((i = chunk.indexOf(0x0a, start)) !== -1) {
+      if (stream.destroying || stream.destroyed) return // dropped mid-chunk: ignore whatever else it sent
+      const piece = chunk.subarray(start, i)
+      start = i + 1
+      const tooLong = skipping || size + piece.length > MAX_LINE
+      const bytes = tooLong ? null : parts.length ? b4a.concat([...parts, piece]) : piece
+      parts = []
+      size = 0
       if (tooLong) {
         skipping = false
         onOversize()
         continue
       }
+      const line = b4a.toString(bytes)
       if (!line.trim()) continue
       let msg
       try { msg = JSON.parse(line) } catch { continue }
       if (!msg || typeof msg !== 'object') continue
       try { cb(msg) } catch (err) { onThrow(err) }
     }
-    if (buf.length > MAX_LINE) {
-      buf = b4a.alloc(0)
+    if (start >= chunk.length || skipping) return
+    const rest = chunk.subarray(start)
+    if (size + rest.length > MAX_LINE) {
+      parts = []
+      size = 0
       skipping = true
+    } else {
+      parts.push(rest)
+      size += rest.length
     }
   })
 }
@@ -272,19 +291,25 @@ function onConnection (conn, info) {
   conn.on('error', () => {}) // close follows; nothing to recover
   let timer = setTimeout(() => conn.destroy(), AUTH_TIMEOUT)
   conn.peerId = id
+  let unprovenBytes = 0
+  conn.on('data', (chunk) => {
+    if (state !== 'member' && (unprovenBytes += chunk.length) > MAX_UNPROVEN_BYTES) conn.destroy()
+  })
   conn.via = null // the member whose ticket let this link in, while the host hasn't listed it
   conn.theirAuth = null // a member's {auth} that arrived while we were still asking; checked once we hold the secret
   conn.theirChain = null // and the room state it came with
 
-  conn.admit = () => {
+  conn.admit = (chainSent = false) => {
     state = 'member'
     unproven.delete(conn)
     clearTimeout(timer)
+    conn.admittedAt = now()
     const old = peers.get(id) // reconnect while the old connection is still open
     peers.set(id, conn)
     if (old) old.destroy() // one link per peer, or its messages would arrive twice
     else emit({ type: 'peer', id, name })
-    if (chain.length) send(conn, { chain }) // now that they're in: our copy of the room state
+    ping(conn) // a clock sample at once, so the host's first state is placed right (see 'media' below)
+    if (chain.length && !chainSent) send(conn, { chain }) // now that they're in: our copy of the room state
     if (knownCode()) send(conn, { code: knownCode() })
     send(conn, { ready: myReady }) // every member keeps it, so a new host already knows who is ready
     if (roster && view && view.host !== me) send(conn, { roster }) // a member who joined after the host left
@@ -309,8 +334,7 @@ function onConnection (conn, info) {
 
   if (roomSecret) {
     // Refused rather than queued: hyperswarm retries, and an honest peer proves itself in its first line anyway.
-    const from = (c) => (c.rawStream && c.rawStream.remoteHost) || ''
-    if (unproven.size >= MAX_UNPROVEN || [...unproven].filter((c) => from(c) === from(conn)).length >= MAX_UNPROVEN_PER_HOST) return conn.destroy()
+    if (unproven.size >= MAX_UNPROVEN || [...unproven].filter((c) => addressOf(c) === addressOf(conn)).length >= MAX_UNPROVEN_PER_HOST) return conn.destroy()
     unproven.add(conn)
     send(conn, hello(conn))
   } else if (guest) {
@@ -334,7 +358,12 @@ function onConnection (conn, info) {
       // Playback state counts only from the host's own link; nobody else can speak on it (Noise).
       if ('media' in msg && view && id === view.host && Number.isFinite(msg.at) && allowed(conn, 'media', MEDIA_BURST)) {
         const m = cleanMedia(msg.media)
-        if (m) emit({ type: 'media', ...m, at: msg.at - (conn.offset || 0) })
+        const at = msg.at - (conn.offset || 0)
+        if (m && Math.abs(at - Date.now()) < CLOCK_SKEW) {
+          // Before the first clock sample its time can't be placed: hold it for that (onPong), briefly.
+          if (!conn.samples && now() - conn.admittedAt < FIRST_SAMPLE_WAIT) conn.held = { m, at: msg.at }
+          else emit({ type: 'media', ...m, at })
+        }
       }
       if ('control' in msg && view && view.host === me && view.opts.media === 'all' && allowed(conn, 'control', CONTROL_BURST)) {
         const c = cleanControl(msg.control)
@@ -406,6 +435,20 @@ function onConnection (conn, info) {
       return welcome(conn, msg.chain ?? null, msg.ticket ?? null) ? conn.admit() : conn.destroy()
     }
     if (state === 'new' && roomSecret && validProof(conn, msg.auth)) return welcome(conn, msg.chain ?? null, msg.ticket ?? null) ? conn.admit() : conn.destroy()
+    // A listed member proving another secret: one of us missed a kick's new secret while its link was down. Each side
+    // sends its room state and the newest kick's signed secret (both checked on arrival, onRekey), and whoever is
+    // behind moves to the right secret, rather than the link just closing and leaving it in an empty room.
+    if (state === 'new' && roomSecret && !msg.invite && view && view.members.includes(id) && !view.banned.includes(id)) {
+      if (typeof msg.auth === 'string' && !conn.caughtUp) {
+        conn.caughtUp = true
+        send(conn, { chain, ...(lastRekey ? { rekey: lastRekey } : {}) })
+      }
+      if (Array.isArray(msg.chain) && !('auth' in msg)) {
+        if (adopt(msg.chain, conn) && msg.rekey) onRekey(msg.rekey, conn)
+        conn.end()
+      }
+      return
+    }
     if (state === 'new' && roomSecret && (msg.secret || msg.denied)) return // a second member answered too late; harmless
     if (state === 'new' && inviteOpen && msg.invite) {
       // The knock proves the guest has the current code: not just its topic, and not an old code still found in the
@@ -416,8 +459,10 @@ function onConnection (conn, info) {
       if (view.members.includes(id)) return letIn(conn) // a member coming back: nobody needs to click Allow
       // Refuse rather than evict: anyone with the code can send requests, and evicting the oldest would let them
       // push a real guest's request out. Hyperswarm retries, so an honest guest refused now gets through later.
-      if (pending.size >= MAX_PENDING || Date.now() - lastRequestAt < REQUEST_INTERVAL) return conn.destroy()
-      lastRequestAt = Date.now()
+      if (now() - lastRequestAt < REQUEST_INTERVAL) return conn.destroy()
+      if ([...pending.values()].filter((c) => addressOf(c) === addressOf(conn)).length >= MAX_PENDING_PER_HOST) return conn.destroy()
+      if (pending.size >= MAX_PENDING) pending.values().next().value.destroy() // the oldest unanswered (Map order)
+      lastRequestAt = now()
       state = 'requesting'
       clearTimeout(timer)
       timer = setTimeout(() => conn.destroy(), APPROVAL_TIMEOUT)
@@ -442,7 +487,7 @@ function onConnection (conn, info) {
       if (asking.size === 0 && guest) {
         // Others in the room may still be found: only give up once the find window is over.
         const why = guest.declined ? 'your request to join was declined' : 'nobody in the room answered'
-        const left = guest.deadline - Date.now()
+        const left = guest.deadline - now()
         if (left <= 0 || guest.declined) stopLooking(why)
         else guest.timer = setTimeout(() => stopLooking(why), left)
       }
@@ -452,7 +497,7 @@ function onConnection (conn, info) {
     peers.delete(id)
     emit({ type: 'peer-left', id, name })
     if (peers.size === 0) alone = true // nobody could reach us: a takeover from now on is fair (adopt)
-    if (view && id === view.host) lastSawHost = Date.now() // the election counts from here (electionTick)
+    if (view && id === view.host) lastSawHost = now() // the election counts from here (electionTick)
     sendRoster()
   })
 }
@@ -460,7 +505,7 @@ function onConnection (conn, info) {
 // At most `burst` messages of one kind per CHAT_WINDOW from one member; the rest are dropped, so a flood can't swamp
 // the app.
 function allowed (conn, kind, burst) {
-  const t = Date.now()
+  const t = now()
   const r = (conn.rates ||= {})[kind] ||= { since: 0, count: 0 }
   if (t - r.since > CHAT_WINDOW) {
     r.since = t
@@ -515,16 +560,21 @@ function onPong (conn, msg) {
   samples.push({ rtt, offset: msg.t - (msg.pong + rtt / 2) })
   if (samples.length > PING_SAMPLES) samples.shift()
   conn.offset = samples.reduce((a, b) => (b.rtt < a.rtt ? b : a)).offset
-}
-setInterval(() => {
-  const t = Date.now()
-  for (const conn of peers.values()) {
-    const pings = (conn.pings ||= [])
-    pings.push(t)
-    if (pings.length > PING_SAMPLES) pings.shift() // unanswered ones expire
-    send(conn, { ping: t })
+  if (conn.held) { // the host's state that arrived before this sample (see 'media')
+    const { m, at } = conn.held
+    conn.held = null
+    emit({ type: 'media', ...m, at: at - conn.offset })
   }
-}, PING_INTERVAL).unref()
+}
+function ping (conn) {
+  const t = Date.now()
+  const pings = (conn.pings ||= [])
+  if (pings.includes(t)) return // two in the same millisecond: one answer would count for both
+  pings.push(t)
+  if (pings.length > PING_SAMPLES) pings.shift() // unanswered ones expire
+  send(conn, { ping: t })
+}
+setInterval(() => { for (const conn of peers.values()) ping(conn) }, PING_INTERVAL).unref()
 setInterval(sendRoster, ROSTER_INTERVAL).unref()
 
 // A link that proved the room secret: take its room state if it's newer, then check it's allowed in.
@@ -550,7 +600,7 @@ function letIn (conn) {
   const ticket = !listed && view.host !== me ? { by: me, sig: hex(signTicket(conn.peerId)) } : undefined
   if (ticket) conn.via = me
   send(conn, { secret: hex(roomSecret), chain, ...(ticket ? { ticket } : {}) })
-  conn.admit()
+  conn.admit(true)
 }
 
 function signTicket (key) {
@@ -565,7 +615,8 @@ function commit ({ chain: next, state }) {
   chain = next
   view = state
   // Someone kicked earlier gets no later state: it would show them the new invite topic.
-  for (const [id, conn] of peers) if (!before.banned.includes(id)) send(conn, { chain })
+  const line = JSON.stringify({ chain }) + '\n' // encoded once, however many members
+  for (const [id, conn] of peers) if (!before.banned.includes(id)) conn.write(line)
   changed(before)
 }
 
@@ -612,12 +663,13 @@ function adopt (theirs, from) {
     }
     // A fallback is one member's word that the host is gone: believed only once we've been without it that long too
     // (a little less, for clocks and links that dropped at slightly different times).
-    if (old !== me && !(from && from.peerId === old) && Date.now() - lastSawHost < HOSTLESS_ACCEPT) return true
+    if (old !== me && !(from && from.peerId === old) && now() - lastSawHost < HOSTLESS_ACCEPT) return true
   }
   const before = view
   chain = r.chain
   view = r.states[r.states.length - 1]
-  for (const conn of peers.values()) if (conn !== from) send(conn, { chain }) // pass it on: not everyone links to everyone
+  const line = JSON.stringify({ chain }) + '\n'
+  for (const conn of peers.values()) if (conn !== from) conn.write(line) // pass it on: not everyone links to everyone
   changed(before)
   return true
 }
@@ -630,12 +682,12 @@ let hereTimer = null
 function answerTakeover (entry) {
   noteClaim(entry)
   if (view.host !== me || view.banned.includes(entry.by)) return // the kick already answers
-  const wait = lastHere + HERE_INTERVAL - Date.now()
+  const wait = lastHere + HERE_INTERVAL - now()
   if (wait > 0) { // answered recently: answer this one when we may, or members who can't see us keep the claim
     if (!hereTimer) hereTimer = setTimeout(() => { hereTimer = null; lastHere = 0; if (view && view.host === me) answerTakeover(entry) }, wait)
     return
   }
-  lastHere = Date.now()
+  lastHere = now()
   try { commit(roomstate.append(chain, keyPair, 'here')) } catch {}
 }
 
@@ -667,7 +719,7 @@ function changed (before) {
     candidacy = null
     lastAttempt = -1
     votedFor.clear()
-    lastSawHost = Date.now()
+    lastSawHost = now()
     sendRoster()
   }
   followSecret()
@@ -759,13 +811,13 @@ const rank = (list) => view.members.filter((k) => list.includes(k)).indexOf(me)
 
 function electionTick () {
   if (!view || view.closed || view.host === me) return
-  if (peers.has(view.host)) { lastSawHost = Date.now(); candidacy = null; return }
-  const lost = Date.now() - lastSawHost
+  if (peers.has(view.host)) { lastSawHost = now(); candidacy = null; return }
+  const lost = now() - lastSawHost
   const inLine = roster ? rank(roster.members) : -1
   if (inLine >= 0 && lost >= VOTE_AFTER + inLine * SUCCESSION_STEP &&
-      (!candidacy || candidacy.d !== chain.length || Date.now() - candidacy.at >= ELECTION_TIMEOUT)) {
+      (!candidacy || candidacy.d !== chain.length || now() - candidacy.at >= ELECTION_TIMEOUT)) {
     lastAttempt += 1
-    candidacy = { d: chain.length, attempt: lastAttempt, roster, votes: new Map(), at: Date.now() }
+    candidacy = { d: chain.length, attempt: lastAttempt, roster, votes: new Map(), at: now() }
     vote(me, candidacy.d, candidacy.attempt, roster, (sig) => candidacy.votes.set(me, sig))
     for (const conn of peers.values()) send(conn, { elect: { d: candidacy.d, attempt: candidacy.attempt, roster } })
     tally()
@@ -782,7 +834,7 @@ setInterval(electionTick, 1000).unref()
 // this attempt, and its roster isn't older than ours.
 function vote (candidate, d, attempt, r, give) {
   if (!view || view.host === me || d !== chain.length || peers.has(view.host)) return
-  if (Date.now() - lastSawHost < VOTE_AFTER || !Number.isSafeInteger(attempt) || attempt < 0) return
+  if (now() - lastSawHost < VOTE_AFTER || !Number.isSafeInteger(attempt) || attempt < 0) return
   if (!roomstate.validRoster(view, r) || !r.members.includes(me) || !r.members.includes(candidate)) return
   if (roster && r.seq < roster.seq) return
   const key = d + ':' + attempt
@@ -828,15 +880,19 @@ function misbehaved (conn, why) {
   conn.destroy()
 }
 
+let lastRekey = null // the newest kick's new secret as signed by its author, for a member who missed it (onConnection)
+
 function kick (id) {
   act('kick', String(id))
   const fresh = hex(crypto.randomBytes(32))
-  const at = chain.length - 1 // the kick entry this new secret follows
+  // The kick entry this new secret follows: not just the last entry, which may be an 'add' that act's reconcile made.
+  const at = chain.findLastIndex((e) => e.op === 'kick' && e.key === String(id))
   const sig = b4a.alloc(64)
   sodium.crypto_sign_detached(sig, rekeyBytes(at, fresh), keyPair.secretKey)
   secrets.set(chain[at].sig, fresh)
   moveRoom(fresh)
-  passRekey({ rekey: fresh, at, sig: hex(sig) }, null)
+  lastRekey = { rekey: fresh, at, sig: hex(sig) }
+  passRekey(lastRekey, null)
 }
 
 // The new secret after a kick is signed by the kick's author and tied to that kick entry, so members can pass it on
@@ -857,7 +913,8 @@ function onRekey (msg, from) {
   if (!sodium.crypto_sign_verify_detached(b4a.from(sig, 'hex'), rekeyBytes(at, rekey), b4a.from(chain[at].by, 'hex'))) return
   secrets.set(chain[at].sig, rekey)
   moveRoom(rekey)
-  passRekey(msg, from)
+  lastRekey = { rekey, at, sig }
+  passRekey(lastRekey, from)
 }
 
 // After the room state changes: if the kick whose secret we hold is no longer in it (it was on a branch that lost,
@@ -890,8 +947,9 @@ function act (op, key = null) {
 async function enterRoom (secretHex) {
   roomSecret = b4a.from(secretHex, 'hex')
   baseSecret = secretHex
-  lastSawHost = Date.now() // a newcomer not linked to the host waits like everyone else before an election
+  lastSawHost = now() // a newcomer not linked to the host waits like everyone else before an election
   secrets.clear()
+  lastRekey = null
   const topic = crypto.discoveryKey(roomSecret) // hashed, so DHT nodes never see the secret
   const wasGuest = guest
   guest = null
@@ -958,7 +1016,7 @@ function join (input, name) {
   const topic = invite.topic(c)
   setName(name)
   startSwarm(c)
-  guest = { topic, code: c, deadline: Date.now() + FIND_HOST_TIMEOUT, timer: setTimeout(() => stopLooking('no room found for that code'), FIND_HOST_TIMEOUT) }
+  guest = { topic, code: c, deadline: now() + FIND_HOST_TIMEOUT, timer: setTimeout(() => stopLooking('no room found for that code'), FIND_HOST_TIMEOUT) }
   swarm.join(topic, { server: false, client: true })
 }
 
