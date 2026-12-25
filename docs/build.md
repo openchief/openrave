@@ -5,6 +5,7 @@ machine you'll use it on, with the parts you want: the player is always in, and 
 and extensions are [build features](#build-features) you choose.
 
 - [General](#general): what every system needs, and the steps they share
+- [With Docker](#with-docker): a Linux AppImage or a Windows build, with nothing to install but Docker
 - [Linux](#linux)
 - [macOS](#macos)
 - [Windows](#windows)
@@ -178,6 +179,36 @@ scripted playback, screenshots). A command for a part the build doesn't have (`r
 without IPTV, `title=` without movies) answers `error <name>: not in this build`. Builds without `hooks` have none of
 this.
 
+## With Docker
+
+Docker builds the Linux and Windows apps in a container, with every tool and library they need inside, so nothing
+else goes on your machine, on any system Docker runs on. A Mac app can't be built this way (Apple's tools run only on
+macOS): see [macOS](#macos).
+
+**Linux** leaves an AppImage in `dist/`: one file with Qt, libmpv, FFmpeg and the Bare packages inside, that runs
+without installing anything.
+
+```sh
+make docker-linux FEATURES="rooms web-video library movies iptv"
+chmod +x dist/OpenRave-*.AppImage && dist/OpenRave-*.AppImage
+```
+
+It's built for the machine's own architecture (x86_64 or aarch64); on an Apple Silicon Mac, `ARCH=amd64` builds for
+x86_64 PCs, slowly (emulated). The AppImage runs on Linux with glibc 2.41 or newer (Debian 13, Ubuntu 25.04,
+Fedora 42 and later) and needs what every desktop has: X11 or Wayland, OpenGL, fonts and sound. The first build
+downloads about 1 GB; later ones reuse it. The container files are in `packaging/linux/`.
+
+**Windows** leaves a zip in `dist/`: unzip it anywhere and run `OpenRave\openrave.exe` (Windows 10 or 11, x86_64).
+
+```sh
+make docker-windows FEATURES="rooms web-video library movies iptv"
+```
+
+It's cross-built: the compiler is [llvm-mingw](https://github.com/mstorsjo/llvm-mingw), and Qt, libmpv and FFmpeg are
+[MSYS2](https://www.msys2.org)'s Windows builds, taken at their current versions when the image is first built (Qt's
+build tools come from a Linux Qt of the same version). The first build downloads about 3 GB. The container files are
+in `packaging/windows/`.
+
 ## Linux
 
 Package names differ between distributions and versions; these are the usual ones. Check that your Qt is 6.8 or
@@ -186,8 +217,8 @@ newer (`qmake6 --version` or your package manager); if not, use the Qt online in
 **Debian / Ubuntu** (Ubuntu 25.04+ and Debian 13+ ship Qt 6.8):
 
 ```sh
-sudo apt install build-essential cmake ninja-build nodejs npm libmpv-dev libavformat-dev \
-    qt6-base-dev qt6-declarative-dev qt6-svg-dev \
+sudo apt install build-essential patchelf cmake ninja-build nodejs npm libmpv-dev libavformat-dev \
+    libswresample-dev libswscale-dev qt6-base-dev qt6-declarative-dev qt6-svg-dev qt6-svg-plugins \
     qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-layouts \
     qml6-module-qtquick-dialogs qml6-module-qtquick-window qml6-module-qtcore qml6-module-qtqml-workerscript
 ```
@@ -195,14 +226,14 @@ sudo apt install build-essential cmake ninja-build nodejs npm libmpv-dev libavfo
 **Fedora** (libmpv's and FFmpeg's headers come from [RPM Fusion](https://rpmfusion.org)):
 
 ```sh
-sudo dnf install gcc-c++ cmake ninja-build nodejs npm mpv-devel ffmpeg-devel \
+sudo dnf install gcc-c++ patchelf cmake ninja-build nodejs npm mpv-devel ffmpeg-devel \
     qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtsvg-devel
 ```
 
 **Arch:**
 
 ```sh
-sudo pacman -S base-devel cmake ninja nodejs npm mpv qt6-base qt6-declarative qt6-svg
+sudo pacman -S base-devel patchelf cmake ninja nodejs npm mpv qt6-base qt6-declarative qt6-svg
 ```
 
 Then follow the [steps](#steps) and run:

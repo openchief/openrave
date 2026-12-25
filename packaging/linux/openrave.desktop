@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=OpenRave
+Comment=Watch videos, alone or together
+Exec=openrave %F
+Icon=openrave
+Categories=AudioVideo;Video;Player;
+MimeType=video/mp4;video/x-matroska;video/webm;video/quicktime;video/x-msvideo;
+Terminal=false

@@ -28,7 +28,7 @@ assert command == ["brew", "install", "ninja", "node"] and fixable == ["ninja", 
 command, fixable, unfixable = install_plan(["compiler", "mpv"], "brew")  # the Mac compiler comes from Apple
 assert command == ["brew", "install", "mpv"] and unfixable == ["compiler"]
 command, _, _ = install_plan(["compiler", "node"], "apt")
-assert command == ["sudo", "apt", "install", "build-essential", "nodejs", "npm"]
+assert command == ["sudo", "apt", "install", "build-essential", "patchelf", "nodejs", "npm"]
 assert install_plan(["compiler"], "brew")[0] is None  # nothing to run
 assert install_plan(["qt"], "pacman")[0] == ["sudo", "pacman", "-S", "--needed", "qt6-base", "qt6-declarative", "qt6-svg"]
 

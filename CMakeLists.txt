@@ -7,6 +7,11 @@ if(NOT multi_config AND NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Debug, Release, RelWithDebInfo or MinSizeRel" FORCE)
 endif()
 
+# Installing on Linux: distro Qt's plugins carry no RPATH, and CMake can only change one, not add it; patchelf can.
+# Qt reads this when it's found, so it's set first.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(QT_DEPLOY_USE_PATCHELF ON)
+endif()
 find_package(Qt6 6.8 REQUIRED COMPONENTS Quick Svg OpenGL Network)
 
 # libmpv plays the video inside the window (MpvPlayer). macOS: brew install mpv; Debian/Ubuntu: libmpv-dev.
@@ -290,7 +295,8 @@ if(NOT ANDROID AND (OPENRAVE_ROOMS OR OPENRAVE_WEB_VIDEO OR OPENRAVE_EXTENSIONS)
     endif()
 endif()
 
-if(NOT ANDROID AND NOT APPLE)
+# Cross builds deploy Qt themselves: its tool for Windows (windeployqt) runs only on Windows (packaging/windows/).
+if(NOT ANDROID AND NOT APPLE AND NOT CMAKE_CROSSCOMPILING)
     qt_generate_deploy_qml_app_script(
         TARGET openrave
         OUTPUT_SCRIPT deploy_script

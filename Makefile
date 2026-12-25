@@ -25,6 +25,8 @@ ARCH    := $(shell uname -m)
 DIST    := dist
 BUILD   := build/release
 CMAKE   ?= cmake
+# NATIVE=OFF builds for any CPU of this kind instead of this exact one (the container builds use it).
+NATIVE  ?= ON
 
 # What we're building on: darwin, linux or windows.
 UNAME := $(shell uname -s)
@@ -75,7 +77,7 @@ ifeq ($(origin FEATURES),undefined)
 else
 	@test -n "$(OS)" || { echo "make build: don't know how to package for $(UNAME)"; exit 1; }
 	@$(call setup,$(FEATURES))
-	$(CMAKE) -S . -B $(BUILD) -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENRAVE_NATIVE=ON $(call feature_flags,$(FEATURES))
+	$(CMAKE) -S . -B $(BUILD) -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENRAVE_NATIVE=$(NATIVE) $(call feature_flags,$(FEATURES))
 	$(CMAKE) --build $(BUILD)
 	rm -rf $(DIST)/$(OS)
 	$(CMAKE) --install $(BUILD) --prefix $(DIST)/$(OS)
@@ -108,6 +110,23 @@ package-linux:
 
 package-windows:
 	cd $(DIST)/windows && $(CMAKE) -E tar cf ../$(notdir $(PACKAGE)).zip --format=zip .
+
+# Linux in a container (packaging/linux/Dockerfile): needs only Docker, and leaves an AppImage in dist/. Built for
+# this machine's architecture; on Apple Silicon, ARCH=amd64 builds for x86_64 PCs (slow: emulated).
+.PHONY: docker-linux
+docker-linux:
+	docker build -f packaging/linux/Dockerfile --build-arg FEATURES="$(FEATURES)" $(if $(filter amd64 arm64,$(ARCH)),--platform linux/$(ARCH)) --output $(DIST) .
+	@echo "Built $$(ls -t $(DIST)/*.AppImage | head -1)"
+
+# Windows x86_64, cross-built in a container (packaging/windows/Dockerfile): needs only Docker, leaves a zip in dist/.
+.PHONY: docker-windows feature-flags
+docker-windows:
+	docker build -f packaging/windows/Dockerfile --build-arg FEATURES="$(FEATURES)" --output $(DIST) .
+	@echo "Built $$(ls -t $(DIST)/*windows*.zip | head -1)"
+
+# The CMake flags for FEATURES, for builds that run CMake themselves (the Windows container).
+feature-flags:
+	@echo $(call feature_flags,$(FEATURES))
 
 # Dev build for trying features by hand. OPENRAVE_HOME=/some/dir make test keeps your real ~/.openrave out of it.
 TEST_BUILD := build/test

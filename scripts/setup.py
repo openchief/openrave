@@ -27,15 +27,15 @@ QML_MODULES = ["QtQuick/Controls", "QtQuick/Layouts", "QtQuick/Dialogs", "QtCore
 # Packages that provide each requirement, per package manager. None: this manager can't install it (explained instead).
 PACKAGES = {
     "brew": {"compiler": None, "cmake": ["cmake"], "ninja": ["ninja"], "qt": ["qt"], "mpv": ["mpv"], "node": ["node"]},
-    "apt": {"compiler": ["build-essential"], "cmake": ["cmake"], "ninja": ["ninja-build"],
-            "qt": ["qt6-base-dev", "qt6-declarative-dev", "qt6-svg-dev", "qml6-module-qtquick", "qml6-module-qtquick-controls",
+    "apt": {"compiler": ["build-essential", "patchelf"], "cmake": ["cmake"], "ninja": ["ninja-build"],
+            "qt": ["qt6-base-dev", "qt6-declarative-dev", "qt6-svg-dev", "qt6-svg-plugins", "qml6-module-qtquick", "qml6-module-qtquick-controls",
                    "qml6-module-qtquick-layouts", "qml6-module-qtquick-dialogs", "qml6-module-qtquick-window",
                    "qml6-module-qtcore", "qml6-module-qtqml-workerscript", "libqt6sql6-sqlite"],
             "mpv": ["libmpv-dev", "libavformat-dev", "libswresample-dev", "libswscale-dev"], "node": ["nodejs", "npm"]},
-    "dnf": {"compiler": ["gcc-c++"], "cmake": ["cmake"], "ninja": ["ninja-build"],
+    "dnf": {"compiler": ["gcc-c++", "patchelf"], "cmake": ["cmake"], "ninja": ["ninja-build"],
             "qt": ["qt6-qtbase-devel", "qt6-qtdeclarative-devel", "qt6-qtsvg-devel"], "mpv": ["mpv-devel", "ffmpeg-devel"],
             "node": ["nodejs", "npm"]},
-    "pacman": {"compiler": ["base-devel"], "cmake": ["cmake"], "ninja": ["ninja"],
+    "pacman": {"compiler": ["base-devel", "patchelf"], "cmake": ["cmake"], "ninja": ["ninja"],
                "qt": ["qt6-base", "qt6-declarative", "qt6-svg"], "mpv": ["mpv"], "node": ["nodejs", "npm"]},
 }
 INSTALL = {"brew": ["brew", "install"], "apt": ["sudo", "apt", "install"], "dnf": ["sudo", "dnf", "install"],

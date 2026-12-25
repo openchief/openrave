@@ -1,0 +1,8 @@
+# What the container builds don't need: build output, installed packages, local notes, git history.
+.git
+build/
+build-*/
+dist/
+dist-css/
+handover/
+**/node_modules/
