@@ -156,7 +156,7 @@ Bare inside. See [docs/build.md](docs/build.md#build-features) for the full list
 |---|---|
 | `rooms` | Watching together, peer to peer |
 | `web-video` | Video links and trailers |
-| `cast` | Play on a TV over your home network: Cast devices and DLNA smart TVs |
+| `cast` | **Experimental.** Play on a TV over your home network: Cast devices and DLNA smart TVs |
 | `library` | The library screen: search and Favourites, for the sections below |
 | `movies` | Movies and series from TMDB: Discover, Movies, Series and title pages (needs `library`) |
 | `iptv`, `available`, `requests` | Those library sections (need `library`) |

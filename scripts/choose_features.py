@@ -23,8 +23,16 @@ DESCRIPTIONS = {
     "hooks": "Testing and automation: lets tests and agents control the app (a local socket; the openrave:hooks skill)",
 }
 # Not for everyday builds: shown with a warning, and never ticked by "all".
-EXPERIMENTAL = {"hooks"}
-WARNING = "EXPERIMENTAL: hooks can break things, and anything running as you can drive the app. Only for testing."
+EXPERIMENTAL = {"hooks", "cast"}
+WARNINGS = {
+    "hooks": "EXPERIMENTAL: hooks can break things, and anything running as you can drive the app. Only for testing.",
+    "cast": "EXPERIMENTAL: cast is new; it was tested against pretend TVs, barely on real ones.",
+}
+
+
+def warning(chosen):
+    """The warnings for the experimental features chosen, one line each."""
+    return "\n".join(WARNINGS[f] for f in sorted(chosen & EXPERIMENTAL))
 PARENT = {"movies": "library", "iptv": "library", "available": "library", "requests": "library", "downloads": "library"}  # a section needs its library
 
 
@@ -75,8 +83,8 @@ def curses_menu(features):
                     put(y, 2 + indent + len(name) + 7, " EXPERIMENTAL ", curses.A_BOLD | warn)
                 put(y + 1, 8 + indent, DESCRIPTIONS.get(name, ""), curses.A_DIM)
             put(5 + len(features) * 2, 2, "↑/↓ move   Space select   a all (not experimental)   n none   Enter build   q cancel", curses.A_DIM)
-            if chosen & EXPERIMENTAL:
-                put(7 + len(features) * 2, 2, WARNING, curses.A_BOLD | warn)
+            for i, line in enumerate(warning(chosen).splitlines()):
+                put(7 + len(features) * 2 + i, 2, line, curses.A_BOLD | warn)
             screen.refresh()
 
             key = screen.getch()
@@ -116,7 +124,7 @@ def prompt_menu(features):
         if name not in chosen:
             chosen = toggle(chosen, name)
     if chosen & EXPERIMENTAL:
-        print(WARNING)
+        print(warning(chosen))
     return ordered(features, chosen)
 
 
