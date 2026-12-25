@@ -251,12 +251,16 @@ class Connection(threading.Thread):
                     pl.reset()
                     self.send(tv.session, m["source"], MEDIA, {"type": "LOAD_FAILED", "requestId": rid})
                     return
+                for track in media.get("tracks", []):  # subtitles: fetched and checked, as the receiver shows them
+                    why = tv.check_track(track)
+                    if why:
+                        log("  subtitles REFUSED:", why)
                 pl.reset()
                 tv.next_session += 1
                 pl.session = tv.next_session
                 pl.url, pl.content_type = url, media.get("contentType", "")
                 pl.stream_type, pl.metadata = media.get("streamType", "BUFFERED"), media.get("metadata", {})
-                pl.duration = tv.last_duration
+                pl.duration = float(media.get("duration") or tv.last_duration)  # the sender's, when it gives one
                 pl.open(url, p.get("currentTime", 0))
                 pl.seek(p.get("currentTime", 0))
                 pl.set_state("PLAYING" if p.get("autoplay", True) else "PAUSED")
@@ -281,6 +285,7 @@ class FakeTV:
         self.volume, self.muted = 0.5, False
         self.next_session = 0
         self.last_duration = 0.0
+        self.last_subtitles = ""
         self.player = Player(args.show)
 
     def receiver_status(self):
@@ -304,6 +309,23 @@ class FakeTV:
         if pl.idle_reason:
             s["idleReason"] = pl.idle_reason
         return [s]
+
+    def check_track(self, track):
+        """A text track's file: WebVTT, with cues. "" if fine, else why not."""
+        if track.get("type") != "TEXT" or track.get("trackContentType") != "text/vtt":
+            return "not a WebVTT text track: %s" % track
+        try:
+            with urllib.request.urlopen(track.get("trackContentId", ""), timeout=10) as r:
+                text = r.read().decode("utf-8")
+        except Exception as e:
+            return "fetch failed: %s" % e
+        cues = [b for b in text.split("\n\n") if "-->" in b]
+        if not text.startswith("WEBVTT") or not cues:
+            return "not WebVTT, or no cues"
+        first = cues[0].strip().split("\n")
+        log("  subtitles: %d cues, first %s %r" % (len(cues), first[0], " / ".join(first[1:])[:60]))
+        self.last_subtitles = text
+        return ""
 
     def check(self, url):
         """Fetch the start of it, as a TV does, then look at it with ffprobe. "" if it plays, else why not."""

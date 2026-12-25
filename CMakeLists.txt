@@ -73,7 +73,12 @@ endif()
 if(OPENRAVE_CAST)
     list(APPEND app_sources src/cast/MdnsData.h src/cast/CastDevices.h src/cast/CastDevices.cpp src/cast/CastSession.h
         src/cast/CastSession.cpp src/cast/CastV2Data.h src/cast/CastV2Client.h src/cast/CastV2Client.cpp
-        src/cast/MediaServer.h src/cast/MediaServer.cpp)
+        src/cast/MediaServer.h src/cast/MediaServer.cpp src/cast/CastFormats.h src/cast/CastPipeline.h
+        src/cast/CastPipeline.cpp)
+    # Converting for the TV: FFmpeg's resampler and scaler, beside the libraries the player links already.
+    find_library(SWRESAMPLE_LIBRARY NAMES swresample REQUIRED)
+    find_library(SWSCALE_LIBRARY NAMES swscale REQUIRED)
+    set(CAST_LIBRARIES ${SWRESAMPLE_LIBRARY} ${SWSCALE_LIBRARY})
 endif()
 if(OPENRAVE_LIBRARY)
     list(APPEND app_qml src/qml/library/LibraryView.qml src/qml/library/LibraryHeader.qml
@@ -147,6 +152,9 @@ set_target_properties(openrave PROPERTIES
 target_link_libraries(openrave PRIVATE Qt6::Quick Qt6::Svg Qt6::OpenGL Qt6::Network ${MPV_LIBRARY} ${AV_LIBRARIES})
 if(OPENRAVE_LIBRARY)
     target_link_libraries(openrave PRIVATE Qt6::Sql)
+endif()
+if(OPENRAVE_CAST)
+    target_link_libraries(openrave PRIVATE ${CAST_LIBRARIES})
 endif()
 target_include_directories(openrave PRIVATE ${MPV_INCLUDE_DIR} ${AVFORMAT_INCLUDE_DIR})
 
@@ -372,6 +380,11 @@ if(NOT ANDROID AND NOT IOS)
     if(Python3_Interpreter_FOUND)
         add_test(NAME choose_features COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tests/choose_features_test.py)
         add_test(NAME setup COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tests/setup_test.py) # scripts/setup.py's rules
+        # Casting end to end against a pretend TV on this computer (skipped without ffmpeg, ffprobe or openssl).
+        if(OPENRAVE_CAST AND OPENRAVE_HOOKS)
+            add_test(NAME cast_fake_tv COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tests/cast_fake_tv.py $<TARGET_FILE:openrave>)
+            set_tests_properties(cast_fake_tv PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 240)
+        endif()
         # A few feature sets built side by side (kept in feature-builds/, so later runs are quick): each holds only its
         # own parts, and starts with no QML errors.
         add_test(NAME feature_builds COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tests/feature_builds.py

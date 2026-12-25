@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CastDevices.h"
+#include "CastFormats.h"
 #include "CastV2Client.h"
 #include "MediaServer.h"
 
@@ -24,6 +25,7 @@ class CastSession : public QObject
     // "" (no TV), connecting, ready, loading, buffering, playing, paused, ended, lost, failed
     Q_PROPERTY(QString state READ state NOTIFY stateChanged)
     Q_PROPERTY(QString error READ error NOTIFY stateChanged)
+    Q_PROPERTY(QString note READ note NOTIFY stateChanged) // e.g. "Converting the sound for Smart TV"; "" when sent as it is
     Q_PROPERTY(double position READ position NOTIFY positionChanged)
     Q_PROPERTY(double duration READ duration NOTIFY positionChanged)
     Q_PROPERTY(double volume READ volume NOTIFY volumeChanged)
@@ -40,19 +42,23 @@ public:
     QString deviceId() const { return m_device.value("id").toString(); }
     QString deviceName() const { return m_device.value("name").toString(); }
     QString state() const;
-    QString error() const { return m_client.error(); }
-    double position() const { return m_client.position(); }
-    double duration() const { return m_client.duration(); }
+    QString error() const { return m_error.isEmpty() ? m_client.error() : m_error; }
+    QString note() const;
+    double position() const { return m_offset + m_client.position(); }
+    double duration() const { return m_duration > 0 ? m_duration : m_client.duration(); }
     double volume() const { return m_client.volume(); }
     bool muted() const { return m_client.muted(); }
 
     Q_INVOKABLE bool start(const QString &deviceId); // use this TV; false if it isn't in the list
     Q_INVOKABLE void stop(); // back to this computer: the TV stops
-    // Play a file on this computer on the TV, from start seconds. "" when it's on its way, else why not.
-    Q_INVOKABLE QString playFile(const QString &path, const QString &title, double start = 0);
+    // Play a file on this computer on the TV, from start seconds: sent as it is, repackaged or converted as the TV
+    // needs (CastFormats). audio: the audio stream index picked, or -1; subtitles: a subtitle file or the film itself
+    // with subtitleStream (-1: none). "" when it's on its way, else why not.
+    Q_INVOKABLE QString playFile(const QString &path, const QString &title, double start = 0, int audio = -1,
+                                 const QString &subtitles = {}, int subtitleStream = -1);
     Q_INVOKABLE void play() { m_client.play(); }
     Q_INVOKABLE void pause() { m_client.pause(); }
-    Q_INVOKABLE void seek(double seconds) { m_client.seek(seconds); }
+    Q_INVOKABLE void seek(double seconds); // a repackaged or converted stream starts again from there
     Q_INVOKABLE void setVolume(double level) { m_client.setVolume(level); }
     Q_INVOKABLE void setMuted(bool muted) { m_client.setMuted(muted); }
 
@@ -67,6 +73,13 @@ private:
     CastDevices m_devices;
     CastV2Client m_client;
     MediaServer m_server;
+    void send(double start); // (re)load what's playing from start seconds
+
     QVariantMap m_device; // the TV in use, as CastDevices lists it
+    // What's playing: the file, how it goes (CastFormats::Plan), and where its stream started (the TV counts from 0).
+    QString m_path, m_title, m_subtitles, m_error;
+    int m_subtitleStream = -1;
+    CastFormats::Plan m_plan;
+    double m_offset = 0, m_duration = 0;
     QTimer m_tick; // position, while playing
 };

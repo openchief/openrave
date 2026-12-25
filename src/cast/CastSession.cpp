@@ -1,4 +1,5 @@
 #include "CastSession.h"
+#include "CastPipeline.h"
 
 #include <QFileInfo>
 #include <QMimeDatabase>
@@ -69,20 +70,81 @@ void CastSession::stop()
     m_client.close();
     m_server.clear();
     m_device.clear();
+    m_path.clear();
+    m_offset = m_duration = 0;
     emit stateChanged();
 }
 
-QString CastSession::playFile(const QString &path, const QString &title, double start)
+QString CastSession::note() const
+{
+    if (!active() || m_path.isEmpty() || m_plan.mode != CastFormats::Plan::Convert)
+        return {};
+    return m_plan.convertVideo && m_plan.convertAudio ? tr("Converting the video and sound for %1").arg(deviceName())
+           : m_plan.convertVideo                      ? tr("Converting the video for %1").arg(deviceName())
+                                                      : tr("Converting the sound for %1").arg(deviceName());
+}
+
+QString CastSession::playFile(const QString &path, const QString &title, double start, int audio, const QString &subtitles,
+                              int subtitleStream)
 {
     if (!active())
         return tr("Pick a TV first.");
     if (!QFileInfo(path).isFile())
         return tr("That file isn't there any more.");
-    // shortcut: sent as it is; repackaging and converting for what the TV can't play come next (CastPipeline).
-    const QString type = QMimeDatabase().mimeTypeForFile(path).name();
-    const QString url = m_server.share(path, type, QHostAddress(m_device.value("host").toString()), m_client.localAddress());
-    if (url.isEmpty())
-        return tr("Couldn't share the file with the TV.");
-    m_client.load({url, type, title, {}, {}, false, start});
+    const auto probe = CastPipeline::probe(path);
+    if (!probe)
+        return tr("This file can't be read.");
+    m_path = path;
+    m_title = title;
+    m_subtitles = subtitles;
+    m_subtitleStream = subtitleStream;
+    m_plan = CastFormats::plan(*probe, audio);
+    m_duration = probe->duration;
+    m_error.clear();
+    send(start);
+    emit stateChanged();
     return {};
+}
+
+void CastSession::send(double start)
+{
+    m_server.clear(); // the last stream's links stop working
+    const QHostAddress tv(m_device.value("host").toString()), local = m_client.localAddress();
+    QString url, type = QStringLiteral("video/mp4");
+    if (m_plan.mode == CastFormats::Plan::Direct) {
+        type = QMimeDatabase().mimeTypeForFile(m_path).name();
+        url = m_server.share(m_path, type, tv, local);
+        m_offset = 0; // the TV seeks in the file itself
+    } else {
+        const QString path = m_path;
+        const CastFormats::Plan plan = m_plan;
+        url = m_server.shareStream([path, plan, start] { return new CastStream(path, plan, start); },
+                                   QFileInfo(m_path).completeBaseName() + QStringLiteral(".mp4"), type, tv, local);
+        m_offset = start; // the stream starts there; the TV counts from 0
+    }
+    if (url.isEmpty()) {
+        m_error = tr("Couldn't share the file with the TV.");
+        emit stateChanged();
+        return;
+    }
+    // Subtitles: WebVTT, timed to the stream (which may start later in the film).
+    QString vtt;
+    if (!m_subtitles.isEmpty() || m_subtitleStream >= 0) {
+        const QByteArray text = CastPipeline::webvtt(m_subtitles.isEmpty() ? m_path : m_subtitles,
+                                                     m_subtitles.isEmpty() ? m_subtitleStream : -1, m_offset);
+        if (!text.isEmpty())
+            vtt = m_server.shareData(text, QStringLiteral("subtitles.vtt"), QStringLiteral("text/vtt"), tv, local);
+    }
+    const bool direct = m_plan.mode == CastFormats::Plan::Direct;
+    m_client.load({url, type, m_title, {}, vtt, false, direct ? start : 0, direct ? 0 : qMax(0.0, m_duration - m_offset)});
+}
+
+void CastSession::seek(double seconds)
+{
+    if (m_path.isEmpty() || m_plan.mode == CastFormats::Plan::Direct) {
+        m_client.seek(seconds);
+        return;
+    }
+    send(qMax(0.0, seconds)); // a stream can't seek: a new one from there
+    emit positionChanged();
 }

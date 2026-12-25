@@ -1,5 +1,6 @@
 #include "MediaServer.h"
 
+#include <QBuffer>
 #include <QFile>
 #include <QFileInfo>
 #include <QRandomGenerator>
@@ -32,14 +33,31 @@ MediaServer::MediaServer(QObject *parent) : QObject(parent)
     connect(&m_server, &QTcpServer::newConnection, this, &MediaServer::onConnection);
 }
 
-QString MediaServer::share(const QString &path, const QString &contentType, const QHostAddress &allowed, const QHostAddress &local)
+QString MediaServer::add(const QString &name, Shared shared, const QHostAddress &local)
 {
     if (!m_server.isListening() && !m_server.listen(QHostAddress::AnyIPv4, 0))
         return {};
-    const QString name = QUrl::toPercentEncoding(QFileInfo(path).fileName().left(120));
-    const QString key = QStringLiteral("/%1/%2").arg(QString::fromLatin1(token()), name);
-    m_shared.insert(key, {path, contentType, QHostAddress(allowed.toIPv4Address())});
+    const QString key = QStringLiteral("/%1/%2").arg(QString::fromLatin1(token()), QString::fromLatin1(QUrl::toPercentEncoding(name.left(120))));
+    shared.allowed = QHostAddress(shared.allowed.toIPv4Address());
+    m_shared.insert(key, shared);
     return QStringLiteral("http://%1:%2%3").arg(QHostAddress(local.toIPv4Address()).toString()).arg(m_server.serverPort()).arg(key);
+}
+
+QString MediaServer::share(const QString &path, const QString &contentType, const QHostAddress &allowed, const QHostAddress &local)
+{
+    return add(QFileInfo(path).fileName(), {path, contentType, allowed, {}, {}}, local);
+}
+
+QString MediaServer::shareStream(std::function<QIODevice *()> make, const QString &name, const QString &contentType,
+                                 const QHostAddress &allowed, const QHostAddress &local)
+{
+    return add(name, {{}, contentType, allowed, std::move(make), {}}, local);
+}
+
+QString MediaServer::shareData(const QByteArray &data, const QString &name, const QString &contentType, const QHostAddress &allowed,
+                               const QHostAddress &local)
+{
+    return add(name, {{}, contentType, allowed, {}, data}, local);
 }
 
 void MediaServer::clear()
@@ -90,7 +108,24 @@ void MediaServer::onRequest(QTcpSocket *s)
         respond(s, "405 Method Not Allowed");
         return;
     }
-    auto *file = new QFile(it->path, this);
+    if (it->make) { // a stream: made for this request, sent as it comes; it can't seek, so no ranges
+        QIODevice *stream = it->make();
+        stream->setParent(this);
+        s->write("HTTP/1.1 200 OK\r\nContent-Type: " + it->contentType.toLatin1()
+                 + "\r\nAccept-Ranges: none\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n");
+        if (method == "HEAD") {
+            delete stream;
+            s->disconnectFromHost();
+            return;
+        }
+        connect(stream, &QIODevice::readyRead, s, [this, s] { pump(s); });
+        m_transfers.insert(s, {stream, -1});
+        pump(s);
+        return;
+    }
+    QIODevice *file = it->data.isNull() ? static_cast<QIODevice *>(new QFile(it->path, this)) : new QBuffer(this);
+    if (auto *b = qobject_cast<QBuffer *>(file))
+        b->setData(it->data);
     if (!file->open(QIODevice::ReadOnly)) {
         delete file;
         respond(s, "404 Not Found");
@@ -142,15 +177,16 @@ void MediaServer::pump(QTcpSocket *s)
     auto it = m_transfers.find(s);
     if (it == m_transfers.end() || !it->file)
         return;
-    // Keep about one chunk queued: a film goes out as the network takes it.
-    while (it->left > 0 && s->bytesToWrite() < Chunk) {
-        const QByteArray data = it->file->read(qMin(Chunk, it->left));
+    // Keep about one chunk queued: a film goes out as the network takes it (a stream, as it's made).
+    while (it->left != 0 && s->bytesToWrite() < Chunk) {
+        const QByteArray data = it->file->read(it->left > 0 ? qMin(Chunk, it->left) : Chunk);
         if (data.isEmpty())
             break;
-        it->left -= data.size();
+        if (it->left > 0)
+            it->left -= data.size();
         s->write(data);
     }
-    if (it->left <= 0 || it->file->atEnd()) {
+    if (it->left == 0 || it->file->atEnd()) {
         delete it->file;
         m_transfers.erase(it);
         s->disconnectFromHost();

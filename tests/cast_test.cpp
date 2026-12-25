@@ -1,5 +1,7 @@
-// The pure parts of casting: mDNS questions and answers (MdnsData.h), and the Cast protocol's framing (CastV2Data.h).
+// The pure parts of casting: mDNS questions and answers (MdnsData.h), the Cast protocol's framing (CastV2Data.h), and
+// what to do with a file a TV can't play (CastFormats.h).
 // Both read what anyone on the network sends, so the malformed cases matter as much as the good ones.
+#include "CastFormats.h"
 #include "CastV2Data.h"
 #include "MdnsData.h"
 
@@ -101,6 +103,59 @@ int main()
     QByteArray broken = QByteArray("\x00\x00\x00\x03", 4) + QByteArray("\x12\x10\x41", 3); // a length past the end
     got.clear();
     expect(take(broken, got) && got.isEmpty() && broken.isEmpty(), "a broken message is skipped, the stream goes on");
+
+    // What to do with a file (CastFormats): straight, repackaged or converted.
+    using namespace CastFormats;
+    const auto stream = [](int index, const char *codec, const char *pix = "", bool def = false) {
+        Stream s;
+        s.index = index;
+        s.codec = codec;
+        s.pixelFormat = pix;
+        s.isDefault = def;
+        return s;
+    };
+    Probe mp4;
+    mp4.container = "mov,mp4,m4a,3gp,3g2,mj2";
+    mp4.video = stream(0, "h264", "yuv420p");
+    mp4.audio = {stream(1, "aac")};
+    expect(plan(mp4, -1).mode == Plan::Direct, "MP4 with H.264 and AAC goes as it is");
+    Probe mkv = mp4;
+    mkv.container = "matroska,webm";
+    expect(plan(mkv, -1).mode == Plan::Repackage, "MKV with the same codecs is repackaged");
+    Receiver newer;
+    newer.containers << "matroska";
+    expect(plan(mkv, -1, newer).mode == Plan::Direct, "a receiver that takes MKV gets it as it is");
+    Probe webm = mkv;
+    webm.video = stream(0, "vp9");
+    webm.audio = {stream(1, "opus")};
+    expect(plan(webm, -1).mode == Plan::Direct, "WebM (Matroska with VP9 and Opus) goes as it is");
+    Probe dts = mkv;
+    dts.audio = {stream(1, "dts")};
+    const Plan pd = plan(dts, -1);
+    expect(pd.mode == Plan::Convert && pd.convertAudio && !pd.convertVideo && pd.why == "sound", "DTS sound is converted, the video copied");
+    Probe hevc = mp4;
+    hevc.video = stream(0, "hevc", "yuv420p10le");
+    const Plan ph = plan(hevc, -1);
+    expect(ph.mode == Plan::Convert && ph.convertVideo && !ph.convertAudio && ph.why == "video", "HEVC video is converted");
+    Probe tenbit = mp4;
+    tenbit.video = stream(0, "h264", "yuv420p10le");
+    expect(plan(tenbit, -1).convertVideo, "10-bit H.264 is converted (TVs don't decode it)");
+    Probe both = hevc;
+    both.audio = {stream(1, "ac3")};
+    expect(plan(both, -1).why == "video and sound", "both said");
+    Probe tracks = mp4;
+    tracks.audio = {stream(1, "aac", "", true), stream(2, "aac")};
+    const Plan pt = plan(tracks, 2);
+    expect(pt.mode == Plan::Repackage && pt.audio == 2, "a second audio track picked: repackaged with just that one");
+    expect(plan(tracks, -1).audio == 1, "nothing picked: the default track");
+    expect(plan(tracks, 9).audio == 1, "a track the file doesn't have: the default");
+    Probe silent = mp4;
+    silent.audio.clear();
+    expect(plan(silent, -1).mode == Plan::Direct && plan(silent, -1).audio == -1, "no sound at all is fine");
+    expect(convertedSize(3840, 2160, 1080) == std::make_pair(1920, 1080), "4K comes down to 1080p");
+    expect(convertedSize(1280, 720, 1080) == std::make_pair(1280, 720), "720p stays");
+    expect(convertedSize(1919, 803, 1080) == std::make_pair(1918, 802), "even sides");
+    expect(videoBitrate(1920, 1080) > 7000000 && videoBitrate(1920, 1080) < 9000000 && videoBitrate(320, 240) == 1500000, "bitrates");
 
     if (failures == 0)
         std::printf("cast: all passed\n");

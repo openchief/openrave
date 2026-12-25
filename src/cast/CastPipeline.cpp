@@ -1,0 +1,570 @@
+#include "CastPipeline.h"
+
+#include <QMetaObject>
+#include <QRegularExpression>
+
+extern "C" {
+#include <libavcodec/avcodec.h>
+#include <libavformat/avformat.h>
+#include <libavutil/audio_fifo.h>
+#include <libavutil/channel_layout.h>
+#include <libavutil/opt.h>
+#include <libavutil/pixdesc.h>
+#include <libswresample/swresample.h>
+#include <libswscale/swscale.h>
+}
+
+namespace {
+
+constexpr qint64 BufferMax = 8 * 1024 * 1024; // what the worker may get ahead of the TV
+constexpr int AudioRate = 48000, AudioBitrate = 192000;
+
+// H.264 encoders to try for converted video, in order: hardware first (macOS, NVIDIA, Intel, AMD, Windows), then
+// software. The first that opens is used.
+const char *const VideoEncoders[] = {"h264_videotoolbox", "h264_nvenc", "h264_qsv", "h264_amf", "h264_mf", "libx264", "libopenh264"};
+
+QString err(int code)
+{
+    char text[AV_ERROR_MAX_STRING_SIZE] = {};
+    av_strerror(code, text, sizeof text);
+    return QString::fromUtf8(text);
+}
+
+struct Input {
+    AVFormatContext *ctx = nullptr;
+    ~Input() { avformat_close_input(&ctx); }
+    bool open(const QString &path, std::atomic<bool> *stop = nullptr)
+    {
+        ctx = avformat_alloc_context();
+        if (stop) {
+            ctx->interrupt_callback.callback = [](void *o) { return static_cast<std::atomic<bool> *>(o)->load() ? 1 : 0; };
+            ctx->interrupt_callback.opaque = stop;
+        }
+        if (avformat_open_input(&ctx, path.toUtf8().constData(), nullptr, nullptr) < 0)
+            return false; // ctx is freed on failure
+        return avformat_find_stream_info(ctx, nullptr) >= 0;
+    }
+};
+
+QString tag(AVStream *s, const char *key)
+{
+    const AVDictionaryEntry *e = av_dict_get(s->metadata, key, nullptr, 0);
+    return e ? QString::fromUtf8(e->value).left(100) : QString();
+}
+
+} // namespace
+
+std::optional<CastFormats::Probe> CastPipeline::probe(const QString &input)
+{
+    Input in;
+    if (!in.open(input))
+        return std::nullopt;
+    CastFormats::Probe p;
+    p.container = QString::fromUtf8(in.ctx->iformat->name);
+    p.duration = in.ctx->duration > 0 ? in.ctx->duration / double(AV_TIME_BASE) : 0;
+    for (unsigned i = 0; i < in.ctx->nb_streams; ++i) {
+        AVStream *st = in.ctx->streams[i];
+        const AVCodecParameters *c = st->codecpar;
+        CastFormats::Stream s;
+        s.index = int(i);
+        s.codec = QString::fromUtf8(avcodec_get_name(c->codec_id));
+        s.language = tag(st, "language");
+        s.title = tag(st, "title");
+        s.isDefault = st->disposition & AV_DISPOSITION_DEFAULT;
+        if (c->codec_type == AVMEDIA_TYPE_VIDEO && !(st->disposition & AV_DISPOSITION_ATTACHED_PIC) && !p.video) {
+            s.width = c->width;
+            s.height = c->height;
+            if (const char *pf = av_get_pix_fmt_name(AVPixelFormat(c->format)))
+                s.pixelFormat = QString::fromUtf8(pf);
+            p.video = s;
+        } else if (c->codec_type == AVMEDIA_TYPE_AUDIO) {
+            s.channels = c->ch_layout.nb_channels;
+            p.audio << s;
+        } else if (c->codec_type == AVMEDIA_TYPE_SUBTITLE) {
+            p.subtitles << s;
+        }
+    }
+    return p;
+}
+
+QString CastPipeline::videoEncoder()
+{
+    for (const char *name : VideoEncoders)
+        if (avcodec_find_encoder_by_name(name))
+            return QString::fromLatin1(name);
+    return {};
+}
+
+// ---- WebVTT ----
+
+namespace {
+
+QString vttTime(double s)
+{
+    const qint64 ms = qint64(qMax(0.0, s) * 1000 + 0.5);
+    return QStringLiteral("%1:%2:%3.%4").arg(ms / 3600000, 2, 10, QLatin1Char('0')).arg(ms / 60000 % 60, 2, 10, QLatin1Char('0'))
+        .arg(ms / 1000 % 60, 2, 10, QLatin1Char('0')).arg(ms % 1000, 3, 10, QLatin1Char('0'));
+}
+
+// The text of an ASS event line ("ReadOrder,Layer,Style,Name,MarginL,MarginR,MarginV,Effect,Text"), as plain text for
+// a TV: no styling tags, ASS line breaks as real ones, and nothing a TV would take as markup.
+QString assText(const QString &line)
+{
+    int commas = 0, at = 0;
+    for (; at < line.size() && commas < 8; ++at)
+        if (line[at] == QLatin1Char(','))
+            ++commas;
+    static const QRegularExpression tags(QStringLiteral("\\{[^}]*\\}"));
+    QString t = line.mid(at).remove(tags);
+    t.replace(QLatin1String("\\N"), QLatin1String("\n")).replace(QLatin1String("\\n"), QLatin1String("\n")).replace(QLatin1String("\\h"), QLatin1String(" "));
+    t.replace(QLatin1Char('&'), QLatin1String("&amp;")).replace(QLatin1Char('<'), QLatin1String("&lt;")).replace(QLatin1Char('>'), QLatin1String("&gt;"));
+    return t.trimmed();
+}
+
+} // namespace
+
+QByteArray CastPipeline::webvtt(const QString &input, int stream, double offset)
+{
+    Input in;
+    if (!in.open(input))
+        return {};
+    if (stream < 0)
+        stream = av_find_best_stream(in.ctx, AVMEDIA_TYPE_SUBTITLE, -1, -1, nullptr, 0);
+    if (stream < 0 || stream >= int(in.ctx->nb_streams) || in.ctx->streams[stream]->codecpar->codec_type != AVMEDIA_TYPE_SUBTITLE)
+        return {};
+    AVStream *st = in.ctx->streams[stream];
+    const AVCodec *codec = avcodec_find_decoder(st->codecpar->codec_id);
+    if (!codec)
+        return {};
+    AVCodecContext *dec = avcodec_alloc_context3(codec);
+    avcodec_parameters_to_context(dec, st->codecpar);
+    dec->pkt_timebase = st->time_base;
+    if (avcodec_open2(dec, codec, nullptr) < 0) {
+        avcodec_free_context(&dec);
+        return {};
+    }
+    QString out = QStringLiteral("WEBVTT\n\n");
+    int cues = 0;
+    AVPacket *pkt = av_packet_alloc();
+    while (av_read_frame(in.ctx, pkt) >= 0 && cues < 20000) {
+        if (pkt->stream_index == stream) {
+            AVSubtitle sub{};
+            int got = 0;
+            if (avcodec_decode_subtitle2(dec, &sub, &got, pkt) >= 0 && got) {
+                const double t = (pkt->pts != AV_NOPTS_VALUE ? pkt->pts : pkt->dts) * av_q2d(st->time_base);
+                const double from = t + sub.start_display_time / 1000.0 - offset;
+                double to = t + (sub.end_display_time ? sub.end_display_time / 1000.0 : pkt->duration * av_q2d(st->time_base)) - offset;
+                if (to <= from)
+                    to = from + 3;
+                QStringList lines;
+                for (unsigned r = 0; r < sub.num_rects; ++r)
+                    if (sub.rects[r]->type == SUBTITLE_ASS && sub.rects[r]->ass)
+                        lines << assText(QString::fromUtf8(sub.rects[r]->ass));
+                    else if (sub.rects[r]->type == SUBTITLE_TEXT && sub.rects[r]->text)
+                        lines << QString::fromUtf8(sub.rects[r]->text).toHtmlEscaped();
+                lines.removeAll(QString());
+                if (to > 0 && !lines.isEmpty()) { // picture subtitles (PGS, DVD) have no text: they're skipped
+                    out += vttTime(from) + QStringLiteral(" --> ") + vttTime(to) + QLatin1Char('\n') + lines.join(QLatin1Char('\n')) + QStringLiteral("\n\n");
+                    ++cues;
+                }
+                avsubtitle_free(&sub);
+            }
+        }
+        av_packet_unref(pkt);
+    }
+    av_packet_free(&pkt);
+    avcodec_free_context(&dec);
+    return cues > 0 ? out.toUtf8() : QByteArray();
+}
+
+// ---- CastStream ----
+
+CastStream::CastStream(const QString &input, const CastFormats::Plan &plan, double start, int maxHeight, QObject *parent)
+    : QIODevice(parent), m_input(input), m_plan(plan), m_start(start), m_maxHeight(maxHeight)
+{
+    open(QIODevice::ReadOnly);
+    m_worker = std::thread([this] { run(); });
+}
+
+CastStream::~CastStream()
+{
+    m_stop = true;
+    {
+        QMutexLocker lock(&m_mutex);
+        m_space.wakeAll();
+    }
+    if (m_worker.joinable())
+        m_worker.join();
+}
+
+qint64 CastStream::bytesAvailable() const
+{
+    QMutexLocker lock(&m_mutex);
+    return m_buffer.size() + QIODevice::bytesAvailable();
+}
+
+bool CastStream::atEnd() const
+{
+    QMutexLocker lock(&m_mutex);
+    return m_done && m_buffer.isEmpty() && QIODevice::bytesAvailable() == 0;
+}
+
+QString CastStream::error() const
+{
+    QMutexLocker lock(&m_mutex);
+    return m_error;
+}
+
+qint64 CastStream::readData(char *data, qint64 max)
+{
+    QMutexLocker lock(&m_mutex);
+    const qint64 n = qMin<qint64>(max, m_buffer.size());
+    if (n == 0)
+        return m_done ? -1 : 0;
+    memcpy(data, m_buffer.constData(), size_t(n));
+    m_buffer.remove(0, int(n));
+    m_space.wakeAll();
+    return n;
+}
+
+bool CastStream::push(const uint8_t *data, int size)
+{
+    {
+        QMutexLocker lock(&m_mutex);
+        while (m_buffer.size() >= BufferMax && !m_stop)
+            m_space.wait(&m_mutex, 200);
+        if (m_stop)
+            return false;
+        m_buffer.append(reinterpret_cast<const char *>(data), size);
+    }
+    QMetaObject::invokeMethod(this, &QIODevice::readyRead, Qt::QueuedConnection);
+    return true;
+}
+
+int CastStream::write(void *opaque, const uint8_t *data, int size)
+{
+    return static_cast<CastStream *>(opaque)->push(data, size) ? size : AVERROR_EXIT;
+}
+
+namespace {
+
+// A converting step for one stream: decoder, encoder, and what goes between (scaler or resampler + FIFO).
+struct Transcoder {
+    AVCodecContext *dec = nullptr, *enc = nullptr;
+    SwsContext *sws = nullptr;
+    SwrContext *swr = nullptr;
+    AVAudioFifo *fifo = nullptr;
+    AVFrame *frame = nullptr, *out = nullptr;
+    int64_t samples = 0; // audio: what's been encoded, for timestamps
+    int64_t firstPts = AV_NOPTS_VALUE;
+    ~Transcoder()
+    {
+        avcodec_free_context(&dec);
+        avcodec_free_context(&enc);
+        sws_freeContext(sws);
+        swr_free(&swr);
+        if (fifo)
+            av_audio_fifo_free(fifo);
+        av_frame_free(&frame);
+        av_frame_free(&out);
+    }
+};
+
+} // namespace
+
+void CastStream::run()
+{
+    QString why;
+    Input in;
+    AVFormatContext *oc = nullptr;
+    AVIOContext *io = nullptr;
+    AVPacket *pkt = av_packet_alloc();
+    Transcoder vt, at;
+    int vIn = -1, aIn = -1, vOut = -1, aOut = -1;
+    int64_t base = AV_NOPTS_VALUE; // the first timestamp sent, in AV_TIME_BASE: everything starts from 0 after it
+
+    const auto fail = [&why](const QString &text) { if (why.isEmpty()) why = text; return false; };
+    const auto setup = [&]() -> bool {
+        if (!in.open(m_input, &m_stop))
+            return fail(tr("Couldn't open the file."));
+        vIn = av_find_best_stream(in.ctx, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
+        if (vIn >= 0 && (in.ctx->streams[vIn]->disposition & AV_DISPOSITION_ATTACHED_PIC))
+            vIn = -1; // cover art isn't video
+        aIn = m_plan.audio;
+        if (m_start > 0)
+            avformat_seek_file(in.ctx, -1, INT64_MIN, int64_t(m_start * AV_TIME_BASE), int64_t(m_start * AV_TIME_BASE), 0);
+        if (avformat_alloc_output_context2(&oc, nullptr, "mp4", nullptr) < 0)
+            return fail(tr("Couldn't make the stream."));
+        auto *buffer = static_cast<unsigned char *>(av_malloc(65536));
+        io = avio_alloc_context(buffer, 65536, 1, this, nullptr, &CastStream::write, nullptr);
+        io->seekable = 0;
+        oc->pb = io;
+        oc->flags |= AVFMT_FLAG_CUSTOM_IO;
+        oc->avoid_negative_ts = AVFMT_AVOID_NEG_TS_MAKE_NON_NEGATIVE;
+
+        // Video: copied, or decoded, scaled to at most maxHeight and encoded as H.264.
+        if (vIn >= 0) {
+            AVStream *is = in.ctx->streams[vIn];
+            AVStream *os = avformat_new_stream(oc, nullptr);
+            vOut = os->index;
+            if (!m_plan.convertVideo) {
+                avcodec_parameters_copy(os->codecpar, is->codecpar);
+                os->codecpar->codec_tag = 0;
+                os->time_base = is->time_base;
+            } else {
+                const AVCodec *dc = avcodec_find_decoder(is->codecpar->codec_id);
+                if (!dc)
+                    return fail(tr("This video can't be converted."));
+                vt.dec = avcodec_alloc_context3(dc);
+                avcodec_parameters_to_context(vt.dec, is->codecpar);
+                vt.dec->pkt_timebase = is->time_base;
+                vt.dec->thread_count = 0;
+                if (avcodec_open2(vt.dec, dc, nullptr) < 0)
+                    return fail(tr("This video can't be converted."));
+                const auto [w, h] = CastFormats::convertedSize(vt.dec->width, vt.dec->height, m_maxHeight);
+                const AVRational fps = is->avg_frame_rate.num > 0 ? is->avg_frame_rate : AVRational{30, 1};
+                for (const char *name : VideoEncoders) {
+                    const AVCodec *ec = avcodec_find_encoder_by_name(name);
+                    if (!ec)
+                        continue;
+                    AVCodecContext *e = avcodec_alloc_context3(ec);
+                    e->width = w;
+                    e->height = h;
+                    e->pix_fmt = AV_PIX_FMT_YUV420P;
+                    e->time_base = is->time_base;
+                    e->framerate = fps;
+                    e->bit_rate = CastFormats::videoBitrate(w, h);
+                    e->gop_size = int(2 * av_q2d(fps)); // a keyframe every 2 s: each one starts a fragment
+                    e->max_b_frames = 0;
+                    e->sample_aspect_ratio = vt.dec->sample_aspect_ratio;
+                    if (oc->oformat->flags & AVFMT_GLOBALHEADER)
+                        e->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
+                    av_opt_set(e->priv_data, "preset", "veryfast", 0); // libx264
+                    av_opt_set_int(e->priv_data, "realtime", 1, 0); // VideoToolbox
+                    av_opt_set(e->priv_data, "profile", "high", 0);
+                    if (avcodec_open2(e, ec, nullptr) == 0) {
+                        vt.enc = e;
+                        break;
+                    }
+                    avcodec_free_context(&e);
+                }
+                if (!vt.enc)
+                    return fail(tr("There's no H.264 encoder to convert the video with."));
+                vt.sws = sws_getContext(vt.dec->width, vt.dec->height, vt.dec->pix_fmt, w, h, AV_PIX_FMT_YUV420P, SWS_BILINEAR,
+                                        nullptr, nullptr, nullptr);
+                vt.frame = av_frame_alloc();
+                vt.out = av_frame_alloc();
+                vt.out->format = AV_PIX_FMT_YUV420P;
+                vt.out->width = w;
+                vt.out->height = h;
+                av_frame_get_buffer(vt.out, 0);
+                avcodec_parameters_from_context(os->codecpar, vt.enc);
+                os->time_base = vt.enc->time_base;
+            }
+        }
+        // Audio: the chosen track, copied, or decoded, resampled to stereo 48 kHz and encoded as AAC.
+        if (aIn >= 0 && aIn < int(in.ctx->nb_streams)) {
+            AVStream *is = in.ctx->streams[aIn];
+            AVStream *os = avformat_new_stream(oc, nullptr);
+            aOut = os->index;
+            if (!m_plan.convertAudio) {
+                avcodec_parameters_copy(os->codecpar, is->codecpar);
+                os->codecpar->codec_tag = 0;
+                os->time_base = is->time_base;
+            } else {
+                const AVCodec *dc = avcodec_find_decoder(is->codecpar->codec_id);
+                const AVCodec *ec = avcodec_find_encoder(AV_CODEC_ID_AAC);
+                if (!dc || !ec)
+                    return fail(tr("This sound can't be converted."));
+                at.dec = avcodec_alloc_context3(dc);
+                avcodec_parameters_to_context(at.dec, is->codecpar);
+                at.dec->pkt_timebase = is->time_base;
+                if (avcodec_open2(at.dec, dc, nullptr) < 0)
+                    return fail(tr("This sound can't be converted."));
+                at.enc = avcodec_alloc_context3(ec);
+                av_channel_layout_default(&at.enc->ch_layout, 2);
+                at.enc->sample_rate = AudioRate;
+                at.enc->sample_fmt = AV_SAMPLE_FMT_FLTP;
+                at.enc->bit_rate = AudioBitrate;
+                at.enc->time_base = {1, AudioRate};
+                if (oc->oformat->flags & AVFMT_GLOBALHEADER)
+                    at.enc->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
+                if (avcodec_open2(at.enc, ec, nullptr) < 0)
+                    return fail(tr("This sound can't be converted."));
+                AVChannelLayout inLayout;
+                if (at.dec->ch_layout.order == AV_CHANNEL_ORDER_UNSPEC)
+                    av_channel_layout_default(&inLayout, at.dec->ch_layout.nb_channels);
+                else
+                    av_channel_layout_copy(&inLayout, &at.dec->ch_layout);
+                swr_alloc_set_opts2(&at.swr, &at.enc->ch_layout, AV_SAMPLE_FMT_FLTP, AudioRate, &inLayout, at.dec->sample_fmt,
+                                    at.dec->sample_rate, 0, nullptr);
+                av_channel_layout_uninit(&inLayout);
+                if (!at.swr || swr_init(at.swr) < 0)
+                    return fail(tr("This sound can't be converted."));
+                at.fifo = av_audio_fifo_alloc(AV_SAMPLE_FMT_FLTP, 2, at.enc->frame_size * 4);
+                at.frame = av_frame_alloc();
+                avcodec_parameters_from_context(os->codecpar, at.enc);
+                os->time_base = at.enc->time_base;
+            }
+        }
+        if (vOut < 0 && aOut < 0)
+            return fail(tr("There's nothing to play in this file."));
+        AVDictionary *opts = nullptr;
+        // Fragments a TV can play as they arrive, from a stream that can't seek back to write an index.
+        av_dict_set(&opts, "movflags", "frag_keyframe+empty_moov+default_base_moof", 0);
+        const int r = avformat_write_header(oc, &opts);
+        av_dict_free(&opts);
+        return r >= 0 || fail(tr("Couldn't start the stream: %1").arg(err(r)));
+    };
+
+    // A timestamp in stream time base, moved so the stream starts at 0 (base is in AV_TIME_BASE).
+    const auto shift = [&base](int64_t ts, AVRational tb) {
+        return ts == AV_NOPTS_VALUE ? ts : ts - av_rescale_q(base, AV_TIME_BASE_Q, tb);
+    };
+    const auto writeEncoded = [&](AVCodecContext *enc, int out) -> bool {
+        AVPacket *ep = av_packet_alloc();
+        bool ok = true;
+        while (avcodec_receive_packet(enc, ep) == 0) {
+            av_packet_rescale_ts(ep, enc->time_base, oc->streams[out]->time_base);
+            ep->stream_index = out;
+            if (av_interleaved_write_frame(oc, ep) < 0)
+                ok = false;
+        }
+        av_packet_free(&ep);
+        return ok;
+    };
+    const auto video = [&](AVPacket *p) -> bool {
+        if (avcodec_send_packet(vt.dec, p) < 0 && p)
+            return true; // a broken packet: skip it
+        while (avcodec_receive_frame(vt.dec, vt.frame) == 0) {
+            const int64_t ts = vt.frame->best_effort_timestamp;
+            if (ts != AV_NOPTS_VALUE && av_rescale_q(ts, in.ctx->streams[vIn]->time_base, AV_TIME_BASE_Q) < base) {
+                av_frame_unref(vt.frame); // before the spot asked for (decoded from the keyframe before it)
+                continue;
+            }
+            av_frame_make_writable(vt.out);
+            sws_scale(vt.sws, vt.frame->data, vt.frame->linesize, 0, vt.frame->height, vt.out->data, vt.out->linesize);
+            vt.out->pts = shift(ts, in.ctx->streams[vIn]->time_base);
+            av_frame_unref(vt.frame);
+            if (avcodec_send_frame(vt.enc, vt.out) < 0 || !writeEncoded(vt.enc, vOut))
+                return false;
+        }
+        if (!p) { // the end: flush the encoder
+            avcodec_send_frame(vt.enc, nullptr);
+            return writeEncoded(vt.enc, vOut);
+        }
+        return true;
+    };
+    const auto audioOut = [&](bool flush) -> bool {
+        const int n = at.enc->frame_size;
+        while (av_audio_fifo_size(at.fifo) >= n || (flush && av_audio_fifo_size(at.fifo) > 0)) {
+            AVFrame *f = av_frame_alloc();
+            f->nb_samples = qMin(n, av_audio_fifo_size(at.fifo));
+            f->format = AV_SAMPLE_FMT_FLTP;
+            f->sample_rate = AudioRate;
+            av_channel_layout_copy(&f->ch_layout, &at.enc->ch_layout);
+            av_frame_get_buffer(f, 0);
+            av_audio_fifo_read(at.fifo, reinterpret_cast<void **>(f->data), f->nb_samples);
+            f->pts = at.samples;
+            at.samples += f->nb_samples;
+            const bool ok = avcodec_send_frame(at.enc, f) >= 0 && writeEncoded(at.enc, aOut);
+            av_frame_free(&f);
+            if (!ok)
+                return false;
+        }
+        if (flush) {
+            avcodec_send_frame(at.enc, nullptr);
+            return writeEncoded(at.enc, aOut);
+        }
+        return true;
+    };
+    const auto audio = [&](AVPacket *p) -> bool {
+        if (avcodec_send_packet(at.dec, p) < 0 && p)
+            return true;
+        while (avcodec_receive_frame(at.dec, at.frame) == 0) {
+            const int64_t ts = at.frame->best_effort_timestamp;
+            const AVRational tb = in.ctx->streams[aIn]->time_base;
+            if (ts != AV_NOPTS_VALUE && av_rescale_q(ts, tb, AV_TIME_BASE_Q) < base) {
+                av_frame_unref(at.frame);
+                continue;
+            }
+            if (at.samples == 0 && ts != AV_NOPTS_VALUE) // the sound starts where its first frame falls after base
+                at.samples = qMax<int64_t>(0, av_rescale_q(shift(ts, tb), tb, {1, AudioRate}));
+            uint8_t **converted = nullptr;
+            const int max = swr_get_out_samples(at.swr, at.frame->nb_samples);
+            av_samples_alloc_array_and_samples(&converted, nullptr, 2, max, AV_SAMPLE_FMT_FLTP, 0);
+            const int got = swr_convert(at.swr, converted, max, const_cast<const uint8_t **>(at.frame->extended_data), at.frame->nb_samples);
+            if (got > 0)
+                av_audio_fifo_write(at.fifo, reinterpret_cast<void **>(converted), got);
+            av_freep(&converted[0]);
+            av_freep(&converted);
+            av_frame_unref(at.frame);
+            if (!audioOut(false))
+                return false;
+        }
+        return p || audioOut(true);
+    };
+
+    bool ok = setup();
+    while (ok && !m_stop) {
+        const int r = av_read_frame(in.ctx, pkt);
+        if (r < 0) {
+            if (r != AVERROR_EOF && !m_stop)
+                why = tr("Reading the file failed: %1").arg(err(r));
+            break;
+        }
+        const bool v = pkt->stream_index == vIn, a = pkt->stream_index == aIn;
+        if (!v && !a) {
+            av_packet_unref(pkt);
+            continue;
+        }
+        if (base == AV_NOPTS_VALUE) { // everything sent starts at the first packet after the seek
+            const int64_t ts = pkt->dts != AV_NOPTS_VALUE ? pkt->dts : pkt->pts;
+            if (ts != AV_NOPTS_VALUE)
+                base = av_rescale_q(ts, in.ctx->streams[pkt->stream_index]->time_base, AV_TIME_BASE_Q);
+        }
+        if (base == AV_NOPTS_VALUE) {
+            av_packet_unref(pkt);
+            continue;
+        }
+        if (v && vt.enc) {
+            ok = video(pkt);
+        } else if (a && at.enc) {
+            ok = audio(pkt);
+        } else { // copied as it is, onto the new timeline
+            AVStream *is = in.ctx->streams[pkt->stream_index];
+            const int out = v ? vOut : aOut;
+            pkt->pts = shift(pkt->pts, is->time_base);
+            pkt->dts = shift(pkt->dts, is->time_base);
+            av_packet_rescale_ts(pkt, is->time_base, oc->streams[out]->time_base);
+            pkt->stream_index = out;
+            pkt->pos = -1;
+            ok = av_interleaved_write_frame(oc, pkt) >= 0;
+        }
+        av_packet_unref(pkt);
+    }
+    if (ok && !m_stop) {
+        if (vt.enc)
+            ok = video(nullptr);
+        if (ok && at.enc)
+            ok = audio(nullptr);
+        if (ok)
+            av_write_trailer(oc);
+    }
+    if (oc && io)
+        avio_flush(io);
+    av_packet_free(&pkt);
+    if (io) {
+        av_freep(&io->buffer);
+        avio_context_free(&io);
+    }
+    avformat_free_context(oc);
+    {
+        QMutexLocker lock(&m_mutex);
+        m_done = true;
+        if (!m_stop && !ok && why.isEmpty())
+            why = tr("The stream stopped.");
+        m_error = m_stop ? QString() : why;
+    }
+    QMetaObject::invokeMethod(this, &QIODevice::readyRead, Qt::QueuedConnection); // the end: readers see atEnd
+}

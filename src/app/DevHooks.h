@@ -482,19 +482,33 @@ inline void act(QObject *root, const QString &what, const Reply &reply)
             return reply(false, QStringLiteral("cast: not in this build"));
         cast->setSearching(true);
         // cast: the TVs; cast=to:<id> use one; cast=file:<path> play a file on it; cast=play|pause|stop|state;
-        // cast=seek:<s>; cast=volume:<0-100>
+        // cast=seek:<s>; cast=volume:<0-100>. file: takes |start=<s>, |audio=<stream>, |subs=<file> or |subs=#<stream>
         const QString verb = arg.section(QLatin1Char(':'), 0, 0), rest = arg.section(QLatin1Char(':'), 1);
         if (arg.isEmpty())
             return reply(true, QString::fromUtf8(QJsonDocument(QJsonArray::fromVariantList(cast->devices())).toJson(QJsonDocument::Compact)));
         if (verb == QLatin1String("to")) { if (!cast->start(rest)) return reply(false, QStringLiteral("cast: no TV with that id (cast lists them)")); }
-        else if (verb == QLatin1String("file")) { if (const QString why = cast->playFile(rest, QFileInfo(rest).completeBaseName()); !why.isEmpty()) return reply(false, QStringLiteral("cast: ") + why); }
+        else if (verb == QLatin1String("file")) { // file:<path>[|start=<s>][|audio=<stream>][|subs=<file>|subs=#<stream>]
+            const QStringList parts = rest.split(QLatin1Char('|'));
+            double start = 0;
+            int audio = -1, subStream = -1;
+            QString subFile;
+            for (const QString &o : parts.mid(1)) {
+                const QString k = o.section(QLatin1Char('='), 0, 0), v = o.section(QLatin1Char('='), 1);
+                if (k == QLatin1String("start")) start = v.toDouble();
+                else if (k == QLatin1String("audio")) audio = v.toInt();
+                else if (k == QLatin1String("subs") && v.startsWith(QLatin1Char('#'))) subStream = v.mid(1).toInt();
+                else if (k == QLatin1String("subs")) subFile = v;
+            }
+            if (const QString why = cast->playFile(parts[0], QFileInfo(parts[0]).completeBaseName(), start, audio, subFile, subStream); !why.isEmpty())
+                return reply(false, QStringLiteral("cast: ") + why);
+        }
         else if (verb == QLatin1String("play")) cast->play();
         else if (verb == QLatin1String("pause")) cast->pause();
         else if (verb == QLatin1String("seek")) cast->seek(rest.toDouble());
         else if (verb == QLatin1String("volume")) cast->setVolume(rest.toDouble() / 100);
         else if (verb == QLatin1String("stop")) cast->stop();
         else if (verb != QLatin1String("state")) return reply(false, QStringLiteral("cast=%1: to:<id>, file:<path>, play, pause, seek:<s>, volume:<0-100>, stop, state").arg(verb));
-        reply(true, QString::fromUtf8(QJsonDocument(QJsonObject{{"device", cast->deviceName()}, {"state", cast->state()}, {"error", cast->error()},
+        reply(true, QString::fromUtf8(QJsonDocument(QJsonObject{{"device", cast->deviceName()}, {"state", cast->state()}, {"error", cast->error()}, {"note", cast->note()},
             {"position", cast->position()}, {"duration", cast->duration()}, {"volume", cast->volume()}}).toJson(QJsonDocument::Compact)));
 #endif
     } else {

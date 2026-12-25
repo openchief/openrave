@@ -30,6 +30,7 @@ public:
         QString url, contentType, title, image, subtitles; // subtitles: a WebVTT link, or ""
         bool live = false;
         double start = 0;
+        double duration = 0; // known here when the TV can't tell (a stream made as it goes); 0: let the TV find out
     };
     void load(const Media &media);
     void play();

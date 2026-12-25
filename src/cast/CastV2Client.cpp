@@ -56,8 +56,11 @@ void CastV2Client::connectTo(const QHostAddress &host, quint16 port)
 
 void CastV2Client::close()
 {
-    if (m_socket.state() == QAbstractSocket::ConnectedState && !m_session.isEmpty())
+    if (m_socket.state() == QAbstractSocket::ConnectedState && !m_session.isEmpty()) {
         send(Receiver, {{"type", "STOP"}, {"sessionId", m_session}, {"requestId", ++m_request}});
+        m_socket.flush(); // out before the abort below, which drops what's unsent: else the TV's player stays up
+        m_socket.waitForBytesWritten(300);
+    }
     m_heartbeat.stop();
     m_poll.stop();
     m_state = State::Idle; // before disconnecting: a close of ours isn't a lost TV
@@ -182,6 +185,8 @@ void CastV2Client::load(const Media &media)
         metadata.insert("images", QJsonArray{QJsonObject{{"url", media.image}}});
     QJsonObject item{{"contentId", media.url}, {"contentType", media.contentType},
                      {"streamType", media.live ? "LIVE" : "BUFFERED"}, {"metadata", metadata}};
+    if (media.duration > 0)
+        item.insert("duration", media.duration);
     QJsonObject load{{"type", "LOAD"}, {"requestId", ++m_request}, {"autoplay", true}, {"currentTime", media.start}};
     if (!media.subtitles.isEmpty()) {
         item.insert("tracks", QJsonArray{QJsonObject{{"trackId", 1}, {"type", "TEXT"}, {"subtype", "SUBTITLES"},
