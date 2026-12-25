@@ -53,7 +53,7 @@ ApplicationWindow {
     property var trailer: null // made once, at start (below)
     Component.onCompleted: if (Features.movies)
         trailer = Qt.createComponent("player/TrailerPlayer.qml").createObject(window, { objectName: "trailer", parent: window.contentItem })
-    readonly property bool hasTmdbKey: settings.tmdbKey !== ""
+    readonly property bool hasTmdbKey: window.tmdbKey !== ""
     // A film plays that the library's background trailers shouldn't compete with (TitlePage.mainBusy).
     // A local file counts too: a linked film playing in the small player shouldn't have its trailer rolling over it.
     readonly property bool mainBusy: p2p?.state === "inRoom" || (playerView.film.loaded && !playerView.film.paused)
@@ -130,10 +130,10 @@ ApplicationWindow {
     Settings {
         id: settings
         location: window.configFile
-        property string username: ""
-        property string tmdbKey: "" // only read by the TMDB client; Settings never shows it
         // Here, not in the properties' own bindings: those run before Settings knows its file (location).
         Component.onCompleted: {
+            window.username = settings.value("username", "").toString()
+            window.tmdbKey = settings.value("tmdbKey", "").toString()
             window.backgroundTrailers = window.setting("backgroundTrailers", true)
             window.webVideo = Features.webVideo && window.setting("webVideo", false) // the saved choice stays for a build with it
             window.hooksAllowed = window.setting("hooks", true)
@@ -147,6 +147,13 @@ ApplicationWindow {
         const v = settings.value(key, fallback)
         return v === true || v === "true" ? true : v === false || v === "false" ? false : fallback
     }
+    // Text settings, kept outside Settings' own properties too: loading them, a key missing from the file (no username
+    // yet) made Settings save every property as it stood, and the ones declared after it (the TMDB key) hadn't been
+    // read yet, so their defaults replaced what was saved.
+    property string username: ""
+    property string tmdbKey: "" // only read by the TMDB client; Settings never shows it
+    onUsernameChanged: settings.setValue("username", username)
+    onTmdbKeyChanged: settings.setValue("tmdbKey", tmdbKey)
     property bool backgroundTrailers: true // title pages play the trailer behind the backdrop
     // Video links and trailers, looked up on a third-party site: off until the user turns them on.
     property bool webVideo: false
@@ -158,7 +165,7 @@ ApplicationWindow {
     onHooksAllowedChanged: settings.setValue("hooks", hooksAllowed)
     property bool liveCushion: false // live TV 10 s behind the edge, for streams that stall; off until turned on
     onLiveCushionChanged: settings.setValue("liveCushion", liveCushion)
-    Binding { target: Features.movies ? TmdbClient : null; property: "token"; value: settings.tmdbKey }
+    Binding { target: Features.movies ? TmdbClient : null; property: "token"; value: window.tmdbKey }
 
     color: Theme.page
     font.family: Theme.fontFamily
@@ -216,14 +223,14 @@ ApplicationWindow {
                     visible: window.showSettings
                     active: window.showSettings
                     anchors { fill: parent; topMargin: overlaySlot.height + 24; leftMargin: 2 * window.margin; rightMargin: 2 * window.margin }
-                    username: settings.username
+                    username: window.username
                     hasTmdbKey: window.hasTmdbKey
                     onSaved: (name, key) => {
-                        settings.username = name
-                        if (key !== "") settings.tmdbKey = key
+                        window.username = name
+                        if (key !== "") window.tmdbKey = key
                         window.showSettings = false
                     }
-                    onTmdbKeyRemoved: settings.tmdbKey = ""
+                    onTmdbKeyRemoved: window.tmdbKey = ""
                     backgroundTrailers: window.backgroundTrailers
                     onBackgroundTrailersToggled: (on) => window.backgroundTrailers = on
                     hooksAllowed: window.hooksAllowed
@@ -365,7 +372,7 @@ ApplicationWindow {
                     Layout.rightMargin: window.margin
                     Layout.bottomMargin: window.margin
                     Component.onCompleted: if (Features.rooms) setSource("room/RoomDock.qml", { sidePadding: window.margin })
-                    Binding { target: roomDock.item; property: "username"; value: settings.username; when: roomDock.item !== null }
+                    Binding { target: roomDock.item; property: "username"; value: window.username; when: roomDock.item !== null }
                     Binding { target: roomDock.item; property: "open"; value: window.roomOpen; when: roomDock.item !== null }
                     Connections {
                         target: roomDock.item
