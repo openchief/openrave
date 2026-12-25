@@ -7,6 +7,7 @@
 #include <QMutex>
 #include <QWaitCondition>
 #include <atomic>
+#include <memory>
 #include <optional>
 #include <thread>
 
@@ -58,19 +59,26 @@ protected:
     qint64 writeData(const char *, qint64) override { return -1; }
 
 private:
-    void run();
-    bool push(const uint8_t *data, int size); // from the worker: waits while the buffer is full; false once stopped
+    // What the worker thread and the stream share. The thread holds it too, so a stream that's gone (the TV stopped,
+    // a seek) doesn't wait for the thread: it lets go, the thread finishes the read it's in and ends. (Cancelling that
+    // read instead makes FFmpeg's HLS reader abort the whole app.)
+    struct State {
+        CastPipeline::Source source;
+        CastFormats::Plan plan;
+        double start = 0;
+        int maxHeight = 1080;
+        QMutex mutex;
+        QWaitCondition space;
+        QByteArray buffer;
+        bool done = false; // the worker has finished (or failed)
+        QString error;
+        std::atomic<bool> stop{false};
+        CastStream *owner = nullptr; // told there's more to read; null once the stream is gone (under mutex)
+        bool push(const uint8_t *data, int size); // waits while the buffer is full; false once stopped
+        void notify();
+    };
+    static void run(const std::shared_ptr<State> &s);
     static int write(void *opaque, const uint8_t *data, int size);
 
-    const CastPipeline::Source m_source;
-    const CastFormats::Plan m_plan;
-    const double m_start;
-    const int m_maxHeight;
-    mutable QMutex m_mutex;
-    QWaitCondition m_space;
-    QByteArray m_buffer;
-    bool m_done = false; // the worker has finished (or failed)
-    QString m_error;
-    std::atomic<bool> m_stop{false};
-    std::thread m_worker;
+    std::shared_ptr<State> m_state;
 };

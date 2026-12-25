@@ -197,6 +197,13 @@ def main():
         def state():
             return h.json("cast=state")
 
+        def cast_button():
+            """The cast button, as a user reaches it: the controls hide while something plays, so wake them first (a
+            click on the picture, as a mouse move would), then click it."""
+            h("click=playerView")
+            time.sleep(0.3)
+            return h("click=castButton")
+
         # Found, then connected.
         tvs = wait(lambda: [d for d in h.json("cast") if d.get("name") == "Cast Test TV" and d.get("host") == "127.0.0.1"], 20)
         check(bool(tvs), "the pretend TV shows in the list")
@@ -271,7 +278,7 @@ def main():
         check(bool(wait(lambda: local().get("loaded"), 15)), "a file opens in the player")
         h("play")
         time.sleep(2)
-        check(h("click=castButton").startswith("ok"), "the cast button opens its list")
+        check(cast_button().startswith("ok"), "the cast button opens its list")
         time.sleep(0.5)
         check(h("click=castTo:Cast Test TV").startswith("ok"), "the pretend TV is in the list")
         st = wait(lambda: state().get("state") == "playing" and state(), 20) or {}
@@ -283,7 +290,7 @@ def main():
         check(bool(wait(lambda: state().get("state") == "playing", 5)), "Space plays it again")
         time.sleep(1)
         at = state().get("position", 0)
-        h("click=castButton")
+        cast_button()
         time.sleep(0.5)
         h("click=castHere")
         back = wait(lambda: state().get("state") == "" and local().get("paused") is False and local(), 5) or {}  # mpv reports a moment later
@@ -291,7 +298,7 @@ def main():
               "This computer carries on here, playing, from the TV's spot (%.1f vs %.1f)" % (back.get("position", -1), at))
 
         # Streams (stage 2). The TV stays picked; each thing opened goes to it as it opens.
-        h("click=castButton")
+        cast_button()
         time.sleep(0.5)
         h("click=castTo:Cast Test TV")
         wait(lambda: state().get("state") in ("ready", "playing"), 20)
@@ -340,7 +347,7 @@ def main():
                   "OpenRave fetched both the picture and the sound")
         else:
             print("skip  web videos (the resolver's packages aren't installed)")
-        h("click=castButton")
+        cast_button()
         time.sleep(0.5)
         h("click=castHere")
         wait(lambda: state().get("state") == "", 5)
@@ -403,9 +410,7 @@ def main():
         h("player")  # the full player, with its bar: the DLNA part's stop went back to the library
         h("play")
         time.sleep(1)
-        h("click=playerView")  # wakes the controls (they hide while it plays), as a mouse move would
-        time.sleep(0.3)
-        check(h("click=castButton").startswith("ok"), "the cast button is there again")
+        check(cast_button().startswith("ok"), "the cast button is there again")
         time.sleep(0.5)
         check(h("click=castTo:Cast Test TV").startswith("ok"), "picking the Cast TV again")
         check(bool(wait(lambda: state().get("state") == "playing", 20)), "playing on the TV before it disappears")
@@ -422,7 +427,7 @@ def main():
         check(bool(wait(lambda: tv_says(0).count("Cast on port %s" % port) >= 2, 20)), "the TV comes back")
 
         # Quitting while casting asks first; Quit stops the TV.
-        h("click=castButton")
+        cast_button()
         time.sleep(0.5)
         h("click=castTo:Cast Test TV")
         wait(lambda: state().get("state") == "playing", 20)

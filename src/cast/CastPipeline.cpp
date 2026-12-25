@@ -219,70 +219,79 @@ QByteArray CastPipeline::webvtt(const QString &input, int stream, double offset)
 // ---- CastStream ----
 
 CastStream::CastStream(const CastPipeline::Source &source, const CastFormats::Plan &plan, double start, int maxHeight, QObject *parent)
-    : QIODevice(parent), m_source(source), m_plan(plan), m_start(source.live ? 0 : start), m_maxHeight(maxHeight)
+    : QIODevice(parent), m_state(std::make_shared<State>())
 {
+    m_state->source = source;
+    m_state->plan = plan;
+    m_state->start = source.live ? 0 : start;
+    m_state->maxHeight = maxHeight;
+    m_state->owner = this;
     open(QIODevice::ReadOnly);
-    m_worker = std::thread([this] { run(); });
+    std::thread([state = m_state] { run(state); }).detach();
 }
 
 CastStream::~CastStream()
 {
-    m_stop = true;
-    {
-        QMutexLocker lock(&m_mutex);
-        m_space.wakeAll();
-    }
-    if (m_worker.joinable())
-        m_worker.join();
+    QMutexLocker lock(&m_state->mutex); // no more notes to us; the worker stops at its next write
+    m_state->owner = nullptr;
+    m_state->stop = true;
+    m_state->space.wakeAll();
 }
 
 qint64 CastStream::bytesAvailable() const
 {
-    QMutexLocker lock(&m_mutex);
-    return m_buffer.size() + QIODevice::bytesAvailable();
+    QMutexLocker lock(&m_state->mutex);
+    return m_state->buffer.size() + QIODevice::bytesAvailable();
 }
 
 bool CastStream::atEnd() const
 {
-    QMutexLocker lock(&m_mutex);
-    return m_done && m_buffer.isEmpty() && QIODevice::bytesAvailable() == 0;
+    QMutexLocker lock(&m_state->mutex);
+    return m_state->done && m_state->buffer.isEmpty() && QIODevice::bytesAvailable() == 0;
 }
 
 QString CastStream::error() const
 {
-    QMutexLocker lock(&m_mutex);
-    return m_error;
+    QMutexLocker lock(&m_state->mutex);
+    return m_state->error;
 }
 
 qint64 CastStream::readData(char *data, qint64 max)
 {
-    QMutexLocker lock(&m_mutex);
-    const qint64 n = qMin<qint64>(max, m_buffer.size());
+    QMutexLocker lock(&m_state->mutex);
+    const qint64 n = qMin<qint64>(max, m_state->buffer.size());
     if (n == 0)
-        return m_done ? -1 : 0;
-    memcpy(data, m_buffer.constData(), size_t(n));
-    m_buffer.remove(0, int(n));
-    m_space.wakeAll();
+        return m_state->done ? -1 : 0;
+    memcpy(data, m_state->buffer.constData(), size_t(n));
+    m_state->buffer.remove(0, int(n));
+    m_state->space.wakeAll();
     return n;
 }
 
-bool CastStream::push(const uint8_t *data, int size)
+void CastStream::State::notify()
+{
+    QMutexLocker lock(&mutex);
+    if (owner)
+        QMetaObject::invokeMethod(owner, &QIODevice::readyRead, Qt::QueuedConnection);
+}
+
+bool CastStream::State::push(const uint8_t *data, int size)
 {
     {
-        QMutexLocker lock(&m_mutex);
-        while (m_buffer.size() >= BufferMax && !m_stop)
-            m_space.wait(&m_mutex, 200);
-        if (m_stop)
+        QMutexLocker lock(&mutex);
+        while (buffer.size() >= BufferMax && !stop)
+            space.wait(&mutex, 200);
+        if (stop)
             return false;
-        m_buffer.append(reinterpret_cast<const char *>(data), size);
+        buffer.append(reinterpret_cast<const char *>(data), size);
     }
-    QMetaObject::invokeMethod(this, &QIODevice::readyRead, Qt::QueuedConnection);
+    notify();
     return true;
 }
 
 int CastStream::write(void *opaque, const uint8_t *data, int size)
 {
-    return static_cast<CastStream *>(opaque)->push(data, size) ? size : AVERROR_EXIT;
+    return static_cast<State *>(opaque)->push(data, size) ? size : AVERROR_EXIT;
 }
 
 namespace {
@@ -315,7 +324,7 @@ struct Transcoder {
 
 } // namespace
 
-void CastStream::run()
+void CastStream::run(const std::shared_ptr<State> &s)
 {
     QString why;
     Input in, sound; // sound: a web video's second input
@@ -334,26 +343,26 @@ void CastStream::run()
 
     const auto fail = [&why](const QString &text) { if (why.isEmpty()) why = text; return false; };
     const auto setup = [&]() -> bool {
-        if (!in.open(m_source.video, m_source, &m_stop))
-            return fail(m_source.video.contains(QLatin1String("://")) ? tr("Couldn't open the stream.") : tr("Couldn't open the file."));
-        if (!m_source.audio.isEmpty()) {
-            if (!sound.open(m_source.audio, m_source, &m_stop))
-                return fail(tr("Couldn't open the stream's sound."));
+        if (!in.open(s->source.video, s->source, nullptr))
+            return fail(s->source.video.contains(QLatin1String("://")) ? CastStream::tr("Couldn't open the stream.") : CastStream::tr("Couldn't open the file."));
+        if (!s->source.audio.isEmpty()) {
+            if (!sound.open(s->source.audio, s->source, nullptr))
+                return fail(CastStream::tr("Couldn't open the stream's sound."));
             ain = &sound;
         }
         vIn = av_find_best_stream(in.ctx, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
         if (vIn >= 0 && (in.ctx->streams[vIn]->disposition & AV_DISPOSITION_ATTACHED_PIC))
             vIn = -1; // cover art isn't video
-        aIn = m_plan.audio;
-        if (m_start > 0) {
-            avformat_seek_file(in.ctx, -1, INT64_MIN, int64_t(m_start * AV_TIME_BASE), int64_t(m_start * AV_TIME_BASE), 0);
+        aIn = s->plan.audio;
+        if (s->start > 0) {
+            avformat_seek_file(in.ctx, -1, INT64_MIN, int64_t(s->start * AV_TIME_BASE), int64_t(s->start * AV_TIME_BASE), 0);
             if (ain != &in)
-                avformat_seek_file(ain->ctx, -1, INT64_MIN, int64_t(m_start * AV_TIME_BASE), int64_t(m_start * AV_TIME_BASE), 0);
+                avformat_seek_file(ain->ctx, -1, INT64_MIN, int64_t(s->start * AV_TIME_BASE), int64_t(s->start * AV_TIME_BASE), 0);
         }
         if (avformat_alloc_output_context2(&oc, nullptr, "mp4", nullptr) < 0)
-            return fail(tr("Couldn't make the stream."));
+            return fail(CastStream::tr("Couldn't make the stream."));
         auto *buffer = static_cast<unsigned char *>(av_malloc(65536));
-        io = avio_alloc_context(buffer, 65536, 1, this, nullptr, &CastStream::write, nullptr);
+        io = avio_alloc_context(buffer, 65536, 1, s.get(), nullptr, &CastStream::write, nullptr);
         io->seekable = 0;
         oc->pb = io;
         oc->flags |= AVFMT_FLAG_CUSTOM_IO;
@@ -364,21 +373,21 @@ void CastStream::run()
             AVStream *is = in.ctx->streams[vIn];
             AVStream *os = avformat_new_stream(oc, nullptr);
             vOut = os->index;
-            if (!m_plan.convertVideo) {
+            if (!s->plan.convertVideo) {
                 avcodec_parameters_copy(os->codecpar, is->codecpar);
                 os->codecpar->codec_tag = 0;
                 os->time_base = is->time_base;
             } else {
                 const AVCodec *dc = avcodec_find_decoder(is->codecpar->codec_id);
                 if (!dc)
-                    return fail(tr("This video can't be converted."));
+                    return fail(CastStream::tr("This video can't be converted."));
                 vt.dec = avcodec_alloc_context3(dc);
                 avcodec_parameters_to_context(vt.dec, is->codecpar);
                 vt.dec->pkt_timebase = is->time_base;
                 vt.dec->thread_count = 0;
                 if (avcodec_open2(vt.dec, dc, nullptr) < 0)
-                    return fail(tr("This video can't be converted."));
-                const auto [w, h] = CastFormats::convertedSize(vt.dec->width, vt.dec->height, m_maxHeight);
+                    return fail(CastStream::tr("This video can't be converted."));
+                const auto [w, h] = CastFormats::convertedSize(vt.dec->width, vt.dec->height, s->maxHeight);
                 const AVRational fps = is->avg_frame_rate.num > 0 ? is->avg_frame_rate : AVRational{30, 1};
                 for (const char *name : VideoEncoders) {
                     const AVCodec *ec = avcodec_find_encoder_by_name(name);
@@ -429,7 +438,7 @@ void CastStream::run()
                     av_buffer_unref(&frames);
                 }
                 if (!vt.enc)
-                    return fail(tr("There's no H.264 encoder to convert the video with."));
+                    return fail(CastStream::tr("There's no H.264 encoder to convert the video with."));
                 // Scaled on the CPU into what the encoder takes: NV12 to upload for VA-API, 4:2:0 planes for the rest.
                 const AVPixelFormat scaled = vt.hwFrames ? AV_PIX_FMT_NV12 : AV_PIX_FMT_YUV420P;
                 vt.sws = sws_getContext(vt.dec->width, vt.dec->height, vt.dec->pix_fmt, w, h, scaled, SWS_BILINEAR, nullptr, nullptr, nullptr);
@@ -450,7 +459,7 @@ void CastStream::run()
             AVStream *is = ain->ctx->streams[aIn];
             AVStream *os = avformat_new_stream(oc, nullptr);
             aOut = os->index;
-            if (!m_plan.convertAudio) {
+            if (!s->plan.convertAudio) {
                 avcodec_parameters_copy(os->codecpar, is->codecpar);
                 const QString container = QString::fromUtf8(ain->ctx->iformat->name);
                 if (is->codecpar->codec_id == AV_CODEC_ID_AAC && (container.contains(QLatin1String("mpegts")) || container.contains(QLatin1String("hls")))) {
@@ -468,12 +477,12 @@ void CastStream::run()
                 const AVCodec *dc = avcodec_find_decoder(is->codecpar->codec_id);
                 const AVCodec *ec = avcodec_find_encoder(AV_CODEC_ID_AAC);
                 if (!dc || !ec)
-                    return fail(tr("This sound can't be converted."));
+                    return fail(CastStream::tr("This sound can't be converted."));
                 at.dec = avcodec_alloc_context3(dc);
                 avcodec_parameters_to_context(at.dec, is->codecpar);
                 at.dec->pkt_timebase = is->time_base;
                 if (avcodec_open2(at.dec, dc, nullptr) < 0)
-                    return fail(tr("This sound can't be converted."));
+                    return fail(CastStream::tr("This sound can't be converted."));
                 at.enc = avcodec_alloc_context3(ec);
                 av_channel_layout_default(&at.enc->ch_layout, 2);
                 at.enc->sample_rate = AudioRate;
@@ -483,7 +492,7 @@ void CastStream::run()
                 if (oc->oformat->flags & AVFMT_GLOBALHEADER)
                     at.enc->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
                 if (avcodec_open2(at.enc, ec, nullptr) < 0)
-                    return fail(tr("This sound can't be converted."));
+                    return fail(CastStream::tr("This sound can't be converted."));
                 AVChannelLayout inLayout;
                 if (at.dec->ch_layout.order == AV_CHANNEL_ORDER_UNSPEC)
                     av_channel_layout_default(&inLayout, at.dec->ch_layout.nb_channels);
@@ -493,7 +502,7 @@ void CastStream::run()
                                     at.dec->sample_rate, 0, nullptr);
                 av_channel_layout_uninit(&inLayout);
                 if (!at.swr || swr_init(at.swr) < 0)
-                    return fail(tr("This sound can't be converted."));
+                    return fail(CastStream::tr("This sound can't be converted."));
                 at.fifo = av_audio_fifo_alloc(AV_SAMPLE_FMT_FLTP, 2, at.enc->frame_size * 4);
                 at.frame = av_frame_alloc();
                 avcodec_parameters_from_context(os->codecpar, at.enc);
@@ -501,7 +510,7 @@ void CastStream::run()
             }
         }
         if (vOut < 0 && aOut < 0)
-            return fail(tr("There's nothing to play in this file."));
+            return fail(CastStream::tr("There's nothing to play in this file."));
         AVDictionary *opts = nullptr;
         // Fragments a TV can play as they arrive, from a stream that can't seek back to write an index. delay_moov: the
         // header waits for the first fragment, which has what a copied stream only says in its first packets (AAC's
@@ -509,7 +518,7 @@ void CastStream::run()
         av_dict_set(&opts, "movflags", "frag_keyframe+empty_moov+default_base_moof+delay_moov", 0);
         const int r = avformat_write_header(oc, &opts);
         av_dict_free(&opts);
-        return r >= 0 || fail(tr("Couldn't start the stream: %1").arg(err(r)));
+        return r >= 0 || fail(CastStream::tr("Couldn't start the stream: %1").arg(err(r)));
     };
 
     // A timestamp in stream time base, moved so the stream starts at 0 (base is in AV_TIME_BASE).
@@ -638,7 +647,7 @@ void CastStream::run()
     };
 
     bool ok = setup();
-    while (ok && !m_stop) {
+    while (ok && !s->stop) {
         // One input, or two side by side: the one that's behind in time reads next.
         Input *from = &in;
         if (ain != &in && (in.done || (!ain->done && ain->last < in.last)))
@@ -647,8 +656,8 @@ void CastStream::run()
             break;
         const int r = av_read_frame(from->ctx, pkt);
         if (r < 0) {
-            if (r != AVERROR_EOF && !m_stop)
-                why = tr("Reading failed: %1").arg(err(r));
+            if (r != AVERROR_EOF && !s->stop)
+                why = CastStream::tr("Reading failed: %1").arg(err(r));
             from->done = true;
             if (r != AVERROR_EOF || ain == &in || (in.done && ain->done))
                 break;
@@ -701,13 +710,13 @@ void CastStream::run()
         }
         av_packet_unref(pkt);
     }
-    if (ok && !m_stop && !heldVideo.isEmpty()) // it never said its decode times: shown order it is
+    if (ok && !s->stop && !heldVideo.isEmpty()) // it never said its decode times: shown order it is
         for (AVPacket *held : heldVideo)
             if (ok)
                 ok = writeCopy(held, in.ctx->streams[vIn], vOut, false);
     for (AVPacket *held : heldVideo)
         av_packet_free(&held);
-    if (ok && !m_stop) {
+    if (ok && !s->stop) {
         if (vt.enc)
             ok = video(nullptr);
         if (ok && at.enc)
@@ -725,11 +734,11 @@ void CastStream::run()
     }
     avformat_free_context(oc);
     {
-        QMutexLocker lock(&m_mutex);
-        m_done = true;
-        if (!m_stop && !ok && why.isEmpty())
-            why = tr("The stream stopped.");
-        m_error = m_stop ? QString() : why;
+        QMutexLocker lock(&s->mutex);
+        s->done = true;
+        if (!s->stop && !ok && why.isEmpty())
+            why = CastStream::tr("The stream stopped.");
+        s->error = s->stop ? QString() : why;
     }
-    QMetaObject::invokeMethod(this, &QIODevice::readyRead, Qt::QueuedConnection); // the end: readers see atEnd
+    s->notify(); // the end: readers see atEnd
 }
