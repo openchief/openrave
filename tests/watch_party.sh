@@ -46,7 +46,11 @@ if [ "$MODE" = video ] || [ "$MODE" = request ] || [ "$MODE" = channel ]; then
         for h in 720 360; do
             ffmpeg -loglevel error -i "$DIR/film.mp4" -vf scale=-2:$h -c:v libx264 -preset ultrafast -g 60 -c:a aac \
                 -f hls -hls_time 4 -hls_playlist_type vod "$DIR/hls/$h.m3u8"
-        done
+            ffmpeg -loglevel error -i "$DIR/film.mp4" -an -vf scale=-2:$h -c:v libx264 -preset ultrafast -g 60 \
+                -f hls -hls_time 4 -hls_playlist_type vod -hls_segment_filename "$DIR/hls/v$h-%d.ts" "$DIR/hls/v$h.m3u8"
+        done # web videos get picture and sound apart (v720, v360, sound), as the video site sends them; channels whole
+        ffmpeg -loglevel error -i "$DIR/film.mp4" -vn -c:a aac -f hls -hls_time 4 -hls_playlist_type vod \
+            -hls_segment_filename "$DIR/hls/sound-%d.ts" "$DIR/hls/sound.m3u8"
         PORT=$((20000 + $$ % 10000))
         python3 -m http.server "$PORT" --bind 127.0.0.1 --directory "$DIR/hls" >/dev/null 2>&1 &
         SP=$!

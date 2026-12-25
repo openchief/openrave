@@ -720,6 +720,9 @@ void MpvPlayer::openStream(const QByteArray &video, const QByteArray &audio, dou
         const auto stream = [](const QByteArray &url) { return "!new_stream;!no_clip;%" + QByteArray::number(url.size()) + '%' + url; };
         v = "edl://" + stream(video) + ';' + stream(audio);
     }
+    // mpv starts such an EDL with its sound seconds behind the picture (a seek before it plays aligns the sound to the
+    // picture's keyframe, a segment early) and plays slowly until they meet; a seek once it plays lands both exactly.
+    m_resync = !a.isEmpty() && start > 0;
     if (start >= 0) {
         optionKeys[count] = startKey;
         optionValues[count].format = MPV_FORMAT_STRING;
@@ -1174,6 +1177,10 @@ void MpvPlayer::onEvents()
             }
             break;
         }
+        case MPV_EVENT_PLAYBACK_RESTART:
+            if (std::exchange(m_resync, false))
+                command({"seek", "0", "relative+exact"});
+            break;
         case MPV_EVENT_COMMAND_REPLY:
             if (e->reply_userdata == RecordingPicture && !m_savedRecording.isEmpty()) // taken or not: that part is done
                 savedPart(std::exchange(m_savedRecording, {}));

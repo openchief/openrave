@@ -214,6 +214,7 @@ private:
     QList<Stream> m_streams; // loadVideo's resolutions, highest first; empty for a file
     int m_quality = 0;
     bool m_switching = false; // setQuality reopening: the old stream's end isn't the video closing
+    bool m_resync = false; // picture and sound opened partway: seek again once it plays (openStream says why)
     bool m_fromCache = false; // this video's streams came from the resolver's kept results
     bool m_extensions = false;
     bool m_webVideo = false;
