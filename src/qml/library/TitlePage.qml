@@ -166,6 +166,9 @@ Flickable {
                 property bool due: false // the backdrop has had its 5 s
                 property bool done: false // failed or ended: the backdrop until the page shows anew
                 property bool made: false // the player exists, and stays while the trailer and the setting do
+                // Lent to Watch trailer (TrailerPlayer.qml): kept alive though the page hides. A flag of its own, not
+                // read off the player, since the Loader that makes the player can't depend on it (a binding loop).
+                property bool lent: false
                 readonly property bool rolling: video.item !== null && video.item.rolling
                 onWantedChanged: {
                     due = false
@@ -191,7 +194,7 @@ Flickable {
                     id: video
                     anchors.fill: parent
                     // Only for the page on top and showing: pages under it in the stack each kept a whole mpv.
-                    active: backdropTrailer.made && page.backgroundTrailers && page.trailer !== "" && (page.visible || !!video.item?.host)
+                    active: backdropTrailer.made && page.backgroundTrailers && page.trailer !== "" && (page.visible || backdropTrailer.lent)
                     sourceComponent: MpvPlayer {
                         id: player
                         // Watch trailer's view while it shows this player full size (TrailerPlayer.qml); null here.
@@ -214,6 +217,7 @@ Flickable {
                         onLoadedChanged: if (loaded) setPaused(!(host || shown)) // opened paused, like any file
                         onErrorChanged: if (error !== "") backdropTrailer.done = true
                         onHostChanged: {
+                            backdropTrailer.lent = !!host
                             // Watch trailer's M key or volume bar sets muted outright, which ends the binding: bind again.
                             muted = Qt.binding(() => host ? false : page.backgroundMuted)
                             if (!host) { setPaused(true); backdropTrailer.done = true } // back from Watch trailer
