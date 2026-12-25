@@ -72,10 +72,10 @@ through `BuildFeatures` in C++ or the `Features` singleton in QML, loading its Q
 |---|---|---|
 | `rooms` | `-DOPENRAVE_ROOMS=ON` | Watching together, peer to peer: rooms, invites, chat, synced playback |
 | `web-video` | `-DOPENRAVE_WEB_VIDEO=ON` | Video links and trailers (still off in Settings until you turn them on) |
-| `library` | `-DOPENRAVE_LIBRARY=ON` | The library screen: its header (tabs, search, Favourites) for the sections below. Without it the app opens to the player |
+| `library` | `-DOPENRAVE_LIBRARY=ON` | The library screen: its header (tabs, search, Favourites) for the sections below. Without it the app opens to the player. Keeps favourites in `library.db` through Qt SQL and its SQLite driver (on Debian and Ubuntu the package `libqt6sql6-sqlite`) |
 | `movies` | `-DOPENRAVE_MOVIES=ON` | The library's movies and series from TMDB: Discover, Movies, Series, title pages and trailers (needs `library`). Without it the app never contacts TMDB |
 | `iptv` | `-DOPENRAVE_IPTV=ON` | The library's live TV section: free channels from [iptv-org](https://github.com/iptv-org/iptv), on a TV-style screen (needs `library`; no TMDB key, Node.js or Bare) |
-| `available` | `-DOPENRAVE_AVAILABLE=ON` | The library's Available section (needs `library`) |
+| `available` | `-DOPENRAVE_AVAILABLE=ON` | The library's Available section: recordings, and (with `movies`) movies and series linked to files, which rooms match by hash (needs `library`) |
 | `requests` | `-DOPENRAVE_REQUESTS=ON` | The library's Requests section (needs `library`) |
 | `downloads` | `-DOPENRAVE_DOWNLOADS=ON` | The library's download client (needs `library`). For now its page only; torrents come later |
 | `extensions` | `-DOPENRAVE_EXTENSIONS=ON` | Extensions from `~/.openrave/extensions`, each turned on in Settings: mpv scripts, video sources, UI ([README](../README.md#extensions)) |
@@ -129,7 +129,7 @@ kind. It's meant for your own machines: build it on the oldest one you'll run it
 ctest --test-dir build                  # unit tests: C++ (including IPTV's list, stream pick and tile colours), extension manifests, and the feature menu (with Python)
 cd p2p && npx bare test.js --offline    # P2P core, quick checks; `npm test` runs the full one over the real DHT
 cd resolver && npm test                 # web-video stream pick, offline
-sh tests/watch_party.sh [host|free|video|request|channel] build/test   # two app copies in one room (needs `make test`)
+sh tests/watch_party.sh [host|free|video|request|channel|linked] build/test   # two app copies in one room (needs `make test`)
 ```
 
 `ctest` also runs `tests/feature_builds.py`, which builds a few feature sets beside the test build (in
@@ -158,10 +158,10 @@ Commands (`name` or `name=value`), everything the app does except Settings:
 
 | Kind | Commands |
 |---|---|
-| Reading | `state` (section, focus, player with its video size, e.g. `704x396`, room, IPTV), `tracks`, `favorites`, `channels=<text>`, `peers`, `live`, `shot=<file.png>` |
+| Reading | `state` (section, focus, player with its video size, e.g. `704x396`, room, IPTV), `tracks`, `favorites`, `links` (linked titles), `channels=<text>`, `peers`, `live`, `shot=<file.png>` |
 | Input | `key=` (Left Right Up Down Enter Space Tab I F M Escape), `click=<objectName>`, `drag=<objectName>`, `type=<text>` |
 | Playing | `open=<link>`, `file=<path>`, `channel=<iptv-org id>`, `stream=<n>`, `play`, `pause`, `toggle`, `seek=<s>`, `skip=<±s>` (not on live TV), `golive`, `rate=`, `volume=<0-100>`, `mute[=on\|off]`, `audio=<id>`, `sub=<id>`, `subfile=<path>`, `quality=<height>`, `aspect=`, `crop=`, `fill=on\|off`, `fullscreen[=on\|off]`, `size=<w>x<h>`, `player`, `stop` |
-| Library | `section=<tab>`, `search=<text>`, `category=<id>`, `title=movie/<id>` or `tv/<id>`, `trailer`, `favorite` (what's showing) or `favorite=movie/<id>`, `tv/<id>`, `channel/<id>`, `back`, `country=<code>`, `showall=on\|off` |
+| Library | `section=<tab>`, `search=<text>`, `category=<id>`, `title=movie/<id>` or `tv/<id>`, `trailer`, `favorite` (what's showing) or `favorite=movie/<id>`, `tv/<id>`, `channel/<id>`, `link=<path>` (a file, or a series' folder, to the title page showing, as its link button does), `back`, `country=<code>`, `showall=on\|off` |
 | Rooms | `room=create[:host\|all\|free]`, `room=join:<code>`, `room=leave`, `room=chat:<text>`, `room=approve:<id>`, `room=deny:<id>`, `room=kick:<id>`, `room=host:<id>`, `room=end`, `room=newcode`, `room=close`, `room=sync`, `room=panel:on\|off` |
 | App | `quit` |
 

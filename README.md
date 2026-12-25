@@ -68,11 +68,21 @@ What you leave out isn't in the app at all.
 - **Movies and series** (`movies`): browse with information and artwork from [TMDB](https://www.themoviedb.org) (bring your own API
   key, in Settings): a trending hero, rows to scroll, title pages with cast, seasons and episodes, and a film's whole
   collection. A build without it never contacts TMDB.
+- **Title pages** have round icons (☆ Favourite, and with `available` 🔗 Link media) over one wide button: **Play**
+  when a file on this computer is linked to the title, else **Watch trailer**, else **Link media**. Once a file is
+  linked, the trailer moves to a round icon of its own.
+- **Link media** (`available`, with `movies`): link a movie to its file (or several, e.g. 1080p and 4K: Play asks
+  which), or a series to its folder: episodes named like `S01E02` or `1x02` are linked at once, and each episode card
+  has a link button for the rest. A series' Play opens the episode you last played. The link icon's menu shows what's
+  linked, with Change file, Show in folder and Unlink. A file that was moved or deleted shows as Missing, and Play
+  becomes **Find file**. In a room, when the host plays a linked file, members who linked the very same file (same
+  size and hash) to the same title open theirs on their own; nobody's file paths leave their computer.
 - **Favourites:** star a movie or series on its page, or a channel (the ☆ on its tile, <kbd>F</kbd>, or the ☆ in the
   player's bar while it plays); the ☆ in the header opens them, with a hero of the latest and rows of Movies, Series
   and Channels. A starred channel gets the backdrop of a TMDB series with exactly its name, if there is one, else its
   logo's colour (with `movies`). Kept on this computer, so the page also opens offline and without a TMDB key.
 - Available, Requests and the download client are icons on the right of the header, next to Favourites.
+  **Available** shows linked movies and series (in its hero, then rows of Movies and Series) and your recordings.
 
 ### Live TV (`iptv`, a library section)
 
@@ -199,14 +209,15 @@ sites it names; and **UI** in QML: a control-bar button with its own popup, a pa
 
 ## Tests
 
-See [docs/build.md](docs/build.md#tests). The `watch_party.sh` room tests (`host`, `free`, `video`, `request`) run two
+See [docs/build.md](docs/build.md#tests). The `watch_party.sh` room tests (`host`, `free`, `video`, `request`, `channel`, `linked`) run two
 app copies in one room and check they stay in step; the `video` and `request` modes stream a generated film from a
 local server through a stand-in for the lookup (`tests/fake_resolve.mjs`), so they never contact a video site.
 
 ## Where data is stored
 
 Everything OpenRave saves lives in `~/.openrave` (override with `OPENRAVE_HOME`), readable only by you:
-`config.ini` for settings (and which extensions are on), `favorites.json` for your favourites (only with `library`), `node_priv_key.json` for your identity (keep it private;
+`config.ini` for settings (and which extensions are on), `library.db` for your favourites and linked files (only with
+`library`; an older `favorites.json` is read into it once), `node_priv_key.json` for your identity (keep it private;
 deleting it makes you a new person to every room; only with rooms), `metadata/` for TMDB artwork, `video/` for recent
 web-video lookups and their session (only once web videos are on), `iptv/` for the channel list and recent stream
 checks (only with `iptv`), `extensions/` for your extensions and

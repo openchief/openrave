@@ -30,7 +30,7 @@ PACKAGES = {
     "apt": {"compiler": ["build-essential"], "cmake": ["cmake"], "ninja": ["ninja-build"],
             "qt": ["qt6-base-dev", "qt6-declarative-dev", "qt6-svg-dev", "qml6-module-qtquick", "qml6-module-qtquick-controls",
                    "qml6-module-qtquick-layouts", "qml6-module-qtquick-dialogs", "qml6-module-qtquick-window",
-                   "qml6-module-qtcore", "qml6-module-qtqml-workerscript"],
+                   "qml6-module-qtcore", "qml6-module-qtqml-workerscript", "libqt6sql6-sqlite"],
             "mpv": ["libmpv-dev", "libavformat-dev"], "node": ["nodejs", "npm"]},
     "dnf": {"compiler": ["gcc-c++"], "cmake": ["cmake"], "ninja": ["ninja-build"],
             "qt": ["qt6-qtbase-devel", "qt6-qtdeclarative-devel", "qt6-qtsvg-devel"], "mpv": ["mpv-devel", "ffmpeg-devel"],

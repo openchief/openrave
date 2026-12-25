@@ -29,6 +29,7 @@ inline bool ensure()
 
 inline QString configFile() { return path() + QStringLiteral("/config.ini"); }
 inline QString nodeKeyFile() { return path() + QStringLiteral("/node_priv_key.json"); } // identity (NodeKey.h)
+inline QString libraryFile() { return path() + QStringLiteral("/library.db"); } // favourites, linked files (LibraryDb.h)
 inline QString metadataDir() { return path() + QStringLiteral("/metadata"); } // TMDB responses and artwork (idea.md §7b)
 
 } // namespace AppHome

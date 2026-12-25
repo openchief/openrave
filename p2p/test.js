@@ -663,13 +663,16 @@ async function playback () {
   assert((await h.next('error')).message.includes('bad playback state'), 'bad state accepted')
   h.send({ type: 'media', playing: false, position: 0, rate: 1, file: { name: 'x', size: 0, video: 'https://a.test/watch?v=d9MyW72ELq0' } })
   assert((await h.next('error')).message.includes('bad playback state'), 'a link went out as a video ID')
+  h.send({ type: 'media', playing: false, position: 0, rate: 1, file: { name: 'x', size: 1, title: { kind: 'movie', id: 949, season: -1, episode: -1, hash: '../etc/passwd' } } })
+  assert((await h.next('error')).message.includes('bad playback state'), 'a linked title went out with a bad hash')
 
   await new Promise((resolve) => setTimeout(resolve, 3000)) // a few clock pings
   const got = m.next('media')
   const sentAt = Date.now()
-  h.send({ type: 'media', playing: true, position: 12.5, rate: 1, file: { name: 'film.mkv', size: 1234, video: 'd9MyW72ELq0' }, waiting: [mId, 'junk'] })
+  h.send({ type: 'media', playing: true, position: 12.5, rate: 1, file: { name: 'film.mkv', size: 1234, video: 'd9MyW72ELq0', title: { kind: 'tv', id: 1396, season: 1, episode: 2, hash: 'a'.repeat(40), path: '/home/x.mkv' } }, waiting: [mId, 'junk'] })
   const st = await got
   assert(st.playing && st.position === 12.5 && st.file.name === 'film.mkv' && st.file.size === 1234 && st.file.video === 'd9MyW72ELq0', 'state lost: ' + JSON.stringify(st))
+  assert(st.file.title.id === 1396 && st.file.title.episode === 2 && st.file.title.path === undefined, 'linked title lost or not cleaned: ' + JSON.stringify(st.file.title))
   assert(st.waiting.length === 1 && st.waiting[0] === mId, 'waiting list not cleaned')
   // Same machine, same clock: the offset must come out near zero.
   assert(Math.abs(st.at - sentAt) < 500, 'clock offset off by ' + (st.at - sentAt) + ' ms')

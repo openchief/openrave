@@ -88,6 +88,7 @@ public:
 
     bool loaded() const { return m_loaded; }
     QString fileName() const { return m_fileName; }
+    QString filePath() const { return m_filePath; } // a file on this computer; "" for a stream
     qint64 fileSize() const { return m_fileSize; }
     QString videoId() const { return m_videoId; }
     qint64 videoWidth() const { return m_videoWidth; } // the picture's size in pixels; 0 before one is out
@@ -206,6 +207,7 @@ private:
     QString m_fileName;
     qint64 m_fileSize = 0;
     QString m_pendingName; // the file being opened, until mpv says it loaded
+    QString m_filePath, m_pendingPath; // the same, for a local file
     qint64 m_pendingSize = 0;
     QString m_videoId;
     QString m_pendingVideoId;

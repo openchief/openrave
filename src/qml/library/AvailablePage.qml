@@ -4,13 +4,22 @@ import QtQuick.Controls.impl // IconImage
 import QtQuick.Layouts
 import OpenRave
 
-// Available (build feature "available"): what's on this computer, ready to play. For now the player's recordings
-// (Recordings), laid out as Favourites is: a hero of the latest, then rows by where they came from.
+// Available (build feature "available"): what's on this computer, ready to play. Movies and series linked to files
+// (MediaLinks, from their title pages) and the player's recordings (Recordings), laid out as Favourites is: a hero of
+// the latest, then rows.
 Flickable {
     id: page
     property real sidePadding: 48
-    readonly property bool hasHero: Recordings.items.length > 0 // the header stays see-through over it
+    // Linked titles, in builds that have title pages to open (one linked by a fuller build stays, just not shown).
+    readonly property var linked: Features.movies ? MediaLinks.titles : []
+    readonly property var heroItems: linked.filter((t) => !t.missing && !!t.backdrop_path).slice(0, 6)
+        .concat(Recordings.items.slice(0, 6).map((r) => ({
+            media_type: "recording", id: r.file, name: r.title, picture: r.picture, url: r.url, meta: page.facts(r) })))
+        .slice(0, 8)
+    readonly property bool hasHero: heroItems.length > 0 // the header stays see-through over it
+    readonly property real cardWidth: Math.max(220, (width - 2 * sidePadding - 5 * 16) / 6)
     signal playFile(url file)
+    signal open(string mediaType, int tmdbId)
 
     contentHeight: column.implicitHeight
     boundsBehavior: Flickable.StopAtBounds
@@ -38,17 +47,37 @@ Flickable {
             Layout.fillWidth: true
             Layout.preferredHeight: Math.max(460, Math.min(page.height * 0.82, page.width * 0.56))
             sidePadding: page.sidePadding
-            items: Recordings.items.slice(0, 6).map((r) => ({
-                media_type: "recording", id: r.file, name: r.title, picture: r.picture, url: r.url, meta: page.facts(r) }))
+            items: page.heroItems
             onPlayFile: (file) => page.playFile(file)
+            onOpen: (type, id) => page.open(type, id)
         }
 
         EmptyState {
-            visible: Recordings.items.length === 0
+            visible: Recordings.items.length === 0 && page.linked.length === 0
             Layout.fillWidth: true
             Layout.preferredHeight: page.height
             title: qsTr("Nothing available yet")
-            text: qsTr("Record what plays with the ⏺ button in the player (or R): recordings show up here, ready to play.")
+            text: Features.movies ? qsTr("Link a movie or series to its file with the link button on its page, or record what plays with the ⏺ button in the player (or R).")
+                                  : qsTr("Record what plays with the ⏺ button in the player (or R): recordings show up here, ready to play.")
+        }
+
+        MediaRow {
+            Layout.fillWidth: true
+            title: qsTr("Movies")
+            mediaType: "movie"
+            results: page.linked.filter((t) => t.media_type === "movie")
+            cardWidth: page.cardWidth
+            sidePadding: page.sidePadding
+            onOpen: (type, id) => page.open(type, id)
+        }
+        MediaRow {
+            Layout.fillWidth: true
+            title: qsTr("Series")
+            mediaType: "tv"
+            results: page.linked.filter((t) => t.media_type === "tv")
+            cardWidth: page.cardWidth
+            sidePadding: page.sidePadding
+            onOpen: (type, id) => page.open(type, id)
         }
 
         // One row per source, newest first.

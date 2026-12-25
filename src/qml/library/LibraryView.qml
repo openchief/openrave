@@ -91,7 +91,10 @@ Item {
             stack.push(keptPages[section])
         } else {
             const shown = stack.push(page.component, page.props)
-            if (section === "available") shown.playFile.connect(library.playFile) // a file from Available plays here
+            if (section === "available") { // a file from Available plays here; a linked title opens its page
+                shown.playFile.connect(library.playFile)
+                shown.open.connect(library.openTitle)
+            }
         }
     }
     property var keptPages: ({}) // section -> its browse page, kept between visits (reset)

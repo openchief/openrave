@@ -75,7 +75,9 @@ if(OPENRAVE_LIBRARY)
         src/qml/library/MediaCard.qml src/qml/components/RoundImage.qml src/qml/components/NavArrow.qml
         src/qml/components/EmptyState.qml)
     list(APPEND app_sources src/library/ArtworkProvider.h src/library/ArtworkProvider.cpp src/library/PublicHost.h
-        src/library/FavoritesData.h src/library/Favorites.h src/library/Favorites.cpp)
+        src/library/FavoritesData.h src/library/Favorites.h src/library/Favorites.cpp src/library/LibraryDb.h
+        src/library/LibraryDb.cpp)
+    find_package(Qt6 REQUIRED COMPONENTS Sql) # library.db; its SQLite driver ships with Qt
     list(APPEND app_icons arrow-left caret-left info trend-up)
 endif()
 if(OPENRAVE_MOVIES)
@@ -90,9 +92,10 @@ if(OPENRAVE_IPTV)
     list(APPEND app_sources src/library/IptvData.h src/library/IptvClient.h src/library/IptvClient.cpp)
 endif()
 if(OPENRAVE_AVAILABLE)
-    list(APPEND app_qml src/qml/library/AvailablePage.qml)
-    list(APPEND app_sources src/library/Recordings.h src/library/Recordings.cpp)
-    list(APPEND app_icons trash)
+    list(APPEND app_qml src/qml/library/AvailablePage.qml src/qml/library/LinkMenu.qml)
+    list(APPEND app_sources src/library/Recordings.h src/library/Recordings.cpp src/library/MediaLinksData.h
+        src/library/MediaLinks.h src/library/MediaLinks.cpp)
+    list(APPEND app_icons trash film-strip link-simple)
 endif()
 if(OPENRAVE_EXTENSIONS)
     list(APPEND app_qml src/qml/extensions/ExtensionLoader.qml)
@@ -135,6 +138,9 @@ set_target_properties(openrave PROPERTIES
 
 # Svg: the QML icons are SVG; linking it also makes the deploy tools ship the SVG image plugin.
 target_link_libraries(openrave PRIVATE Qt6::Quick Qt6::Svg Qt6::OpenGL Qt6::Network ${MPV_LIBRARY} ${AV_LIBRARIES})
+if(OPENRAVE_LIBRARY)
+    target_link_libraries(openrave PRIVATE Qt6::Sql)
+endif()
 target_include_directories(openrave PRIVATE ${MPV_INCLUDE_DIR} ${AVFORMAT_INCLUDE_DIR})
 
 # The generated QML type registration includes P2PBridge.h by name.
@@ -306,6 +312,12 @@ if(NOT ANDROID AND NOT IOS)
     target_include_directories(favorites_test PRIVATE ${OPENRAVE_SRC_DIRS})
     target_link_libraries(favorites_test PRIVATE Qt6::Core)
     add_test(NAME favorites COMMAND favorites_test)
+
+    qt_add_executable(medialinks_test tests/medialinks_test.cpp)
+    set_target_properties(medialinks_test PROPERTIES MACOSX_BUNDLE FALSE WIN32_EXECUTABLE FALSE)
+    target_include_directories(medialinks_test PRIVATE ${OPENRAVE_SRC_DIRS})
+    target_link_libraries(medialinks_test PRIVATE Qt6::Core)
+    add_test(NAME medialinks COMMAND medialinks_test)
 
     qt_add_executable(cachetrim_test tests/cachetrim_test.cpp)
     set_target_properties(cachetrim_test PROPERTIES MACOSX_BUNDLE FALSE WIN32_EXECUTABLE FALSE)

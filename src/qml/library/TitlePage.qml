@@ -43,6 +43,14 @@ Flickable {
     readonly property bool hasHero: true
     signal open(string mediaType, int tmdbId)
     signal playTrailer(string videoId, string title, var player) // player: the background one to reuse, or null
+    signal playFile(url file) // a linked file on this computer
+    // Files linked to this title (Available): LinkMenu.qml, loaded by name so builds without it don't hold it; else null.
+    readonly property var links: linkLoader.item
+    readonly property int linkedHere: links?.present.length ?? 0 // linked files still on disk
+    Loader {
+        id: linkLoader
+        Component.onCompleted: if (Features.available) setSource("LinkMenu.qml", { page: page })
+    }
     function watchTrailer() { // the Watch trailer button (and DevHooks: OPENRAVE_WATCH_TRAILER)
         if (trailer === "") return
         trailerOpened = true // the background one stops: no two trailers at once
@@ -326,26 +334,76 @@ Flickable {
                     textFormat: Text.PlainText
                     lineHeight: 1.15
                 }
+                // Round icons over one wide button. The button plays the linked file, else the trailer, else links one.
                 RowLayout {
                     Layout.topMargin: 4
-                    spacing: 12
-                    FlatButton {
-                        visible: page.trailer !== ""
-                        accent: true
-                        text: qsTr("Watch trailer")
-                        icon.source: "../../assets/icons/play.svg" // Phosphor "play-fill"
+                    spacing: 14
+                    IconButton { // the trailer, once Play means the film
+                        visible: page.trailer !== "" && page.linkedHere > 0
+                        icon.source: visible ? "../../assets/icons/film-strip.svg" : "" // Phosphor "film-strip"
+                        Accessible.name: qsTr("Watch trailer")
+                        ToolTip.visible: hovered
+                        ToolTip.text: Accessible.name
+                        ToolTip.delay: 500
                         onClicked: page.watchTrailer()
                     }
-                    FlatButton { // star it: kept with what this page shows, for the Favourites page
+                    IconButton { // star it: kept with what this page shows, for the Favourites page
                         id: favoriteButton
                         objectName: "favoriteButton" // DevHooks: OPENRAVE_STEPS click=favoriteButton
                         readonly property bool starred: Favorites.items.length >= 0 && Favorites.has(page.mediaType, String(page.tmdbId))
                         visible: page.details !== null
-                        text: starred ? qsTr("In favourites") : qsTr("Favourite")
                         icon.source: starred ? "../../assets/icons/star-fill.svg" : "../../assets/icons/star.svg" // Phosphor "star"
+                        icon.color: starred ? Theme.accent : Theme.textPrimary
                         Accessible.name: starred ? qsTr("Remove from favourites") : qsTr("Add to favourites")
+                        ToolTip.visible: hovered
+                        ToolTip.text: Accessible.name
+                        ToolTip.delay: 500
                         onClicked: Favorites.toggle(page.mediaType, String(page.tmdbId), page.details)
                     }
+                    IconButton { // files on this computer for it (Available)
+                        id: linkButton
+                        objectName: "linkButton" // DevHooks: click=linkButton
+                        visible: page.links !== null && page.details !== null
+                        checked: (page.links?.files.length ?? 0) > 0
+                        icon.source: visible ? "../../assets/icons/link-simple.svg" : "" // Phosphor "link-simple"
+                        icon.color: checked ? Theme.accent : Theme.textPrimary
+                        Accessible.name: checked ? qsTr("Linked media") : qsTr("Link media")
+                        ToolTip.visible: hovered
+                        ToolTip.text: Accessible.name
+                        ToolTip.delay: 500
+                        onClicked: page.links.openMenu(linkButton)
+                    }
+                }
+                FlatButton {
+                    id: playButton
+                    objectName: "playButton" // DevHooks: click=playButton
+                    readonly property bool lost: page.linkedHere === 0 && (page.links?.files.length ?? 0) > 0 // every file moved or gone
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: 420
+                    accent: true
+                    visible: page.linkedHere > 0 || lost || page.trailer !== "" || (page.links !== null && page.details !== null)
+                    text: page.linkedHere > 0 ? (page.mediaType === "tv" && page.links.next ? qsTr("Play %1").arg(page.links.episodeName(page.links.next)) : qsTr("Play"))
+                        : lost ? qsTr("Find file")
+                        : page.trailer !== "" ? qsTr("Watch trailer")
+                        : qsTr("Link media")
+                    icon.source: page.linkedHere > 0 || (!lost && page.trailer !== "") ? "../../assets/icons/play.svg" // Phosphor "play-fill"
+                               : lost ? "../../assets/icons/folder-open.svg" : "../../assets/icons/link-simple.svg"
+                    onClicked: {
+                        if (page.linkedHere > 0) page.links.play(playButton)
+                        else if (lost) page.links.find()
+                        else if (page.trailer !== "") page.watchTrailer()
+                        else if (page.mediaType === "tv") page.links.openMenu(playButton) // a folder or one episode
+                        else page.links.pickFile(-1, -1)
+                    }
+                }
+                Label { // what the last link did, when it needs saying
+                    Layout.fillWidth: true
+                    visible: text !== ""
+                    text: page.links?.message ?? ""
+                    color: Theme.textSecondary
+                    font.pixelSize: Theme.fontSmall
+                    wrapMode: Text.Wrap
+                    textFormat: Text.PlainText // file names
                 }
                 Label {
                     Layout.fillWidth: true
@@ -636,7 +694,12 @@ Flickable {
                         scale: episodeCardHover.hovered ? 1.05 : 1
                         z: episodeCardHover.hovered ? 1 : 0 // over its neighbours
                         Behavior on scale { NumberAnimation { duration: Theme.duration; easing.type: Theme.easing } }
-                        HoverHandler { id: episodeCardHover }
+                        HoverHandler { id: episodeCardHover; cursorShape: episode.playable ? Qt.PointingHandCursor : Qt.ArrowCursor }
+                        // Its linked file (Available), or null; a linked one plays on a click.
+                        readonly property var file: page.links && page.links.files.length >= 0
+                                                    ? page.links.episodeFile(page.season, modelData.episode_number) : null
+                        readonly property bool playable: !!file && !file.missing
+                        TapHandler { enabled: episode.playable; onTapped: page.links.playFile(episode.file) }
                         Accessible.role: Accessible.StaticText
                         Accessible.name: (episode.modelData.episode_number ?? "") + ". " + (episode.modelData.name ?? "")
 
@@ -700,6 +763,33 @@ Flickable {
                                         font.pixelSize: Theme.fontSmall
                                     }
                                 }
+                            }
+                            Rectangle { // linked: on this computer, or missing from it
+                                visible: !!episode.file
+                                anchors { left: parent.left; top: parent.top; margins: 10 }
+                                width: linkedLabel.implicitWidth + 14
+                                height: linkedLabel.implicitHeight + 6
+                                radius: height / 2
+                                color: episode.playable ? Theme.accent : Theme.control
+                                Label {
+                                    id: linkedLabel
+                                    anchors.centerIn: parent
+                                    text: episode.playable ? qsTr("Linked") : qsTr("Missing")
+                                    color: episode.playable ? Theme.onAccent : Theme.textSecondary
+                                    font.pixelSize: Theme.fontSmall
+                                    font.weight: Font.DemiBold
+                                }
+                            }
+                            IconButton { // link a file to this episode, or change or unlink it
+                                id: episodeLink
+                                visible: page.links !== null && (episodeCardHover.hovered || visualFocus)
+                                anchors { right: parent.right; top: parent.top; margins: 10 }
+                                icon.source: visible ? "../../assets/icons/link-simple.svg" : "" // Phosphor "link-simple"
+                                Accessible.name: episode.file ? qsTr("Linked file") : qsTr("Link a file to this episode")
+                                ToolTip.visible: hovered
+                                ToolTip.text: Accessible.name
+                                ToolTip.delay: 500
+                                onClicked: page.links.openEpisodeMenu(episodeLink, page.season, episode.modelData.episode_number)
                             }
                         }
                     }

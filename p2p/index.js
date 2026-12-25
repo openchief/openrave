@@ -10,8 +10,9 @@
 //              {type:'send', data} | {type:'leave'}
 //              {type:'media', playing, position, rate, file, waiting}   host only: the playback state, sent on every
 //                                                    change and every ~2 s (idea.md §8); file {name, size, video?,
-//                                                    channel?, stream?} where video is a web video's 11-character ID,
-//                                                    channel an IPTV channel's iptv-org ID and stream its index there
+//                                                    channel?, stream?, title?} where video is a web video's 11-character ID,
+//                                                    channel an IPTV channel's iptv-org ID and stream its index there,
+//                                                    title a linked file's {kind, id, season, episode, hash} (TMDB IDs)
 //              {type:'control', action, position, rate, video, channel, stream}  a member asks the host to
 //                                                    play/pause/seek/change speed, to open a web video by its 11-character
 //                                                    ID, or an IPTV channel by its ID and stream index (media 'all' only)
@@ -88,6 +89,15 @@ const HEX64 = /^[0-9a-f]{64}$/
 const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/
 const CHANNEL_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/ // an iptv-org channel ID, e.g. CGTN.cn
 const MAX_STREAM = 999 // a channel's stream index; iptv-org lists a handful at most
+const HASH40 = /^[0-9a-f]{40}$/ // a linked file's hash (MediaLinksData::fileHash)
+const episodeOk = (n) => Number.isInteger(n) && n >= -1 && n <= 9999 // -1: a movie
+// A linked title (MediaLinks.h): TMDB IDs, episode and the file's hash, never a path. A clean copy or null.
+function cleanTitle (t) {
+  if (!t || typeof t !== 'object' || (t.kind !== 'movie' && t.kind !== 'tv')) return null
+  if (!Number.isSafeInteger(t.id) || t.id <= 0 || t.id >= 1e12) return null
+  if (!episodeOk(t.season) || !episodeOk(t.episode) || typeof t.hash !== 'string' || !HASH40.test(t.hash)) return null
+  return { kind: t.kind, id: t.id, season: t.season, episode: t.episode, hash: t.hash }
+}
 const channelOk = (channel, stream) => typeof channel === 'string' && CHANNEL_ID.test(channel) &&
   Number.isSafeInteger(stream) && stream >= 0 && stream <= MAX_STREAM
 const HEX128 = /^[0-9a-f]{128}$/
@@ -533,6 +543,10 @@ function cleanMedia (m) {
     if (!channelOk(file.channel, file.stream)) return null
     f.channel = file.channel
     f.stream = file.stream
+  }
+  // A file linked to a title: all of it right, or the file entry goes.
+  if (f && file.title !== undefined) {
+    if (!(f.title = cleanTitle(file.title))) return null
   }
   const w = Array.isArray(waiting) ? waiting.filter((x) => typeof x === 'string' && HEX64.test(x)).slice(0, roomstate.MAX_MEMBERS) : []
   return { playing, position, rate, file: f, waiting: w }

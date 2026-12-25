@@ -179,6 +179,7 @@ FocusScope {
                       : sync.hostChannel !== "" && !player.loaded ? qsTr("The host is watching %1.").arg(sync.hostFile)
                       : sync.hostVideo !== "" && !player.loaded && !view.webVideo ? qsTr("The host is playing %1, a web video. Turn on Web videos in Settings to watch along.").arg(sync.hostFile)
                       : sync.hostVideo !== "" && !player.loaded ? qsTr("The host is playing %1.").arg(sync.hostFile)
+                      : sync.hostLinked && !player.loaded ? qsTr("The host is playing %1 (%2). You don't have this file linked: open your copy to watch along.").arg(sync.hostFile).arg(view.size(sync.hostFileSize))
                       : sync.hostFile !== "" && !player.loaded ? qsTr("The host is playing %1 (%2). Open your copy to watch along.").arg(sync.hostFile).arg(view.size(sync.hostFileSize))
                       : !openDialog.inRoom ? qsTr("A video from this computer, or a link to a video or stream.")
                       : !view.webVideo ? qsTr("A file or stream link opens just for you: everyone in the room needs their own copy.")

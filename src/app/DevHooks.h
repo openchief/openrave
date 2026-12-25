@@ -43,6 +43,9 @@
 #ifdef OPENRAVE_IPTV
 #include "IptvClient.h"
 #endif
+#ifdef OPENRAVE_AVAILABLE
+#include "MediaLinks.h"
+#endif
 #ifdef OPENRAVE_ROOMS
 #include "P2PBridge.h"
 #endif
@@ -122,12 +125,13 @@ inline void act(QObject *root, const QString &what, const Reply &reply)
         {QStringLiteral("trailer"), BuildFeatures::Movies}, {QStringLiteral("channel"), BuildFeatures::Iptv},
         {QStringLiteral("channels"), BuildFeatures::Iptv}, {QStringLiteral("country"), BuildFeatures::Iptv},
         {QStringLiteral("showall"), BuildFeatures::Iptv}, {QStringLiteral("room"), BuildFeatures::Rooms},
-        {QStringLiteral("peers"), BuildFeatures::Rooms}};
+        {QStringLiteral("peers"), BuildFeatures::Rooms}, {QStringLiteral("link"), BuildFeatures::Movies && BuildFeatures::Available},
+        {QStringLiteral("links"), BuildFeatures::Available}};
     if (!inBuild.value(name, true))
         return reply(false, QStringLiteral("%1: not in this build").arg(name));
 
     // Settings are the user's: while they're open, nothing that types, clicks or changes things (switches included).
-    static const QStringList readOnly{QStringLiteral("state"), QStringLiteral("tracks"), QStringLiteral("favorites"),
+    static const QStringList readOnly{QStringLiteral("state"), QStringLiteral("tracks"), QStringLiteral("favorites"), QStringLiteral("links"),
                                       QStringLiteral("channels"), QStringLiteral("peers"), QStringLiteral("shot"), QStringLiteral("live"),
                                       QStringLiteral("quit")};
     if (root->property("showSettings").toBool() && !readOnly.contains(name))
@@ -393,6 +397,33 @@ inline void act(QObject *root, const QString &what, const Reply &reply)
             info = page->property("details").toMap();
         favorites->toggle(kind, id, info);
         reply(true, QStringLiteral("favorite %1/%2 %3").arg(kind, id, favorites->has(kind, id) ? QStringLiteral("added") : QStringLiteral("removed")));
+#ifdef OPENRAVE_AVAILABLE
+    } else if (name == QLatin1String("link") || name == QLatin1String("links")) {
+        auto *links = qmlEngine(root) ? qmlEngine(root)->singletonInstance<MediaLinks *>("OpenRave", "MediaLinks") : nullptr;
+        if (!links)
+            return reply(false, QStringLiteral("%1: not in this build").arg(name));
+        if (name == QLatin1String("links")) // linked titles, newest first
+            return reply(true, QString::fromUtf8(QJsonDocument(QJsonArray::fromVariantList(links->titles())).toJson(QJsonDocument::Compact)));
+        // link=<path>: a file (a series' episode read from its name) or a series' folder, to the open title page, as
+        // its link button does
+        QObject *page = nullptr; // the one showing: pages under it stay in the stack
+        for (QObject *p : root->findChildren<QObject *>(QStringLiteral("titlePage")))
+            if (p->property("visible").toBool())
+                page = p;
+        if (!page || page->property("details").isNull())
+            return reply(false, QStringLiteral("link: open a title page first"));
+        const QString kind = page->property("mediaType").toString();
+        const int id = page->property("tmdbId").toInt();
+        const QVariantMap info = page->property("details").toMap();
+        if (QFileInfo(arg).isDir()) {
+            if (kind != QLatin1String("tv"))
+                return reply(false, QStringLiteral("link: a folder is for a series"));
+            const QVariantMap r = links->linkFolder(id, QUrl::fromLocalFile(arg), info);
+            return reply(true, QStringLiteral("link %1 linked, %2 unmatched").arg(r.value("linked").toInt()).arg(r.value("unmatched").toInt()));
+        }
+        const QString error = links->link(kind, id, QUrl::fromLocalFile(arg), info);
+        reply(error.isEmpty(), error.isEmpty() ? QStringLiteral("link %1/%2").arg(kind).arg(id) : QStringLiteral("link: ") + error);
+#endif
     } else if (name == QLatin1String("favorites")) { // what's starred, newest first
         auto *favorites = qmlEngine(root) ? qmlEngine(root)->singletonInstance<Favorites *>("OpenRave", "Favorites") : nullptr;
         if (!favorites)

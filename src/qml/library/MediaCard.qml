@@ -3,7 +3,8 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import OpenRave
 
-// A title as a wide backdrop card: the picture, its name on a fade, and a corner badge for new or upcoming titles.
+// A title as a wide backdrop card: the picture, its name on a fade, and a corner badge for new or upcoming titles
+// (or, in Available, ones whose files are missing).
 AbstractButton {
     id: card
     required property var item // a TMDB result
@@ -11,6 +12,7 @@ AbstractButton {
     readonly property string name: item.title ?? item.name ?? ""
     readonly property string date: item.release_date ?? item.first_air_date ?? ""
     readonly property string badge: {
+        if (item.missing) return qsTr("MISSING") // Available: its linked files were moved or deleted
         if (date === "") return ""
         const days = (new Date(date) - new Date()) / 86400000
         return days > 0 ? qsTr("COMING SOON") : days > -30 ? qsTr("NEW") : ""

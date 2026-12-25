@@ -5,7 +5,7 @@
 #include <QtQml/qqmlregistration.h>
 
 // Favourites (the header's star, build feature "library"): movies, series and IPTV channels you starred, newest first,
-// kept in <home>/favorites.json (FavoritesData.h).
+// kept in <home>/library.db (LibraryDb.h), each as FavoritesData.h writes it.
 class Favorites : public QObject
 {
     Q_OBJECT
@@ -27,7 +27,5 @@ signals:
     void changed();
 
 private:
-    void save() const;
-
     QVariantList m_items;
 };

@@ -357,6 +357,7 @@ void MpvPlayer::load(const QUrl &file)
     const QFileInfo info(path);
     m_pendingName = info.fileName();
     m_pendingSize = info.size();
+    m_pendingPath = path;
     m_pendingVideoId.clear();
     setLive(false);
     setOpening(true); // until its first frame
@@ -528,6 +529,7 @@ void MpvPlayer::loadChannelStream(const QString &url, const QString &referrer, c
     m_pendingChannel.clear();
     m_pendingName = title;
     m_pendingSize = 0;
+    m_pendingPath.clear();
     if (!m_streams.isEmpty()) {
         m_streams.clear();
         m_quality = 0;
@@ -621,6 +623,7 @@ void MpvPlayer::openLookup(const QJsonObject &out, bool builtIn)
     m_fromCache = builtIn && out.value(QLatin1String("cached")).toBool(); // the retry below asks the resolver again
     m_pendingName = out.value(QLatin1String("title")).toString();
     m_pendingSize = 0;
+    m_pendingPath.clear();
     m_position = 0;
     emit positionChanged();
     setPaused(true);
@@ -1169,6 +1172,7 @@ void MpvPlayer::onEvents()
             m_loaded = true;
             m_fileName = m_pendingName;
             m_fileSize = m_pendingSize;
+            m_filePath = m_pendingPath;
             m_videoId = m_pendingVideoId;
             m_channelId = m_pendingChannel;
             m_channelStream = m_pendingStream;
@@ -1203,6 +1207,7 @@ void MpvPlayer::onEvents()
                 // Nor its name or IDs (they'd say a channel is open that isn't: SyncController compares them); the
                 // next file sets its own when it loads, which mpv always reports after this.
                 m_fileName.clear();
+                m_filePath.clear();
                 m_videoId.clear();
                 m_channelId.clear();
                 emit loadedChanged();

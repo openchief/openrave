@@ -96,6 +96,7 @@ QtObject {
             sidePadding: pages.library.sidePadding
             onOpen: (type, id) => pages.library.openTitle(type, id)
             onPlayTrailer: (videoId, title, player) => pages.library.playTrailer(videoId, title, player)
+            onPlayFile: (file) => pages.library.playFile(file)
             backgroundTrailers: pages.library.backgroundTrailers
             mainBusy: pages.library.mainBusy
             webVideo: pages.library.webVideo

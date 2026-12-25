@@ -27,6 +27,7 @@ class PlayerControl : public QObject
     Q_PROPERTY(qint64 hostFileSize READ hostFileSize NOTIFY changed)
     Q_PROPERTY(QString hostVideo READ hostVideo NOTIFY changed) // the web video the host plays, as a member: its ID
     Q_PROPERTY(QString hostChannel READ hostChannel NOTIFY changed) // the IPTV channel the host plays, as a member: its ID
+    Q_PROPERTY(bool hostLinked READ hostLinked NOTIFY changed) // the host's file is linked to a title (MediaLinks), as a member
     // Settings: web videos at all. Off, a web video link isn't looked up (an extension may still play it).
     Q_PROPERTY(bool webVideo READ webVideo WRITE setWebVideo NOTIFY changed)
 
@@ -46,6 +47,7 @@ public:
     virtual qint64 hostFileSize() const { return 0; }
     virtual QString hostVideo() const { return {}; }
     virtual QString hostChannel() const { return {}; }
+    virtual bool hostLinked() const { return false; }
     bool webVideo() const { return m_webVideo; }
     virtual void setWebVideo(bool on);
 

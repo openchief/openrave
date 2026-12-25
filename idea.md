@@ -408,8 +408,12 @@ files, and keep a watchlist and room requests. It shows what exists and what you
 - **Movies / Series:** the same layout: a hero of the most popular, then rows (in cinemas, coming soon, top rated, and
   one per genre; Series also has Anime).
 - **Title page:** backdrop, poster, year, runtime, genres, rating, overview, cast (people photos), and for series the
-  seasons and episodes. Actions: **Play** (if you have it), **Link file**, **Add to watchlist**, **Request** (in a room).
-- **Available:** every title you've linked to a file that's still on disk (missing files show as Missing).
+  seasons and episodes. Actions: round icons (the trailer once a file is linked, ☆ Favourite, 🔗 Link media) over one
+  wide button: **Play** (a linked file; a series' last played episode; a movie with several copies asks which), else
+  **Watch trailer**, else **Link media**; **Find file** when every linked file is gone. Episode cards each have a link
+  button, and a linked one plays on a click. Later: **Add to watchlist**, **Request** (in a room).
+- **Available:** every title you've linked to a file (missing files show as Missing): the hero, then rows of Movies
+  and Series; then the player's recordings.
 - **Requests:** your **watchlist** (on this machine only) and the room's **requests** (see below).
 - **Player:** playing a title opens the full player. Browsing while it plays shrinks it to a small floating window inside
   the app; one click goes back. Closing that window keeps playback going, and a **theatre** button at the top right
@@ -446,33 +450,34 @@ Everything lives under `~/.openrave/metadata/`, readable only by the user:
 - Room requests live with the room (in memory, like chat), signed by nobody: a request is just a suggestion.
 
 ### Storage
-SQLite through Qt SQL (`QSQLITE` ships with Qt, so no new dependency), at `~/.openrave/library.db`.
-
 Everything OpenRave saves lives in one folder, **`~/.openrave`** (override with `OPENRAVE_HOME`), created readable only by the user: `config.ini` (settings, e.g. username) and `library.db`. Paths come from `src/app/AppHome.h`.
+
+SQLite through Qt SQL (`QSQLITE` ships with Qt, so no new dependency), at `~/.openrave/library.db` (`LibraryDb.h`),
+with the `library` feature. Favourites live there too (`favorites`: kind, id, added, the shown fields as JSON); an
+older `favorites.json` is read in once (`PRAGMA user_version` 1). Linking (`MediaLinks.h`, feature `available`) adds:
 
 ```sql
 CREATE TABLE titles (
-  tmdb_id     INTEGER NOT NULL,
-  media_type  TEXT    NOT NULL CHECK (media_type IN ('movie', 'tv')),
-  name        TEXT    NOT NULL,
-  year        INTEGER,
-  poster_path TEXT,                    -- TMDB path; image cached locally
-  metadata    TEXT    NOT NULL,        -- raw TMDB JSON
-  fetched_at  INTEGER NOT NULL,
-  PRIMARY KEY (tmdb_id, media_type)    -- TMDB movie and TV ids overlap
+  media_type   TEXT    NOT NULL CHECK (media_type IN ('movie', 'tv')),
+  tmdb_id      INTEGER NOT NULL,        -- TMDB movie and TV ids overlap
+  info         TEXT    NOT NULL,        -- what the title page showed (FavoritesData::entry), as JSON
+  added        INTEGER NOT NULL,
+  last_season  INTEGER,                 -- a series' episode last played, for Play
+  last_episode INTEGER,
+  PRIMARY KEY (media_type, tmdb_id)
 );
 
 CREATE TABLE files (
   id          INTEGER PRIMARY KEY,
-  tmdb_id     INTEGER NOT NULL,
   media_type  TEXT    NOT NULL,
+  tmdb_id     INTEGER NOT NULL,
   season      INTEGER,                 -- NULL for movies
   episode     INTEGER,                 -- NULL for movies
-  path        TEXT    NOT NULL UNIQUE,
+  path        TEXT    NOT NULL UNIQUE, -- canonical; a file linked again moves to the new title
   size        INTEGER NOT NULL,
-  hash        TEXT    NOT NULL,        -- size + first/last 64 KB (OpenSubtitles-style)
-  added_at    INTEGER NOT NULL,
-  FOREIGN KEY (tmdb_id, media_type) REFERENCES titles (tmdb_id, media_type) ON DELETE CASCADE
+  hash        TEXT    NOT NULL,        -- SHA-1 of the size and the first and last 64 KB (MediaLinksData::fileHash)
+  added       INTEGER NOT NULL,
+  FOREIGN KEY (media_type, tmdb_id) REFERENCES titles ON DELETE CASCADE
 );
 ```
 
@@ -480,10 +485,13 @@ CREATE TABLE files (
 - The hash is cheap (two 64 KB reads), so mapping a 20 GB file is instant.
 
 ### In a room
-- Host picks a title → sends `title` (§8): `tmdbId`, `mediaType`, `season`, `episode`, `name`, `year`, `size`, `hash`.
+- The host plays a linked file → its playback state's `file` entry carries `title`: `{kind, id, season, episode, hash}`
+  (TMDB IDs; season and episode -1 for a movie) beside the file's `name` and `size`. Never a path. Both the sidecar
+  (`cleanTitle`) and `P2PBridge` check every field.
 - Each guest checks their **own** library for the same `tmdbId` (and episode) **with the same `size` + `hash`**:
   - **Match:** play the local copy. No download, no relay.
-  - **No match:** fall back to the torrent (§7) or Hyperdrive relay.
+  - **No match:** the open dialog says the host's file isn't linked here; open your copy by hand. Later: fall back to
+    the torrent (§7) or Hyperdrive relay.
 - Same title is not enough: different cuts or encodes of one movie differ in length, and sync would drift scene by scene. The hash proves it's the same file.
 - Guests without a TMDB key still see `name` and `year` from the message.
 
@@ -663,7 +671,7 @@ openrave/
 │  ├─ P2PBridge.{h,cpp}         # interface + SidecarBridge / EmbeddedBridge
 │  ├─ SyncController.{h,cpp}    # offset, drift, ready, buffering, download-edge
 │  ├─ TmdbClient.{h,cpp}        # TMDB search/details, poster cache
-│  ├─ LibraryDb.{h,cpp}         # SQLite: titles, file mappings, Available list
+│  ├─ LibraryDb.{h,cpp}         # SQLite: favourites; MediaLinks: titles, file mappings, Available list
 │  └─ qml/                      # UI
 ├─ p2p/                         # Bare P2P core (JS)
 │  ├─ index.js                  # bridge protocol (JSON lines), room join + auth, invite flow

@@ -17,6 +17,9 @@
 #   channel (~40 s):        IPTV (needs -DOPENRAVE_LIBRARY=ON -DOPENRAVE_IPTV=ON), media 'all': the guest picks a
 #                          channel and later its other stream; the host opens each and the guest follows, also pause.
 #                          The channel is made up, its two streams served locally: iptv-org is never asked
+#   linked (~1 min):        a film linked to a movie (needs -DOPENRAVE_LIBRARY=ON -DOPENRAVE_AVAILABLE=ON): the host
+#                          opens it; the guest opens nothing, but has its own copy linked to the same movie, and must
+#                          open that and follow: play, pause, seek, play
 set -eu
 MODE=${1:-host}
 BUILD=${2:-build-dev}
@@ -34,7 +37,8 @@ free) MEDIA=free; HOST="3:play,35:pause,55:quit"; GUEST="8:play,12:seek=100,20:s
 video) MEDIA=host; HOST="3:play,25:pause,30:seek=100,35:play,45:quality=360,60:quit"; GUEST="" ;;
 request) MEDIA=all; HOST="8:play,25:pause,30:seek=100,35:play,50:quit"; GUEST="1:video=${VIDEO:-d9MyW72ELq0}" ;;
 channel) MEDIA=all; HOST="8:play,20:pause,25:play,40:quit"; GUEST="1:channel=Test.zz#1,14:channel=Test.zz#0" ;;
-*) echo "usage: $0 [host|free|video|request|channel] [build-dir]"; exit 2 ;;
+linked) MEDIA=host; HOST="3:play,25:pause,30:seek=100,35:play,50:quit"; GUEST="" ;;
+*) echo "usage: $0 [host|free|video|request|channel|linked] [build-dir]"; exit 2 ;;
 esac
 
 ffmpeg -loglevel error -f lavfi -i testsrc2=size=1280x720:rate=30 -f lavfi -i sine=frequency=440 -t 240 \
@@ -73,6 +77,31 @@ if [ "$MODE" = video ] || [ "$MODE" = request ] || [ "$MODE" = channel ]; then
     GUEST_OPEN="OPENRAVE_UNUSED=" # the guest opens nothing (in request mode it asks for the video)
 else
     HOST_OPEN="OPENRAVE_OPEN=$DIR/film.mp4"; GUEST_OPEN=$HOST_OPEN
+fi
+if [ "$MODE" = linked ]; then # each side's own copy, linked to the same movie in its library.db, as the link button does
+    mkdir -p "$DIR/h" "$DIR/g"
+    cp "$DIR/film.mp4" "$DIR/g/my-copy.mp4"
+    python3 - "$DIR/h" "$DIR/film.mp4" "$DIR/g" "$DIR/g/my-copy.mp4" <<'PY'
+import hashlib, json, os, sqlite3, sys
+def file_hash(path): # MediaLinksData::fileHash: SHA-1 of the size, the first and the last 64 KB
+    n = os.path.getsize(path); h = hashlib.sha1(str(n).encode())
+    with open(path, 'rb') as f:
+        h.update(f.read(65536))
+        if n > 65536: f.seek(max(65536, n - 65536)); h.update(f.read(65536))
+    return h.hexdigest(), n
+for home, film in zip(sys.argv[1::2], sys.argv[2::2]):
+    db = sqlite3.connect(os.path.join(home, 'library.db'))
+    db.execute("CREATE TABLE titles (media_type TEXT NOT NULL, tmdb_id INTEGER NOT NULL, info TEXT NOT NULL, added INTEGER NOT NULL,"
+               " last_season INTEGER, last_episode INTEGER, PRIMARY KEY (media_type, tmdb_id))")
+    db.execute("CREATE TABLE files (id INTEGER PRIMARY KEY, media_type TEXT NOT NULL, tmdb_id INTEGER NOT NULL, season INTEGER,"
+               " episode INTEGER, path TEXT NOT NULL UNIQUE, size INTEGER NOT NULL, hash TEXT NOT NULL, added INTEGER NOT NULL)")
+    db.execute("INSERT INTO titles VALUES ('movie', 949, ?, 1, NULL, NULL)", (json.dumps({"kind": "movie", "id": "949", "title": "Test"}),))
+    digest, size = file_hash(film)
+    db.execute("INSERT INTO files (media_type, tmdb_id, path, size, hash, added) VALUES ('movie', 949, ?, ?, ?, 1)",
+               (os.path.realpath(film), size, digest))
+    db.commit()
+PY
+    GUEST_OPEN="OPENRAVE_UNUSED=" # the guest opens nothing: its copy opens when the host's state arrives
 fi
 
 # Web videos are off until turned on in Settings: on for both, as a user who wants them would have it.
@@ -147,6 +176,9 @@ phases = {
              ('playing after seek', H[3] + 6, H[4], 150), ('after the host changed quality', H[4] + 4, H[5], 150)],
     # Same phases; the guest's request at 1 s goes to the host and comes back as the room's video before "play" at 8 s.
     # A paused stream resumes ~0.6 s late on the guest, played away at 5% faster: measured from 13 s on.
+    # The guest finds its copy and opens it once the host's state arrives (~3 s); the room holds play meanwhile.
+    'linked': lambda: [('playing', 8, H[1], 150), ('paused', H[1] + 3, H[2] - 0.5, 50), ('paused after seek', H[2] + 3, H[3] - 0.5, 50),
+             ('playing after seek', H[3] + 6, H[4], 150)],
     'request': lambda: [('playing', 13, H[1], 150), ('paused', H[1] + 3, H[2] - 0.5, 50), ('paused after seek', H[2] + 3, H[3] - 0.5, 50),
              ('playing after seek', H[3] + 6, H[4], 150)],
     'free': lambda: [('guest on its own', G[1] + 2, G[2], -5000), ('synced to host', G[2] + 6, H[1], 150),

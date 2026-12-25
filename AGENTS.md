@@ -83,7 +83,7 @@ Check every change the way a user would see it, not just that it compiles:
 - `make test` builds a dev build with every feature and hooks, and runs `ctest`: the C++ unit tests, extension
   manifests, the feature menu and the build checks.
 - `cd p2p && npx bare test.js --offline` for the P2P core; `cd resolver && npm test` for the resolver.
-- `sh tests/watch_party.sh host|free|video|request|channel build/test` runs two app copies in one room and checks
+- `sh tests/watch_party.sh host|free|video|request|channel|linked build/test` runs two app copies in one room and checks
   that they stay in step.
 - Drive the running app with the `openrave:hooks` skill (`skills/hooks/SKILL.md`): open things, press keys, click,
   read `state`, take screenshots and look at them. Wait on `state` rather than fixed sleeps.

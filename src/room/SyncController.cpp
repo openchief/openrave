@@ -2,7 +2,13 @@
 #include "Features.h"
 #include "Drift.h"
 
+#ifdef OPENRAVE_AVAILABLE
+#include "MediaLinks.h"
+#endif
+
 #include <QDateTime>
+#include <QFileInfo>
+#include <QJsonDocument>
 #include <cmath>
 #include <QJsonArray>
 
@@ -240,6 +246,12 @@ void SyncController::broadcast(bool force)
         file.insert("channel", m_player->channelId());
         file.insert("stream", m_player->channelStream());
     }
+#ifdef OPENRAVE_AVAILABLE
+    // A file linked to a title: which title and episode, and the hash that proves the copy (idea.md §7b), never its
+    // path. Members with the same file linked open theirs (followHostMedia).
+    if (const QVariantMap link = MediaLinks::linkOf(m_player->filePath()); !link.isEmpty())
+        file.insert("title", QJsonObject::fromVariantMap(link));
+#endif
     QJsonObject state{
         {"playing", m_wantPlay && loaded && waiting.isEmpty()},
         {"rate", m_rate},
@@ -311,6 +323,7 @@ void SyncController::onRoomChanged()
         m_remote = {};
         m_hostVideoSeen.clear();
         m_hostChannelSeen.clear();
+        m_hostTitleSeen.clear();
         m_ready.clear();
         m_sentReady.clear(); // the next sidecar starts with "none"
     }
@@ -346,6 +359,8 @@ void SyncController::onMedia(const QJsonObject &state)
         m_hostVideoSeen.clear();
     if (hostChannel().isEmpty())
         m_hostChannelSeen.clear();
+    if (!hostLinked())
+        m_hostTitleSeen.clear();
     // At most one open per OpenGapMs: a host flipping videos or channels fast would make every member start a lookup
     // or a stream each time. The latest wins once the gap is over.
     if (const qint64 wait = m_lastHostOpen + OpenGapMs - now(); wait > 0)
@@ -381,6 +396,22 @@ void SyncController::followHostMedia()
             }
         }
     }
+#ifdef OPENRAVE_AVAILABLE
+    // A linked title: our own copy of it, if we've linked the very same file (title, episode, size and hash).
+    if (const QJsonObject title = m_remote.value("file").toObject().value("title").toObject(); m_player && !title.isEmpty()) {
+        const QString key = QString::fromUtf8(QJsonDocument(title).toJson(QJsonDocument::Compact));
+        if (key != m_hostTitleSeen) {
+            m_hostTitleSeen = key;
+            const QString path = MediaLinks::match(title.value("kind").toString(), title.value("id").toInteger(),
+                                                   title.value("season").toInt(-1), title.value("episode").toInt(-1),
+                                                   hostFileSize(), title.value("hash").toString());
+            if (!path.isEmpty() && path != QFileInfo(m_player->filePath()).canonicalFilePath()) {
+                m_lastHostOpen = now();
+                m_player->load(QUrl::fromLocalFile(path));
+            }
+        }
+    }
+#endif
 }
 
 void SyncController::openChannel(const QString &channelId, int stream)

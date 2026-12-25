@@ -37,6 +37,7 @@ public:
     qint64 hostFileSize() const override { return m_remote.value("file").toObject().value("size").toInteger(); }
     QString hostVideo() const override { return m_remote.value("file").toObject().value("video").toString(); }
     QString hostChannel() const override { return m_remote.value("file").toObject().value("channel").toString(); }
+    bool hostLinked() const override { return m_remote.value("file").toObject().contains("title"); }
     void setWebVideo(bool on) override; // off: the host's web video isn't opened for us, nor a member's request for the room
     bool canSyncToHost() const override;
 
@@ -82,6 +83,7 @@ private:
     QJsonObject m_remote; // member: the host's last state
     QString m_hostVideoSeen; // member: the host's web video we last followed; a new one is opened for us (onMedia)
     QString m_hostChannelSeen; // the same for IPTV channels: "<id>#<stream>"
+    QString m_hostTitleSeen; // the same for a linked title: its "title" entry, as JSON
     QHash<QString, QString> m_ready; // member id -> "none" / "ready" / "buffering"
     QString m_sentReady;
     qint64 m_settleUntil = 0; // member: after a seek, give the player a moment before judging drift again

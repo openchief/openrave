@@ -369,6 +369,23 @@ void P2PBridge::handle(const QJsonObject &msg)
         QJsonObject state = msg;
         if (QJsonObject file = state.value("file").toObject(); !file.isEmpty()) {
             file.insert("name", PeerName::clean(file.value("name").toString(), MaxFileNameLength));
+            // A linked title (MediaLinks.h): TMDB IDs, episode and hash only, each checked (the sidecar did too).
+            if (file.contains("title")) {
+                static const QRegularExpression hash(QStringLiteral("^[0-9a-f]{40}$"));
+                const QJsonObject t = file.value("title").toObject();
+                const qint64 id = t.value("id").toInteger();
+                const auto number = [&t](const char *key) {
+                    return t.value(key).isDouble() && t.value(key).toInt(-2) >= -1 && t.value(key).toInt(-2) <= 9999;
+                };
+                const bool ok = (t.value("kind") == QLatin1String("movie") || t.value("kind") == QLatin1String("tv"))
+                                && id > 0 && id < 1000000000000 && number("season") && number("episode")
+                                && hash.match(t.value("hash").toString()).hasMatch();
+                if (ok)
+                    file.insert("title", QJsonObject{{"kind", t.value("kind")}, {"id", id}, {"season", t.value("season")},
+                                                     {"episode", t.value("episode")}, {"hash", t.value("hash")}});
+                else
+                    file.remove("title");
+            }
             state.insert("file", file);
         }
         emit mediaReceived(state);
