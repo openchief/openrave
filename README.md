@@ -30,11 +30,11 @@ What you leave out isn't in the app at all.
   picture and sound in one file, from where it plays to where you stop. A stream is recorded out of what the player
   has already downloaded, so nothing is fetched twice. A recording that caught nothing isn't kept. A recording starts
   at the first keyframe after you press record (usually within a second or two), so its picture is whole from the
-  start. Opening something else ends the recording. While it records, a REC badge with the time shows above the
-  controls (in the corner when they hide); clicking it stops. Recording what you don't have the right to copy is on
-  you. With `available`, recordings show up in **Available** (the warehouse icon), laid out like Favourites: a hero of
-  the latest, then rows of Live TV, Stream links and Files, each with its picture, date, length and size. Click one to
-  play it; hover for Show in folder and Delete.
+  start. Opening something else, or another quality, ends the recording. While it records, a REC badge with the time
+  shows above the controls (in the corner when they hide); clicking it stops. Recording what you don't have the right
+  to copy is on you. With `available`, recordings show up in **Available** (the warehouse icon), laid out like
+  Favourites: a hero of the latest, then rows of Live TV, Stream links and Files, each with its picture, date, length
+  and size. Click one to play it; hover for Show in folder and Delete.
 - Keys: <kbd>Space</kbd> play/pause, <kbd>←</kbd>/<kbd>→</kbd> 10 s, <kbd>↑</kbd>/<kbd>↓</kbd> volume,
   <kbd>M</kbd> mute, <kbd>R</kbd> record, <kbd>F</kbd> or double-click full screen.
 

@@ -662,6 +662,7 @@ void MpvPlayer::setQuality(int height)
     for (const Stream &s : std::as_const(m_streams)) {
         if (s.height != height)
             continue;
+        stopRecording(); // a dump belongs to the stream it's cut from: saved as it is before the other quality opens
         m_quality = height;
         emit qualitiesChanged();
         m_switching = true;
