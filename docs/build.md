@@ -5,7 +5,7 @@ machine you'll use it on, with the parts you want: the player is always in, and 
 and extensions are [build features](#build-features) you choose.
 
 - [General](#general): what every system needs, and the steps they share
-- [With Docker](#with-docker): a Linux AppImage or a Windows build, with nothing to install but Docker
+- [With Docker](#with-docker): a Linux AppImage or Flatpak, or a Windows build, with nothing to install but Docker
 - [Linux](#linux)
 - [macOS](#macos)
 - [Windows](#windows)
@@ -182,7 +182,8 @@ this.
 ## With Docker
 
 Docker builds the Linux and Windows apps in a container, with every tool and library they need inside, so nothing
-else goes on your machine, on any system Docker runs on. A Mac app can't be built this way (Apple's tools run only on
+else goes on your machine, on any system Docker runs on. Leave out `FEATURES` and each `make docker-...` shows the same
+feature menu as `make build`, before anything starts building. A Mac app can't be built this way (Apple's tools run only on
 macOS): see [macOS](#macos).
 
 **Linux** leaves an AppImage in `dist/`: one file with Qt, libmpv, FFmpeg and the Bare packages inside, that runs
@@ -197,6 +198,19 @@ It's built for the machine's own architecture (x86_64 or aarch64); on an Apple S
 x86_64 PCs, slowly (emulated). The AppImage runs on Linux with glibc 2.41 or newer (Debian 13, Ubuntu 25.04,
 Fedora 42 and later) and needs what every desktop has: X11 or Wayland, OpenGL, fonts and sound. The first build
 downloads about 1 GB; later ones reuse it. The container files are in `packaging/linux/`.
+
+**Flatpak** leaves a `.flatpak` bundle in `dist/`, small because Qt comes from KDE's Flatpak runtime, which Flatpak
+fetches from Flathub when you install it. It runs sandboxed, with your home folder, the network and sound, and keeps
+its own `~/.openrave` (in `~/.var/app/io.github.openchief.OpenRave/`).
+
+```sh
+make docker-flatpak FEATURES="rooms web-video library movies iptv"
+flatpak install --user dist/openrave-*.flatpak && flatpak run io.github.openchief.OpenRave
+```
+
+Flatpak builds in a sandbox of its own, so this container runs with `--privileged`. It builds libmpv and what it needs
+beyond the runtime (libass, libplacebo) the first time, and keeps them in the Docker volume `openrave-flatpak-cache`
+(`docker volume rm openrave-flatpak-cache` frees the space). The manifest is `packaging/linux/openrave.flatpak.yml`.
 
 **Windows** leaves a zip in `dist/`: unzip it anywhere and run `OpenRave\openrave.exe` (Windows 10 or 11, x86_64).
 

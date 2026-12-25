@@ -1,0 +1,58 @@
+# OpenRave's Flatpak, built by `make docker-flatpak` (packaging/linux/flatpak-build.sh), which fills in @FEATURES@.
+# Qt comes from KDE's runtime; libmpv and what it needs beyond the runtime (libass, libplacebo) are built here.
+id: io.github.openchief.OpenRave
+runtime: org.kde.Platform
+runtime-version: '6.11' # 6.12 on Flathub has no Qt in it yet (Dec 2026)
+sdk: org.kde.Sdk
+command: openrave
+rename-desktop-file: openrave.desktop
+rename-icon: openrave
+finish-args:
+  - --share=ipc
+  - --share=network # rooms, TMDB, web videos, and finding TVs on the home network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  - --device=dri
+  - --filesystem=home # a player opens, links and records files anywhere in your home folder
+  - --persist=.openrave # its own ~/.openrave, kept in the sandbox's home
+cleanup:
+  - /include
+  - /lib/pkgconfig
+  - /share/man
+  - '*.a'
+modules:
+  - name: libass
+    config-opts: [--disable-static]
+    sources:
+      - type: archive
+        url: https://github.com/libass/libass/releases/download/0.17.4/libass-0.17.4.tar.xz
+        sha256: 78f1179b838d025e9c26e8fef33f8092f65611444ffa1bfc0cfac6a33511a05a
+
+  - name: libplacebo
+    buildsystem: meson
+    config-opts: [-Dvulkan=disabled, -Ddemos=false, -Dtests=false]
+    sources:
+      - type: git
+        url: https://code.videolan.org/videolan/libplacebo.git
+        tag: v7.387.0
+        commit: 275f7dea27924cdd34ab2e6c20e448b6bc4fab65
+
+  - name: mpv
+    buildsystem: meson
+    config-opts: [-Dlibmpv=true, -Dcplayer=false, -Dlua=disabled, -Djavascript=disabled, -Dmanpage-build=disabled]
+    sources:
+      - type: archive
+        url: https://github.com/mpv-player/mpv/archive/refs/tags/v0.42.0.tar.gz
+        sha256: bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd
+
+  - name: openrave
+    buildsystem: cmake-ninja
+    config-opts: [-DCMAKE_BUILD_TYPE=Release, -DOPENRAVE_BUNDLE_QT=OFF, @FEATURES@]
+    post-install:
+      - install -Dm644 packaging/linux/openrave.desktop /app/share/applications/openrave.desktop
+      - install -Dm644 src/assets/app-icon/app-icon.svg /app/share/icons/hicolor/scalable/apps/openrave.svg
+    sources:
+      - type: dir
+        path: ../..
+        skip: [.git, build, dist, dist-css, handover]

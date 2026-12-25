@@ -296,7 +296,8 @@ if(NOT ANDROID AND (OPENRAVE_ROOMS OR OPENRAVE_WEB_VIDEO OR OPENRAVE_EXTENSIONS)
 endif()
 
 # Cross builds deploy Qt themselves: its tool for Windows (windeployqt) runs only on Windows (packaging/windows/).
-if(NOT ANDROID AND NOT APPLE AND NOT CMAKE_CROSSCOMPILING)
+option(OPENRAVE_BUNDLE_QT "Copy Qt into the install (off where the system provides it, as in the Flatpak)" ON)
+if(NOT ANDROID AND NOT APPLE AND NOT CMAKE_CROSSCOMPILING AND OPENRAVE_BUNDLE_QT)
     qt_generate_deploy_qml_app_script(
         TARGET openrave
         OUTPUT_SCRIPT deploy_script

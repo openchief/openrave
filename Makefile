@@ -63,17 +63,20 @@ TEST_FEATURES := $(if $(filter undefined,$(origin FEATURES)),$(KNOWN_FEATURES),$
 help:
 	@sed -n '3,7p' Makefile | sed 's/^# *//'
 
-# No FEATURES given: ask, then build again with the answer. FEATURES given (even empty) or no terminal: build.
-build:
-ifeq ($(origin FEATURES),undefined)
-	@if [ -t 0 ] && [ -t 1 ] && command -v python3 >/dev/null; then \
+# No FEATURES given: ask with the menu, then run make $(1) again with the answer (before any building starts, Docker
+# included). FEATURES given (even empty) or no terminal: build with that.
+ask_features = if [ -t 0 ] && [ -t 1 ] && command -v python3 >/dev/null; then \
 		choice=$$(mktemp) && trap 'rm -f "$$choice"' EXIT && \
 		python3 scripts/choose_features.py "$$choice" $(KNOWN_FEATURES) && \
-		$(MAKE) --no-print-directory build FEATURES="$$(cat "$$choice")"; \
+		$(MAKE) --no-print-directory $(1) FEATURES="$$(cat "$$choice")"; \
 	else \
-		echo "make build: no terminal or python3 to ask, so building with no features (set FEATURES=... to choose)"; \
-		$(MAKE) --no-print-directory build FEATURES=; \
+		echo "make $(1): no terminal or python3 to ask, so building with no features (set FEATURES=... to choose)"; \
+		$(MAKE) --no-print-directory $(1) FEATURES=; \
 	fi
+
+build:
+ifeq ($(origin FEATURES),undefined)
+	+@$(call ask_features,build)
 else
 	@test -n "$(OS)" || { echo "make build: don't know how to package for $(UNAME)"; exit 1; }
 	@$(call setup,$(FEATURES))
@@ -115,14 +118,35 @@ package-windows:
 # this machine's architecture; on Apple Silicon, ARCH=amd64 builds for x86_64 PCs (slow: emulated).
 .PHONY: docker-linux
 docker-linux:
+ifeq ($(origin FEATURES),undefined)
+	+@$(call ask_features,docker-linux)
+else
 	docker build -f packaging/linux/Dockerfile --build-arg FEATURES="$(FEATURES)" $(if $(filter amd64 arm64,$(ARCH)),--platform linux/$(ARCH)) --output $(DIST) .
 	@echo "Built $$(ls -t $(DIST)/*.AppImage | head -1)"
+endif
+
+# Linux as a Flatpak, built in a container (packaging/linux/): needs only Docker, leaves a .flatpak bundle in dist/.
+# Flatpak builds in a sandbox of its own, so the container runs --privileged; built modules stay in a Docker volume.
+.PHONY: docker-flatpak
+docker-flatpak:
+ifeq ($(origin FEATURES),undefined)
+	+@$(call ask_features,docker-flatpak)
+else
+	docker build -f packaging/linux/flatpak.Dockerfile -t openrave-flatpak packaging/linux
+	mkdir -p $(DIST)
+	docker run --rm --privileged -v "$(CURDIR)":/src:ro -v "$(abspath $(DIST))":/out -v openrave-flatpak-cache:/cache \
+		-e FEATURES="$(FEATURES)" -e OWNER="$$(id -u):$$(id -g)" openrave-flatpak sh /src/packaging/linux/flatpak-build.sh
+endif
 
 # Windows x86_64, cross-built in a container (packaging/windows/Dockerfile): needs only Docker, leaves a zip in dist/.
 .PHONY: docker-windows feature-flags
 docker-windows:
+ifeq ($(origin FEATURES),undefined)
+	+@$(call ask_features,docker-windows)
+else
 	docker build -f packaging/windows/Dockerfile --build-arg FEATURES="$(FEATURES)" --output $(DIST) .
 	@echo "Built $$(ls -t $(DIST)/*windows*.zip | head -1)"
+endif
 
 # The CMake flags for FEATURES, for builds that run CMake themselves (the Windows container).
 feature-flags:
