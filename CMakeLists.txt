@@ -26,6 +26,7 @@ qt_standard_project_setup(REQUIRES 6.8)
 # and the Bare runtime once, in bare/; with both off, none of them go into the app.
 option(OPENRAVE_ROOMS "Rooms: watch together, peer to peer (ships the Bare runtime and the room core)" OFF)
 option(OPENRAVE_WEB_VIDEO "Web videos: video links and trailers (ships the Bare runtime and the resolver)" OFF)
+option(OPENRAVE_CAST "Cast: play on a TV (Cast and DLNA) over the home network" OFF)
 option(OPENRAVE_LIBRARY "The library: a browsing screen with search and Favourites, for the sections below; off, the app opens to the player" OFF)
 option(OPENRAVE_MOVIES "The library's movies and series from TMDB: Discover, Movies, Series and title pages" OFF)
 option(OPENRAVE_IPTV "The library's IPTV section" OFF)
@@ -36,7 +37,7 @@ option(OPENRAVE_EXTENSIONS "Extensions from <OpenRave home>/extensions, each tur
 # Testing and automation only (src/app/DevHooks.h): a local socket and environment variables that drive the app, and
 # Bare code taken from the environment. Off unless asked for, so no other build runs what the environment points at.
 option(OPENRAVE_HOOKS "Hooks: control the app from tests and agents (a local socket with a token, OPENRAVE_* variables)" OFF)
-set(OPENRAVE_FEATURES ROOMS WEB_VIDEO LIBRARY MOVIES IPTV AVAILABLE REQUESTS DOWNLOADS EXTENSIONS HOOKS)
+set(OPENRAVE_FEATURES ROOMS WEB_VIDEO CAST LIBRARY MOVIES IPTV AVAILABLE REQUESTS DOWNLOADS EXTENSIONS HOOKS)
 foreach(section IN ITEMS MOVIES IPTV AVAILABLE REQUESTS DOWNLOADS) # each a section of the library
     if(OPENRAVE_${section} AND NOT OPENRAVE_LIBRARY)
         message(FATAL_ERROR "OPENRAVE_${section} is a section of the library: turn on OPENRAVE_LIBRARY too")
@@ -44,7 +45,7 @@ foreach(section IN ITEMS MOVIES IPTV AVAILABLE REQUESTS DOWNLOADS) # each a sect
 endforeach()
 
 # src/ is grouped by area; headers include each other by name, so every area is on the include path.
-set(OPENRAVE_SRC_DIRS src/app src/player src/room src/library src/extensions)
+set(OPENRAVE_SRC_DIRS src/app src/player src/room src/library src/extensions src/cast)
 
 qt_add_executable(openrave src/app/main.cpp)
 
@@ -68,6 +69,11 @@ if(OPENRAVE_ROOMS)
     list(APPEND app_sources src/room/P2PBridge.h src/room/P2PBridge.cpp src/room/SyncController.h
         src/room/SyncController.cpp src/room/Drift.h src/room/NodeKey.h src/room/PeerName.h)
     list(APPEND app_icons copy user-switch user-circle-minus)
+endif()
+if(OPENRAVE_CAST)
+    list(APPEND app_sources src/cast/MdnsData.h src/cast/CastDevices.h src/cast/CastDevices.cpp src/cast/CastSession.h
+        src/cast/CastSession.cpp src/cast/CastV2Data.h src/cast/CastV2Client.h src/cast/CastV2Client.cpp
+        src/cast/MediaServer.h src/cast/MediaServer.cpp)
 endif()
 if(OPENRAVE_LIBRARY)
     list(APPEND app_qml src/qml/library/LibraryView.qml src/qml/library/LibraryHeader.qml
@@ -133,6 +139,7 @@ target_sources(openrave PRIVATE ${OPENRAVE_ICNS})
 set_target_properties(openrave PROPERTIES
     MACOSX_BUNDLE TRUE
     MACOSX_BUNDLE_ICON_FILE openrave.icns
+    MACOSX_BUNDLE_INFO_PLIST ${CMAKE_SOURCE_DIR}/src/app/Info.plist.in
     WIN32_EXECUTABLE TRUE
 )
 
@@ -176,6 +183,14 @@ foreach(feature IN LISTS OPENRAVE_FEATURES)
     endif()
 endforeach()
 message(STATUS "OpenRave features: ${features_on}") # empty: none
+
+# macOS asks before an app looks around the local network, and only if its Info.plist says why and which services.
+if(OPENRAVE_CAST)
+    set(OPENRAVE_PLIST_EXTRA "	<key>NSLocalNetworkUsageDescription</key>
+	<string>OpenRave looks for TVs on your network to play videos on them.</string>
+	<key>NSBonjourServices</key>
+	<array><string>_googlecast._tcp</string></array>")
+endif()
 
 # `make build`: tune our own code for this machine's CPU and optimise across files (LTO). The result may not start on
 # an older CPU of the same kind, so it's off for plain builds. (Qt, libmpv and ffmpeg come prebuilt as they are.)
@@ -318,6 +333,14 @@ if(NOT ANDROID AND NOT IOS)
     target_include_directories(medialinks_test PRIVATE ${OPENRAVE_SRC_DIRS})
     target_link_libraries(medialinks_test PRIVATE Qt6::Core)
     add_test(NAME medialinks COMMAND medialinks_test)
+
+    if(OPENRAVE_CAST)
+        qt_add_executable(cast_test tests/cast_test.cpp)
+        set_target_properties(cast_test PROPERTIES MACOSX_BUNDLE FALSE WIN32_EXECUTABLE FALSE)
+        target_include_directories(cast_test PRIVATE ${OPENRAVE_SRC_DIRS})
+        target_link_libraries(cast_test PRIVATE Qt6::Core Qt6::Network) # QHostAddress
+        add_test(NAME cast COMMAND cast_test)
+    endif()
 
     qt_add_executable(cachetrim_test tests/cachetrim_test.cpp)
     set_target_properties(cachetrim_test PROPERTIES MACOSX_BUNDLE FALSE WIN32_EXECUTABLE FALSE)

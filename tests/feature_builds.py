@@ -17,13 +17,13 @@ import sys
 import tempfile
 import time
 
-FEATURES = ["rooms", "web-video", "library", "movies", "iptv", "available", "requests", "downloads", "extensions", "hooks"]
+FEATURES = ["rooms", "web-video", "cast", "library", "movies", "iptv", "available", "requests", "downloads", "extensions", "hooks"]
 # Feature sets to build, hooks always on (it's how this drives them): none, the shapes people pick, and no library.
 SETS = {
     "player": [],
     "rooms-iptv": ["rooms", "library", "iptv"],
     "movies-available": ["library", "movies", "available"],
-    "no-library": ["web-video", "extensions"],
+    "no-library": ["web-video", "cast", "extensions"],
 }
 # Types that belong to one part: in a build with it, and in no other.
 OWNER = {
@@ -32,6 +32,7 @@ OWNER = {
     "TmdbClient": "movies", "MoviesPages": "movies", "BrowsePage": "movies", "TitlePage": "movies", "TrailerPlayer": "movies",
     "IptvClient": "iptv", "IptvPages": "iptv", "IptvScreen": "iptv", "ChannelTile": "iptv",
     "Recordings": "available", "AvailablePage": "available", "MediaLinks": "available", "LinkMenu": "available",
+    "CastSession": "cast",
     "Extensions": "extensions", "ExtensionLoader": "extensions",
 }
 QML_TROUBLE = ("qrc:", "ReferenceError", "TypeError", "is not a type", "is not defined", "Cannot assign", "Cannot read")

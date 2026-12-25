@@ -12,6 +12,7 @@ import sys
 DESCRIPTIONS = {
     "rooms": "Watch together, peer to peer (adds the Bare runtime)",
     "web-video": "Video links and trailers (adds the Bare runtime; off in Settings until turned on)",
+    "cast": "Play on a TV: Cast and DLNA, over your home network (adds FFmpeg's converters)",
     "library": "A browsing screen with search and Favourites, for the sections below; without it the app opens to the player",
     "movies": "The library's movies and series from TMDB: Discover, Movies, Series and title pages",
     "iptv": "The library's IPTV section",

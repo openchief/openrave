@@ -72,6 +72,7 @@ through `BuildFeatures` in C++ or the `Features` singleton in QML, loading its Q
 |---|---|---|
 | `rooms` | `-DOPENRAVE_ROOMS=ON` | Watching together, peer to peer: rooms, invites, chat, synced playback |
 | `web-video` | `-DOPENRAVE_WEB_VIDEO=ON` | Video links and trailers (still off in Settings until you turn them on) |
+| `cast` | `-DOPENRAVE_CAST=ON` | Play on a TV over your home network: Cast devices first, DLNA to come (idea.md §7d). Links FFmpeg's libswresample and libswscale too (on Debian/Ubuntu `libswresample-dev libswscale-dev`). In progress |
 | `library` | `-DOPENRAVE_LIBRARY=ON` | The library screen: its header (tabs, search, Favourites) for the sections below. Without it the app opens to the player. Keeps favourites in `library.db` through Qt SQL and its SQLite driver (on Debian and Ubuntu the package `libqt6sql6-sqlite`) |
 | `movies` | `-DOPENRAVE_MOVIES=ON` | The library's movies and series from TMDB: Discover, Movies, Series, title pages and trailers (needs `library`). Without it the app never contacts TMDB |
 | `iptv` | `-DOPENRAVE_IPTV=ON` | The library's live TV section: free channels from [iptv-org](https://github.com/iptv-org/iptv), on a TV-style screen (needs `library`; no TMDB key, Node.js or Bare) |
@@ -130,6 +131,7 @@ ctest --test-dir build                  # unit tests: C++ (including IPTV's list
 cd p2p && npx bare test.js --offline    # P2P core, quick checks; `npm test` runs the full one over the real DHT
 cd resolver && npm test                 # web-video stream pick, offline
 sh tests/watch_party.sh [host|free|video|request|channel|linked] build/test   # two app copies in one room (needs `make test`)
+python3 tests/fake_cast_tv.py [--show] [--mkv]   # a pretend Cast TV on this computer, for casting without a TV (needs openssl, ffprobe; mpv for --show)
 ```
 
 `ctest` also runs `tests/feature_builds.py`, which builds a few feature sets beside the test build (in
@@ -162,6 +164,7 @@ Commands (`name` or `name=value`), everything the app does except Settings:
 | Input | `key=` (Left Right Up Down Enter Space Tab I F M Escape), `click=<objectName>`, `drag=<objectName>`, `type=<text>` |
 | Playing | `open=<link>`, `file=<path>`, `channel=<iptv-org id>`, `stream=<n>`, `play`, `pause`, `toggle`, `seek=<s>`, `skip=<±s>` (not on live TV), `golive`, `rate=`, `volume=<0-100>`, `mute[=on\|off]`, `audio=<id>`, `sub=<id>`, `subfile=<path>`, `quality=<height>`, `aspect=`, `crop=`, `fill=on\|off`, `fullscreen[=on\|off]`, `size=<w>x<h>`, `player`, `stop` |
 | Library | `section=<tab>`, `search=<text>`, `category=<id>`, `title=movie/<id>` or `tv/<id>`, `trailer`, `favorite` (what's showing) or `favorite=movie/<id>`, `tv/<id>`, `channel/<id>`, `link=<path>` (a file, or a series' folder, to the title page showing, as its link button does), `back`, `country=<code>`, `showall=on\|off` |
+| Cast | `cast` (the TVs found), `cast=to:<id>`, `cast=file:<path>`, `cast=play`, `cast=pause`, `cast=seek:<s>`, `cast=volume:<0-100>`, `cast=stop`, `cast=state` |
 | Rooms | `room=create[:host\|all\|free]`, `room=join:<code>`, `room=leave`, `room=chat:<text>`, `room=approve:<id>`, `room=deny:<id>`, `room=kick:<id>`, `room=host:<id>`, `room=end`, `room=newcode`, `room=close`, `room=sync`, `room=panel:on\|off` |
 | App | `quit` |
 

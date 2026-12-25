@@ -557,6 +557,73 @@ A library section of free-to-air channels, played by libmpv like anything else. 
 
 ---
 
+## 7d. Cast (planned; build feature `cast`)
+
+Play what OpenRave plays on a TV: Cast devices (Chromecast, Google TV, Android TV, TVs with Cast built in) and DLNA
+renderers (most other smart TVs). Its own feature, not part of the library: a player-only build can cast too.
+
+### What casts
+- **Files on this computer:** served by OpenRave over the home network (`MediaServer`: one file, random port, random
+  token in the link, byte ranges for seeking, only to the TV's address, only while casting). Sent as they are when
+  the TV plays them; else repackaged (MKV → MP4, no quality loss); else converted: only what the TV can't decode
+  (usually the sound; video as H.264 at the source's size, at most 1080p, with the hardware encoder where there is
+  one). A seek in a converted stream restarts the conversion there.
+- **IPTV channels and stream links:** straight to the TV; relayed through OpenRave when they need headers (referrer,
+  user agent) the TV won't send.
+- **Web videos:** always relayed, picture and sound merged into one stream (the site's links work only from here).
+- **Subtitles:** the chosen one, converted to WebVTT and sent to the TV (DLNA only where the TV takes a subtitle link);
+  ASS styling is lost. **Audio:** the chosen track; changing it restarts the stream on the TV at the same spot.
+- **On the TV:** the title, and artwork for linked titles and channels (the TV fetches it from TMDB or the logo host).
+
+### Using it
+- A cast button in the player's control bar, between volume and full screen, opens **Play on**: This computer, then
+  each TV found as "Name · Cast" or "Name · DLNA", the last used first; "No TVs found. Make sure your TV and this
+  computer are on the same Wi-Fi." when there are none.
+- A **session**: once a TV is picked, everything played goes to it until This computer is picked again.
+- While casting, the player shows a card like the pause screen (artwork, title, details) and "Playing on <TV>", with
+  the control bar up as the remote. Volume and mute are the TV's own.
+- Back to This computer: it carries on here from the TV's position, and the TV stops. Quitting while casting asks
+  first. A TV that disappears: it carries on here, paused, with a note.
+
+### In a room
+- Allowed and in step. When the host casts, the room follows the host's TV (its position is the room's clock).
+  A member who casts has their TV steered to the host by seeks only (TVs rarely change speed), within about a second.
+- Others see a small TV mark beside a member who casts: a `casting` flag in the room protocol, checked on both sides,
+  never the TV's name.
+
+### How it's built (`src/cast/`)
+- **CastDevices:** finds TVs on Qt's own sockets: mDNS (`_googlecast._tcp`) and SSDP (DLNA MediaRenderer). Names
+  and device descriptions from the network are untrusted and capped; a DLNA description is only fetched from the
+  same local network, so a fake device can't point OpenRave elsewhere.
+- **CastV2Client:** TLS to port 8009 and the protocol's few protobuf messages, encoded by hand (no protobuf library);
+  launches Google's free Default Media Receiver (no registration); LOAD, play, pause, seek, volume, status. Cast TVs
+  use self-signed certificates: accepted, since everything stays on the local network.
+- **DlnaClient:** AVTransport (set link, play, pause, seek, position by polling), RenderingControl (volume),
+  DIDL-Lite metadata; what a TV plays from its `GetProtocolInfo`. Cast TVs don't say which codecs they take: a guess
+  from the model, and conversion when a TV refuses a file.
+- **CastPipeline:** FFmpeg (libavformat/libavcodec, plus libswresample and libswscale): probe, then straight /
+  repackage / convert; relays links and merges web video's picture and sound.
+- **CastSession:** the QML singleton (devices, the TV in use, state, position, volume, play, stop). While casting,
+  OpenRave's own player keeps the video open, paused and silent: it still knows the title, tracks, subtitles and
+  stream links. `PlayerControl` sends play, pause and seek to whichever is active, so rooms switch in one place.
+- macOS: the app's Info.plist says why it uses the local network and declares `_googlecast._tcp`, or the system never
+  asks and finds nothing.
+- No new packages beyond FFmpeg's libswresample and libswscale (part of FFmpeg; on Debian/Ubuntu their -dev packages).
+
+### Stages
+1. Cast and files on this computer: discovery, the Cast client, the file server, repackaging and conversion,
+   subtitles, audio track, the button, list and card, the session rules; a fake Cast receiver and `cast` hooks for
+   tests.
+2. IPTV channels, stream links (straight or relayed) and web videos (relayed).
+3. DLNA: discovery, control, formats from the TV, a fake renderer for tests.
+4. Rooms: the host's TV as the room's clock, members' TVs steered, the TV mark.
+
+### Risks
+- Cast TVs don't report codecs: a real TV may refuse a file the guess allowed (then it's converted).
+- DLNA TVs vary: some ignore seek or subtitles, or report position badly.
+- Converting 4K HEVC without a hardware encoder is heavy on a laptop.
+- A TV's position comes about once a second, so room sync with one is looser than OpenRave's own player.
+
 ## 8. Sync Protocol
 
 **Model:** host-authoritative, star topology (guests connect to host). Who the host is, and whether members may

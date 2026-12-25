@@ -1,0 +1,158 @@
+#include "MediaServer.h"
+
+#include <QFile>
+#include <QFileInfo>
+#include <QRandomGenerator>
+#include <QRegularExpression>
+#include <QTcpSocket>
+#include <QUrl>
+
+namespace {
+
+constexpr qint64 Chunk = 256 * 1024;
+constexpr int MaxRequest = 8 * 1024; // a request's headers; more is not a TV playing a file
+
+QByteArray token()
+{
+    QByteArray bytes(16, '\0');
+    QRandomGenerator::system()->fillRange(reinterpret_cast<quint32 *>(bytes.data()), 4);
+    return bytes.toHex();
+}
+
+void respond(QTcpSocket *s, const QByteArray &status)
+{
+    s->write("HTTP/1.1 " + status + "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    s->disconnectFromHost();
+}
+
+} // namespace
+
+MediaServer::MediaServer(QObject *parent) : QObject(parent)
+{
+    connect(&m_server, &QTcpServer::newConnection, this, &MediaServer::onConnection);
+}
+
+QString MediaServer::share(const QString &path, const QString &contentType, const QHostAddress &allowed, const QHostAddress &local)
+{
+    if (!m_server.isListening() && !m_server.listen(QHostAddress::AnyIPv4, 0))
+        return {};
+    const QString name = QUrl::toPercentEncoding(QFileInfo(path).fileName().left(120));
+    const QString key = QStringLiteral("/%1/%2").arg(QString::fromLatin1(token()), name);
+    m_shared.insert(key, {path, contentType, QHostAddress(allowed.toIPv4Address())});
+    return QStringLiteral("http://%1:%2%3").arg(QHostAddress(local.toIPv4Address()).toString()).arg(m_server.serverPort()).arg(key);
+}
+
+void MediaServer::clear()
+{
+    m_shared.clear();
+    for (auto it = m_transfers.begin(); it != m_transfers.end(); ++it) {
+        delete it.value().file;
+        it.key()->abort();
+    }
+    m_transfers.clear();
+}
+
+void MediaServer::onConnection()
+{
+    while (QTcpSocket *s = m_server.nextPendingConnection()) {
+        connect(s, &QTcpSocket::disconnected, s, &QObject::deleteLater);
+        connect(s, &QObject::destroyed, this, [this, s] {
+            if (auto t = m_transfers.take(s); t.file)
+                delete t.file;
+        });
+        connect(s, &QTcpSocket::readyRead, this, [this, s] { onRequest(s); });
+        connect(s, &QTcpSocket::bytesWritten, this, [this, s] { pump(s); });
+    }
+}
+
+void MediaServer::onRequest(QTcpSocket *s)
+{
+    if (m_transfers.contains(s))
+        return; // one request per connection
+    if (s->bytesAvailable() > MaxRequest) {
+        s->abort();
+        return;
+    }
+    const QByteArray head = s->peek(MaxRequest);
+    if (!head.contains("\r\n\r\n"))
+        return; // not all of it yet
+    s->readAll();
+    const QList<QByteArray> lines = head.left(head.indexOf("\r\n\r\n")).split('\n');
+    const QList<QByteArray> request = lines.value(0).trimmed().split(' ');
+    const QByteArray method = request.value(0), target = request.value(1);
+    // Only what's shared, only with the address it was shared with.
+    const auto it = m_shared.constFind(QString::fromUtf8(target));
+    if (it == m_shared.constEnd() || QHostAddress(s->peerAddress().toIPv4Address()) != it->allowed) {
+        respond(s, "404 Not Found");
+        return;
+    }
+    if (method != "GET" && method != "HEAD") {
+        respond(s, "405 Method Not Allowed");
+        return;
+    }
+    auto *file = new QFile(it->path, this);
+    if (!file->open(QIODevice::ReadOnly)) {
+        delete file;
+        respond(s, "404 Not Found");
+        return;
+    }
+    const qint64 size = file->size();
+    qint64 from = 0, to = size - 1;
+    bool ranged = false;
+    static const QRegularExpression range(QStringLiteral("^range:\\s*bytes=(\\d*)-(\\d*)\\s*$"), QRegularExpression::CaseInsensitiveOption);
+    for (const QByteArray &line : lines) {
+        const auto m = range.match(QString::fromLatin1(line.trimmed()));
+        if (!m.hasMatch())
+            continue;
+        if (!m.captured(1).isEmpty()) { // bytes=a- or bytes=a-b
+            from = m.captured(1).toLongLong();
+            if (!m.captured(2).isEmpty())
+                to = qMin(m.captured(2).toLongLong(), size - 1);
+        } else if (!m.captured(2).isEmpty()) { // bytes=-n: the last n
+            from = qMax<qint64>(0, size - m.captured(2).toLongLong());
+        }
+        ranged = true;
+    }
+    if (from > to || from >= size) {
+        delete file;
+        s->write("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */" + QByteArray::number(size)
+                 + "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        s->disconnectFromHost();
+        return;
+    }
+    QByteArray reply = ranged ? "HTTP/1.1 206 Partial Content\r\n" : "HTTP/1.1 200 OK\r\n";
+    reply += "Content-Type: " + it->contentType.toLatin1() + "\r\nAccept-Ranges: bytes\r\nContent-Length: "
+             + QByteArray::number(to - from + 1) + "\r\n";
+    if (ranged)
+        reply += "Content-Range: bytes " + QByteArray::number(from) + '-' + QByteArray::number(to) + '/' + QByteArray::number(size) + "\r\n";
+    reply += "Access-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n"; // the receiver is a web page: it asks with CORS
+    s->write(reply);
+    if (method == "HEAD") {
+        delete file;
+        s->disconnectFromHost();
+        return;
+    }
+    file->seek(from);
+    m_transfers.insert(s, {file, to - from + 1});
+    pump(s);
+}
+
+void MediaServer::pump(QTcpSocket *s)
+{
+    auto it = m_transfers.find(s);
+    if (it == m_transfers.end() || !it->file)
+        return;
+    // Keep about one chunk queued: a film goes out as the network takes it.
+    while (it->left > 0 && s->bytesToWrite() < Chunk) {
+        const QByteArray data = it->file->read(qMin(Chunk, it->left));
+        if (data.isEmpty())
+            break;
+        it->left -= data.size();
+        s->write(data);
+    }
+    if (it->left <= 0 || it->file->atEnd()) {
+        delete it->file;
+        m_transfers.erase(it);
+        s->disconnectFromHost();
+    }
+}

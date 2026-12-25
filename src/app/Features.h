@@ -17,6 +17,11 @@ constexpr bool WebVideo = true;
 #else
 constexpr bool WebVideo = false;
 #endif
+#ifdef OPENRAVE_CAST
+constexpr bool Cast = true;
+#else
+constexpr bool Cast = false;
+#endif
 #ifdef OPENRAVE_LIBRARY
 constexpr bool Library = true;
 #else
@@ -67,6 +72,7 @@ class Features : public QObject
     QML_SINGLETON
     Q_PROPERTY(bool rooms READ rooms CONSTANT)
     Q_PROPERTY(bool webVideo READ webVideo CONSTANT)
+    Q_PROPERTY(bool cast READ cast CONSTANT) // play on a TV: Cast and DLNA (src/cast/)
     Q_PROPERTY(bool library READ library CONSTANT)
     Q_PROPERTY(bool movies READ movies CONSTANT) // TMDB's Discover, Movies and Series, and title pages
     Q_PROPERTY(bool iptv READ iptv CONSTANT)
@@ -80,6 +86,7 @@ public:
     using QObject::QObject;
     bool rooms() const { return BuildFeatures::Rooms; }
     bool webVideo() const { return BuildFeatures::WebVideo; }
+    bool cast() const { return BuildFeatures::Cast; }
     bool library() const { return BuildFeatures::Library; }
     bool movies() const { return BuildFeatures::Library && BuildFeatures::Movies; } // sections of the library
     bool iptv() const { return BuildFeatures::Library && BuildFeatures::Iptv; }

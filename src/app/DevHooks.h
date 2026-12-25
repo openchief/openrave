@@ -46,6 +46,9 @@
 #ifdef OPENRAVE_AVAILABLE
 #include "MediaLinks.h"
 #endif
+#ifdef OPENRAVE_CAST
+#include "CastSession.h"
+#endif
 #ifdef OPENRAVE_ROOMS
 #include "P2PBridge.h"
 #endif
@@ -126,7 +129,7 @@ inline void act(QObject *root, const QString &what, const Reply &reply)
         {QStringLiteral("channels"), BuildFeatures::Iptv}, {QStringLiteral("country"), BuildFeatures::Iptv},
         {QStringLiteral("showall"), BuildFeatures::Iptv}, {QStringLiteral("room"), BuildFeatures::Rooms},
         {QStringLiteral("peers"), BuildFeatures::Rooms}, {QStringLiteral("link"), BuildFeatures::Movies && BuildFeatures::Available},
-        {QStringLiteral("links"), BuildFeatures::Available}};
+        {QStringLiteral("links"), BuildFeatures::Available}, {QStringLiteral("cast"), BuildFeatures::Cast}};
     if (!inBuild.value(name, true))
         return reply(false, QStringLiteral("%1: not in this build").arg(name));
 
@@ -471,6 +474,28 @@ inline void act(QObject *root, const QString &what, const Reply &reply)
         else if (verb == QLatin1String("panel")) root->setProperty("roomOpen", rest != QLatin1String("off"));
         else return reply(false, QStringLiteral("room=%1: create[:host|all|free], join:<code>, leave, chat:<text>, approve:<id>, deny:<id>, kick:<id>, host:<id>, end, newcode, close, sync, panel:on|off").arg(verb));
         reply(true, QStringLiteral("room %1 (state: %2)").arg(verb, p2p->state()));
+#endif
+#ifdef OPENRAVE_CAST
+    } else if (name == QLatin1String("cast")) { // cast: the TVs found so far (searching starts, and keeps on)
+        auto *cast = qmlEngine(root) ? qmlEngine(root)->singletonInstance<CastSession *>("OpenRave", "CastSession") : nullptr;
+        if (!cast)
+            return reply(false, QStringLiteral("cast: not in this build"));
+        cast->setSearching(true);
+        // cast: the TVs; cast=to:<id> use one; cast=file:<path> play a file on it; cast=play|pause|stop|state;
+        // cast=seek:<s>; cast=volume:<0-100>
+        const QString verb = arg.section(QLatin1Char(':'), 0, 0), rest = arg.section(QLatin1Char(':'), 1);
+        if (arg.isEmpty())
+            return reply(true, QString::fromUtf8(QJsonDocument(QJsonArray::fromVariantList(cast->devices())).toJson(QJsonDocument::Compact)));
+        if (verb == QLatin1String("to")) { if (!cast->start(rest)) return reply(false, QStringLiteral("cast: no TV with that id (cast lists them)")); }
+        else if (verb == QLatin1String("file")) { if (const QString why = cast->playFile(rest, QFileInfo(rest).completeBaseName()); !why.isEmpty()) return reply(false, QStringLiteral("cast: ") + why); }
+        else if (verb == QLatin1String("play")) cast->play();
+        else if (verb == QLatin1String("pause")) cast->pause();
+        else if (verb == QLatin1String("seek")) cast->seek(rest.toDouble());
+        else if (verb == QLatin1String("volume")) cast->setVolume(rest.toDouble() / 100);
+        else if (verb == QLatin1String("stop")) cast->stop();
+        else if (verb != QLatin1String("state")) return reply(false, QStringLiteral("cast=%1: to:<id>, file:<path>, play, pause, seek:<s>, volume:<0-100>, stop, state").arg(verb));
+        reply(true, QString::fromUtf8(QJsonDocument(QJsonObject{{"device", cast->deviceName()}, {"state", cast->state()}, {"error", cast->error()},
+            {"position", cast->position()}, {"duration", cast->duration()}, {"volume", cast->volume()}}).toJson(QJsonDocument::Compact)));
 #endif
     } else {
         reply(false, QStringLiteral("unknown command \"%1\". Reading: state, tracks, favorites, channels=<text>, peers, live, shot=<png>. "
