@@ -47,9 +47,10 @@ void PlayerControl::setCast(QObject *cast)
     if (session) {
         // What we want follows the TV (its remote, its end), and our player stays paused while it plays there.
         connect(session, &CastSession::stateChanged, this, [this] {
-            if (casting())
-                m_wantPlay = m_cast->playing();
+            if (casting() && leading())
+                m_wantPlay = m_cast->playing(); // the TV's own remote; a member's TV follows the host instead
             apply();
+            castStateChanged();
         });
     }
     emit playerChanged();

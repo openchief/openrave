@@ -11,6 +11,7 @@
 #include <utility>
 
 #include <QDateTime>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QRegularExpression>
 #include <QTimer>
@@ -244,9 +245,17 @@ void P2PBridge::controlChannel(const QString &channelId, int stream)
     send({{"type", "control"}, {"action", "channel"}, {"channel", channelId}, {"stream", stream}});
 }
 
-void P2PBridge::setReady(const QString &state)
+void P2PBridge::setCastingIds(const QStringList &ids)
 {
-    send({{"type", "ready"}, {"state", state}});
+    if (ids == m_castingIds)
+        return;
+    m_castingIds = ids;
+    emit castingChanged();
+}
+
+void P2PBridge::setReady(const QString &state, bool casting)
+{
+    send({{"type", "ready"}, {"state", state}, {"casting", casting}});
 }
 
 QVariantList P2PBridge::peers() const
@@ -388,6 +397,13 @@ void P2PBridge::handle(const QJsonObject &msg)
             }
             state.insert("file", file);
         }
+        // Who plays on a TV: members' keys only (the sidecar checked them too), for the room panel's mark.
+        static const QRegularExpression key(QStringLiteral("^[0-9a-f]{64}$"));
+        QStringList casting;
+        for (const QJsonValue &v : state.value("casting").toArray())
+            if (const QString id = v.toString(); key.match(id).hasMatch() && casting.size() < 64)
+                casting << id;
+        setCastingIds(casting);
         emit mediaReceived(state);
     } else if (type == "control") {
         const QString action = msg.value("action").toString();
@@ -406,7 +422,7 @@ void P2PBridge::handle(const QJsonObject &msg)
         }
         emit controlRequested(msg.value("from").toString(), action, msg.value(action == "rate" ? "rate" : "position").toDouble());
     } else if (type == "ready") {
-        emit peerReady(msg.value("id").toString(), msg.value("state").toString());
+        emit peerReady(msg.value("id").toString(), msg.value("state").toString(), msg.value("casting").toBool());
     } else if (type == "error") {
         // An answer the core refused (e.g. a full room): its request stays, to answer again.
         bool changed = false;
@@ -436,6 +452,7 @@ void P2PBridge::setState(const QString &state)
         m_myId.clear();
         m_hostId.clear();
         m_muted.clear();
+        setCastingIds({});
     }
     const bool hadRequests = state == QLatin1String("idle") && !m_requests.isEmpty();
     if (hadRequests)

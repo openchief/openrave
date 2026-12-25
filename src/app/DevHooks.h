@@ -163,7 +163,8 @@ inline void act(QObject *root, const QString &what, const Reply &reply)
 #ifdef OPENRAVE_ROOMS
         if (auto *p2p = root->findChild<P2PBridge *>())
             s.insert("room", QJsonObject{{"state", p2p->state()}, {"code", p2p->code()}, {"host", p2p->isHost()}, {"peers", p2p->peerCount()}, {"open", p2p->property("invitesOpen").toBool()},
-                                         {"requests", QJsonArray::fromVariantList(p2p->requests())}});
+                                         {"requests", QJsonArray::fromVariantList(p2p->requests())},
+                                         {"me", p2p->myId()}, {"casting", QJsonArray::fromStringList(p2p->castingIds())}});
 #endif
 #ifdef OPENRAVE_IPTV
         if (QObject *iptv = root->findChild<QObject *>(QStringLiteral("iptvScreen")))

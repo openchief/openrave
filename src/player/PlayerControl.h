@@ -82,6 +82,7 @@ protected:
     virtual void broadcast(bool force = false) { Q_UNUSED(force) } // tell the room (SyncController)
     virtual void playerStateChanged(); // the player opened, closed or buffers
     virtual void openWebVideo(const QString &id, const QString &linkOrId); // openVideo's last step: the lookup
+    virtual void castStateChanged() {} // the TV's state moved (casting): SyncController tells the room
     void apply(); // set our player from what we want: play, pause and speed
     void notify(); // emit changed() if a property's value really changed
 
@@ -90,7 +91,7 @@ protected:
     double m_rate = 1; // the speed we play (and, as a room's host, send)
     bool m_webVideo = false;
 #ifdef OPENRAVE_CAST
-    QPointer<CastSession> m_cast;
+    QPointer<CastSession> m_cast; // SyncController drives it too: a room member's TV follows the host
 #endif
 
 private:

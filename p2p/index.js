@@ -8,7 +8,7 @@
 //              {type:'new-code'} | {type:'close-invites'}   host only: a new invite code (the old one stops working),
 //                                                    or none, so nobody new can ask until the next new code
 //              {type:'send', data} | {type:'leave'}
-//              {type:'media', playing, position, rate, file, waiting}   host only: the playback state, sent on every
+//              {type:'media', playing, position, rate, file, waiting, casting}   host only: the playback state, sent on every
 //                                                    change and every ~2 s (idea.md §8); file {name, size, video?,
 //                                                    channel?, stream?, title?} where video is a web video's 11-character ID,
 //                                                    channel an IPTV channel's iptv-org ID and stream its index there,
@@ -16,7 +16,8 @@
 //              {type:'control', action, position, rate, video, channel, stream}  a member asks the host to
 //                                                    play/pause/seek/change speed, to open a web video by its 11-character
 //                                                    ID, or an IPTV channel by its ID and stream index (media 'all' only)
-//              {type:'ready', state}                 ours: 'none' (no file), 'ready' or 'buffering'
+//              {type:'ready', state, casting}        ours: 'none' (no file), 'ready' or 'buffering'; casting: we play on
+//                                                    a TV (a flag only, never which)
 // core -> app: {type:'created', code, topic} | {type:'joined', code, topic}
 //              {type:'code', code}                    the invite code changed; '' when closed or not known to us yet
 //              {type:'room', me, host, invite, media, open}   our key, the host's key, the options and whether
@@ -26,7 +27,7 @@
 //              {type:'peer', id, name} | {type:'peer-left', id, name} | {type:'message', from, name, data} | {type:'error', message}
 //              {type:'media', playing, position, rate, file, waiting, at}   from the host; at is in our clock (ms)
 //              {type:'control', from, action, position | rate | video | channel+stream}   to the host only
-//              {type:'ready', id, state}
+//              {type:'ready', id, state, casting}
 //              {type:'notice', message}                 guest: something to show while we keep waiting
 //
 // Wire (first line on every connection): {auth, knock, name, chain, ticket} from room members, {invite:1, knock, name}
@@ -119,6 +120,7 @@ let view = null
 let lastRequestAt = 0 // when we last showed a join request (REQUEST_INTERVAL)
 let alone = false // every member link dropped and none has synced since: a takeover now is fair (adopt)
 let myReady = 'none' // what we last told members about our player
+let myCasting = false // and whether it plays on a TV
 let lastMedia = null // host: the last playback state we sent, for members who arrive between states
 let myCode = '' // the code we created or joined with: the room's topic while its state says 'first'
 let codes = new Map() // invite topic (hex) -> its code, for the codes we know; members who missed one have only its topic
@@ -321,7 +323,7 @@ function onConnection (conn, info) {
     ping(conn) // a clock sample at once, so the host's first state is placed right (see 'media' below)
     if (chain.length && !chainSent) send(conn, { chain }) // now that they're in: our copy of the room state
     if (knownCode()) send(conn, { code: knownCode() })
-    send(conn, { ready: myReady }) // every member keeps it, so a new host already knows who is ready
+    send(conn, { ready: myReady, casting: myCasting }) // every member keeps it, so a new host already knows who is ready
     if (roster && view && view.host !== me) send(conn, { roster }) // a member who joined after the host left
     reconcile()
     sendRoster()
@@ -380,7 +382,7 @@ function onConnection (conn, info) {
         if (c) emit({ type: 'control', from: id, ...c })
       }
       if (READY.includes(msg.ready) && allowed(conn, 'ready', CONTROL_BURST)) {
-        emit({ type: 'ready', id, state: msg.ready })
+        emit({ type: 'ready', id, state: msg.ready, casting: msg.casting === true })
         // Its first {ready} means it has taken this link as a member (a guest only does once its join settles, and
         // drops lines before that), so a late joiner starts following now, not at the next state up to 2 s later.
         // The state's own `at` still holds: the member works out where the film is now from it.
@@ -527,7 +529,7 @@ function allowed (conn, kind, burst) {
 // Playback state as the host sends it; anything malformed is dropped whole. Returns a clean copy or null.
 function cleanMedia (m) {
   if (!m || typeof m !== 'object') return null
-  const { playing, position, rate, file, waiting } = m
+  const { playing, position, rate, file, waiting, casting } = m
   if (typeof playing !== 'boolean' || !Number.isFinite(position) || position < 0) return null
   if (!Number.isFinite(rate) || rate < 0.25 || rate > 4) return null
   const f = file && typeof file === 'object' && typeof file.name === 'string' && Number.isSafeInteger(file.size) && file.size >= 0
@@ -548,8 +550,9 @@ function cleanMedia (m) {
   if (f && file.title !== undefined) {
     if (!(f.title = cleanTitle(file.title))) return null
   }
-  const w = Array.isArray(waiting) ? waiting.filter((x) => typeof x === 'string' && HEX64.test(x)).slice(0, roomstate.MAX_MEMBERS) : []
-  return { playing, position, rate, file: f, waiting: w }
+  const ids = (list) => Array.isArray(list) ? list.filter((x) => typeof x === 'string' && HEX64.test(x)).slice(0, roomstate.MAX_MEMBERS) : []
+  // waiting: who the room waits for; casting: who plays on a TV (members' keys only)
+  return { playing, position, rate, file: f, waiting: ids(waiting), casting: ids(casting) }
 }
 
 function cleanControl (c) {
@@ -1103,7 +1106,8 @@ async function handle (msg) {
     case 'ready': {
       if (!READY.includes(msg.state)) throw new Error('bad ready state')
       myReady = msg.state
-      for (const conn of peers.values()) send(conn, { ready: myReady })
+      myCasting = msg.casting === true
+      for (const conn of peers.values()) send(conn, { ready: myReady, casting: myCasting })
       return
     }
     case 'leave': return shutdown()

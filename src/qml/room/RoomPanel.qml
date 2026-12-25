@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Controls.impl // IconImage
 import QtQuick.Layouts
 import OpenRave
 
@@ -183,6 +184,17 @@ Item {
                                     color: Theme.textSecondary
                                     elide: Text.ElideRight
                                     textFormat: Text.PlainText
+                                }
+                                IconImage { // watching on a TV (build feature "cast"): a flag the host passes on, never which TV
+                                    objectName: "castingMark"
+                                    visible: Features.cast && panel.bridge.castingIds.includes(member.modelData.id)
+                                    source: visible ? "../../assets/icons/television-simple.svg" : "" // Phosphor "television-simple"
+                                    sourceSize: Qt.size(16, 16)
+                                    color: Theme.textTertiary
+                                    Accessible.name: qsTr("%1 is watching on a TV").arg(member.modelData.label)
+                                    ToolTip.visible: castHover.hovered
+                                    ToolTip.text: qsTr("Watching on a TV")
+                                    HoverHandler { id: castHover }
                                 }
                                 IconButton { // ours alone: they aren't told, and still see our messages
                                     readonly property bool muted: panel.bridge.muted.includes(member.modelData.id)

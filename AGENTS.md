@@ -86,8 +86,8 @@ Check every change the way a user would see it, not just that it compiles:
 - `sh tests/watch_party.sh host|free|video|request|channel|linked build/test` runs two app copies in one room and checks
   that they stay in step.
 - `python3 tests/fake_cast_tv.py [--show]` and `tests/fake_dlna_tv.py` are pretend TVs on this computer: test casting
-  against them (`tests/cast_fake_tv.py` does, in `make test`), and only cast to someone's real TV after asking (it
-  takes over their screen).
+  against them (`tests/cast_fake_tv.py` does, in `make test`; `tests/cast_room.py` in a room, over the DHT), and only
+  cast to someone's real TV after asking (it takes over their screen).
 - Drive the running app with the `openrave:hooks` skill (`skills/hooks/SKILL.md`): open things, press keys, click,
   read `state`, take screenshots and look at them. Wait on `state` rather than fixed sleeps.
 - When a test fails, find out why before changing it. A fix you didn't see work isn't done: say what wasn't checked.

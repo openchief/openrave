@@ -46,7 +46,9 @@ What you leave out isn't in the app at all.
   link the TV turns down goes through OpenRave, converted as needed. Your computer and the TV must be on the same
   network; the first time, allow OpenRave to find devices on the local network and to accept incoming connections.
   On a DLNA TV, streams always go through OpenRave, what it plays comes from what it says it supports, and subtitles
-  aren't sent yet (each maker does them its own way).
+  aren't sent yet (each maker does them its own way). In a room, casting keeps you in step: when the host casts, the
+  room follows what's on the host's TV, and a member's TV follows the host (within about a second: TVs can't speed up
+  to catch up). The room's people list marks who's watching on a TV, never which TV.
 - Keys: <kbd>Space</kbd> play/pause, <kbd>←</kbd>/<kbd>→</kbd> 10 s, <kbd>↑</kbd>/<kbd>↓</kbd> volume,
   <kbd>M</kbd> mute, <kbd>R</kbd> record, <kbd>F</kbd> or double-click full screen.
 

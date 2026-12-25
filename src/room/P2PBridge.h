@@ -22,6 +22,9 @@ class P2PBridge : public QObject
     Q_PROPERTY(int peerCount READ peerCount NOTIFY peersChanged)
     // Connected members: [{ id, label, host }], sorted by label
     Q_PROPERTY(QVariantList peers READ peers NOTIFY peersChanged)
+    // Members playing on a TV (build feature "cast"), by key: from the host's state, or (host) what SyncController
+    // knows; the room panel marks them. A flag per member, never which TV.
+    Q_PROPERTY(QStringList castingIds READ castingIds NOTIFY castingChanged)
     // Our display name, sent with join requests and chat (peers clean it; see PeerName.h)
     Q_PROPERTY(QString username MEMBER m_username NOTIFY usernameChanged)
     // From the host-signed room state (idea.md §6.6)
@@ -47,6 +50,8 @@ public:
     bool mediaAll() const { return m_mediaAll; }
     bool freePlay() const { return m_freePlay; }
     QString myId() const { return m_myId; }
+    QStringList castingIds() const { return m_castingIds; }
+    void setCastingIds(const QStringList &ids); // the host's own list
     QVariantList requests() const;
     QStringList muted() const { return m_muted.values(); }
     Q_INVOKABLE void setMuted(const QString &id, bool muted);
@@ -69,9 +74,10 @@ public:
     void control(const QString &action, double value = 0); // value: position for seek, speed for rate
     void controlVideo(const QString &videoId); // ask the host to open this web video for the room
     void controlChannel(const QString &channelId, int stream); // ask the host to tune the room to this IPTV channel
-    void setReady(const QString &state); // "none" (no file), "ready" or "buffering"
+    void setReady(const QString &state, bool casting = false); // "none" (no file), "ready" or "buffering"; casting: on a TV
 
 signals:
+    void castingChanged();
     void stateChanged();
     void usernameChanged();
     void peersChanged();
@@ -90,7 +96,7 @@ signals:
     void controlRequested(const QString &from, const QString &action, double value); // we're host; as control()
     void videoRequested(const QString &from, const QString &videoId); // we're host; as controlVideo(), ID checked
     void channelRequested(const QString &from, const QString &channelId, int stream); // we're host; as controlChannel(), ID checked
-    void peerReady(const QString &id, const QString &state);
+    void peerReady(const QString &id, const QString &state, bool casting);
 
 private:
     void send(const QJsonObject &msg);
@@ -101,6 +107,7 @@ private:
 
     QString m_seed; // from node_priv_key.json; empty if it couldn't be read (m_identityError says why)
     QString m_identityError;
+    QStringList m_castingIds;
     QString m_myId; // our key and the host's key in the current room
     QString m_hostId;
     bool m_inviteAll = true;

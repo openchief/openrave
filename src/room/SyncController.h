@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QHash>
+#include <QSet>
 #include <QJsonObject>
 #include <QObject>
 #include <QPointer>
@@ -62,11 +63,14 @@ protected:
     // A web video with a say over the room changes it for everyone (a member of a media-'all' room asks the host, who
     // opens it and so sends it on); without one, it opens just for us.
     void openWebVideo(const QString &id, const QString &linkOrId) override;
+    void castStateChanged() override;
 
 private:
     bool inRoom() const;
     bool freePlay() const;
     void follow(bool force = false); // member: move our player to where the host is (force: even in free play)
+    double playPosition() const; // where we are: our player, or the TV it plays on (casting)
+    QStringList castingIds() const; // who plays on a TV, us included: for the host's state
     void reportReady();
     void onRoomChanged();
     void onMedia(const QJsonObject &state);
@@ -85,6 +89,7 @@ private:
     QString m_hostChannelSeen; // the same for IPTV channels: "<id>#<stream>"
     QString m_hostTitleSeen; // the same for a linked title: its "title" entry, as JSON
     QHash<QString, QString> m_ready; // member id -> "none" / "ready" / "buffering"
+    QSet<QString> m_castingPeers; // members who said they play on a TV
     QString m_sentReady;
     qint64 m_settleUntil = 0; // member: after a seek, give the player a moment before judging drift again
     QTimer m_openLater; // followHostMedia, after a burst of changes

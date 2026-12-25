@@ -134,6 +134,7 @@ sh tests/watch_party.sh [host|free|video|request|channel|linked] build/test   # 
 python3 tests/fake_cast_tv.py [--show] [--mkv]   # a pretend Cast TV on this computer, for casting without a TV (needs openssl, ffprobe; mpv for --show)
 python3 tests/fake_dlna_tv.py [--show] [--mkv]   # a pretend DLNA TV (needs ffprobe; mpv for --show)
 python3 tests/cast_fake_tv.py build/test/openrave.app/Contents/MacOS/openrave   # casting end to end against both (make test runs it)
+python3 tests/cast_room.py build/test/openrave.app/Contents/MacOS/openrave   # casting in a room: two copies, two pretend TVs, over the DHT
 ```
 
 `ctest` also runs `tests/feature_builds.py`, which builds a few feature sets beside the test build (in

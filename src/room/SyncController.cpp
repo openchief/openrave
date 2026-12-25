@@ -5,6 +5,9 @@
 #ifdef OPENRAVE_AVAILABLE
 #include "MediaLinks.h"
 #endif
+#ifdef OPENRAVE_CAST
+#include "CastSession.h"
+#endif
 
 #include <QDateTime>
 #include <QFileInfo>
@@ -63,8 +66,9 @@ void SyncController::setBridge(P2PBridge *bridge)
         connect(bridge, &P2PBridge::controlRequested, this, &SyncController::onControl);
         connect(bridge, &P2PBridge::videoRequested, this, &SyncController::onVideoRequest);
         connect(bridge, &P2PBridge::channelRequested, this, &SyncController::onChannelRequest);
-        connect(bridge, &P2PBridge::peerReady, this, [this](const QString &id, const QString &state) {
+        connect(bridge, &P2PBridge::peerReady, this, [this](const QString &id, const QString &state, bool casting) {
             m_ready.insert(id, state);
+            casting ? void(m_castingPeers.insert(id)) : void(m_castingPeers.remove(id));
             if (leading())
                 apply();
         });
@@ -257,18 +261,66 @@ void SyncController::broadcast(bool force)
         {"rate", m_rate},
         {"file", loaded ? QJsonValue(file) : QJsonValue()},
         {"waiting", waiting},
+        {"casting", QJsonArray::fromStringList(castingIds())},
     };
+    m_bridge->setCastingIds(castingIds()); // our own panel's marks
     if (!force && state == m_lastSent)
         return;
     m_lastSent = state;
-    state.insert("position", m_player->position());
+    state.insert("position", playPosition()); // the host's TV, when it casts: the room follows what's on it
     m_bridge->sendMedia(state);
+}
+
+double SyncController::playPosition() const
+{
+#ifdef OPENRAVE_CAST
+    if (casting())
+        return m_cast->position();
+#endif
+    return m_player ? m_player->position() : 0;
+}
+
+QStringList SyncController::castingIds() const
+{
+    QStringList ids(m_castingPeers.begin(), m_castingPeers.end());
+    if (casting() && m_bridge && !m_bridge->myId().isEmpty())
+        ids << m_bridge->myId();
+    ids.sort();
+    return ids;
+}
+
+void SyncController::castStateChanged()
+{
+    reportReady(); // buffering on the TV holds the room as buffering here would
+    if (inRoom() && m_bridge->isHost())
+        broadcast(true);
+    else
+        follow();
 }
 
 void SyncController::follow(bool force)
 {
     if (!m_player || !m_player->loaded() || m_remote.isEmpty() || (leading() && !force) || m_localPause)
         return;
+#ifdef OPENRAVE_CAST
+    // Our TV follows the host: play and pause as the room, and a seek when it drifts more than a second (TVs can't
+    // play a little faster to catch up, and report where they are about once a second).
+    if (casting()) {
+        const bool playing = m_remote.value("playing").toBool();
+        if (playing != m_cast->playing())
+            playing ? m_cast->play() : m_cast->pause();
+        const qint64 t = now();
+        if (m_player->live() || t < m_settleUntil || m_cast->state() == QLatin1String("loading"))
+            return;
+        const double target = Drift::target(playing, m_remote.value("position").toDouble(), qint64(m_remote.value("at").toDouble()), t,
+                                            m_remote.value("rate").toDouble(1));
+        if (std::abs(target - m_cast->position()) > 1.2) {
+            m_cast->seek(target);
+            m_settleUntil = t + 4000; // the TV needs a moment to land and say where it is
+        }
+        return;
+    }
+#endif
     const bool playing = m_remote.value("playing").toBool();
     const double rate = m_remote.value("rate").toDouble(1);
     const qint64 t = now();
@@ -302,13 +354,19 @@ void SyncController::reportReady()
 {
     if (!m_bridge || !m_player || !inRoom()) // outside a room there's nobody to tell; entering one sends it
         return;
-    const QString state = !m_player->loaded() ? QStringLiteral("none")
-                          : m_player->buffering() ? QStringLiteral("buffering")
-                                                  : QStringLiteral("ready");
-    if (state == m_sentReady)
+    QString state = !m_player->loaded() ? QStringLiteral("none")
+                    : m_player->buffering() ? QStringLiteral("buffering")
+                                            : QStringLiteral("ready");
+#ifdef OPENRAVE_CAST
+    if (casting()) // the TV's: loading or buffering on it holds the room
+        state = m_cast->state() == QLatin1String("loading") || m_cast->state() == QLatin1String("buffering") ? QStringLiteral("buffering")
+                                                                                                        : QStringLiteral("ready");
+#endif
+    const QString sent = state + (casting() ? QStringLiteral("+tv") : QString());
+    if (sent == m_sentReady)
         return;
-    m_sentReady = state;
-    m_bridge->setReady(state);
+    m_sentReady = sent;
+    m_bridge->setReady(state, casting());
 }
 
 void SyncController::onRoomChanged()
@@ -325,6 +383,7 @@ void SyncController::onRoomChanged()
         m_hostChannelSeen.clear();
         m_hostTitleSeen.clear();
         m_ready.clear();
+        m_castingPeers.clear();
         m_sentReady.clear(); // the next sidecar starts with "none"
     }
     if (!inRoom() || !m_bridge->isHost())
