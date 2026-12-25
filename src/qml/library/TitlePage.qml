@@ -149,7 +149,7 @@ Flickable {
             // starts over from the cache, and Watch trailer borrows it (TrailerPlayer.qml) instead of downloading the
             // trailer a second time.
             Item {
-                id: background
+                id: backdropTrailer // not "background": that would name MpvPlayer's own property inside the player below
                 anchors.fill: parent
                 // Not while a room or a stream plays in the main player: it would take their bandwidth (a member who
                 // buffers pauses the whole room).
@@ -170,8 +170,8 @@ Flickable {
                     id: delay
                     interval: 5000
                     onTriggered: {
-                        background.due = true
-                        background.made = true
+                        backdropTrailer.due = true
+                        backdropTrailer.made = true
                         if (video.item && video.item.loaded) { video.item.seek(0); video.item.setPaused(false) } // again, from the cache
                     }
                 }
@@ -183,7 +183,7 @@ Flickable {
                     id: video
                     anchors.fill: parent
                     // Only for the page on top and showing: pages under it in the stack each kept a whole mpv.
-                    active: background.made && page.backgroundTrailers && page.trailer !== "" && (page.visible || !!video.item?.host)
+                    active: backdropTrailer.made && page.backgroundTrailers && page.trailer !== "" && (page.visible || !!video.item?.host)
                     sourceComponent: MpvPlayer {
                         id: player
                         // Watch trailer's view while it shows this player full size (TrailerPlayer.qml); null here.
@@ -197,22 +197,22 @@ Flickable {
                         readonly property bool rolling: loaded && !paused && position > 0.3
                         // Fade back to the backdrop a second before the end, then pause there (kept, cached).
                         readonly property bool ending: duration > 0 && position >= duration - 1
-                        readonly property bool shown: background.wanted && background.due && !background.done
+                        readonly property bool shown: backdropTrailer.wanted && backdropTrailer.due && !backdropTrailer.done
                         muted: host ? false : page.backgroundMuted
                         fill: !host // here: cover the area like the backdrop, not sit in black bars
-                        opacity: host || (shown && rolling && !ending && !background.dismissed) ? 1 : 0
+                        opacity: host || (shown && rolling && !ending && !backdropTrailer.dismissed) ? 1 : 0
                         Behavior on opacity { enabled: !player.host; NumberAnimation { duration: 700; easing.type: Easing.InOutQuad } }
-                        onOpacityChanged: if (!host && (ending || background.dismissed) && opacity === 0) background.done = true
+                        onOpacityChanged: if (!host && (ending || backdropTrailer.dismissed) && opacity === 0) backdropTrailer.done = true
                         onLoadedChanged: if (loaded) setPaused(!(host || shown)) // opened paused, like any file
-                        onErrorChanged: if (error !== "") background.done = true
+                        onErrorChanged: if (error !== "") backdropTrailer.done = true
                         onHostChanged: {
                             // Watch trailer's M key or volume bar sets muted outright, which ends the binding: bind again.
                             muted = Qt.binding(() => host ? false : page.backgroundMuted)
-                            if (!host) { setPaused(true); background.done = true } // back from Watch trailer
+                            if (!host) { setPaused(true); backdropTrailer.done = true } // back from Watch trailer
                         }
                         Component.onCompleted: loadVideo(page.trailer)
                         // A stream that opens but never gets going: keep the backdrop.
-                        Timer { interval: 30000; running: player.shown && !player.rolling && !player.host; onTriggered: background.done = true }
+                        Timer { interval: 30000; running: player.shown && !player.rolling && !player.host; onTriggered: backdropTrailer.done = true }
                     }
                 }
                 // Video is brighter than most backdrops: a longer fade into the page, so it has no bottom edge.
@@ -360,7 +360,7 @@ Flickable {
             // Sound for the background trailer, while it plays.
             IconButton {
                 anchors { top: parent.top; topMargin: 88; right: parent.right; rightMargin: page.sidePadding }
-                opacity: background.rolling && !background.dismissed ? 1 : 0
+                opacity: backdropTrailer.rolling && !backdropTrailer.dismissed ? 1 : 0
                 visible: opacity > 0
                 Behavior on opacity { NumberAnimation { duration: Theme.duration } }
                 icon.source: page.backgroundMuted ? "../../assets/icons/speaker-x.svg" : "../../assets/icons/speaker-high.svg" // Phosphor "speaker-x" / "speaker-high"
