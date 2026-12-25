@@ -1,5 +1,7 @@
 #include "CastSession.h"
 #include "CastPipeline.h"
+#include "CastV2Client.h"
+#include "DlnaClient.h"
 
 #include <QCoreApplication>
 #include <QFileInfo>
@@ -11,36 +13,59 @@
 CastSession::CastSession(QObject *parent) : QObject(parent)
 {
     connect(&m_devices, &CastDevices::changed, this, &CastSession::devicesChanged);
-    connect(&m_client, &CastV2Client::stateChanged, this, [this] {
-        const auto s = m_client.state();
-        s == CastV2Client::State::Playing ? m_tick.start() : m_tick.stop();
-        // A link the TV refused to fetch itself: once more, through OpenRave (converted as needed), not given up on.
-        if (s == CastV2Client::State::Failed && m_stream && !m_relayed && m_client.state() == CastV2Client::State::Failed) {
-            m_relayed = true;
-            relay(m_last);
-            emit stateChanged();
-            return;
-        }
-        if ((s == CastV2Client::State::Lost || s == CastV2Client::State::Failed) && !m_path.isEmpty()) {
-            m_path.clear(); // nothing on it any more; the TV stays picked only if it's still there
-            emit lost(m_client.error());
-        }
-        emit stateChanged();
-        emit positionChanged();
-    });
-    connect(&m_client, &CastV2Client::statusChanged, this, [this] {
-        if (m_client.state() == CastV2Client::State::Playing || m_client.state() == CastV2Client::State::Paused)
-            m_last = position();
-        emit positionChanged();
-        emit volumeChanged();
-    });
     m_tick.setInterval(250);
     connect(&m_tick, &QTimer::timeout, this, &CastSession::positionChanged);
 }
 
 CastSession::~CastSession()
 {
-    m_client.close(); // the TV stops with the app
+    if (m_client)
+        m_client->close(); // the TV stops with the app
+}
+
+// The TV picked: a client for what it speaks, followed here.
+void CastSession::adopt(CastTarget *client)
+{
+    if (CastTarget *old = std::exchange(m_client, client)) {
+        disconnect(old, nullptr, this, nullptr);
+        old->close();
+        QTimer::singleShot(3000, old, &QObject::deleteLater); // time for its stop to reach the TV (DLNA's is a request)
+    }
+    if (!client)
+        return;
+    connect(client, &CastTarget::stateChanged, this, [this, client] {
+        if (client != m_client)
+            return;
+        const auto s = client->state();
+        s == CastTarget::State::Playing ? m_tick.start() : m_tick.stop();
+        // A link the TV refused to fetch itself: once more, through OpenRave (converted as needed), not given up on.
+        if (s == CastTarget::State::Failed && m_stream && !m_relayed) {
+            m_relayed = true;
+            relay(m_last);
+            emit stateChanged();
+            return;
+        }
+        if ((s == CastTarget::State::Lost || s == CastTarget::State::Failed) && !m_path.isEmpty()) {
+            m_path.clear(); // nothing on it any more; the TV stays picked only if it's still there
+            emit lost(client->error());
+        }
+        emit stateChanged();
+        emit positionChanged();
+    });
+    connect(client, &CastTarget::statusChanged, this, [this, client] {
+        if (client != m_client)
+            return;
+        if (client->state() == CastTarget::State::Playing || client->state() == CastTarget::State::Paused)
+            m_last = position();
+        emit positionChanged();
+        emit volumeChanged();
+    });
+}
+
+double CastSession::position() const
+{
+    const double p = m_offset + (m_client ? m_client->position() : 0);
+    return duration() > 0 ? qMin(p, duration()) : p;
 }
 
 void CastSession::setSearching(bool on)
@@ -55,18 +80,18 @@ QString CastSession::state() const
 {
     if (!active())
         return {};
-    switch (m_client.state()) {
-    case CastV2Client::State::Idle:
-    case CastV2Client::State::Connecting:
-    case CastV2Client::State::Launching: return QStringLiteral("connecting");
-    case CastV2Client::State::Ready: return QStringLiteral("ready");
-    case CastV2Client::State::Loading: return QStringLiteral("loading");
-    case CastV2Client::State::Buffering: return QStringLiteral("buffering");
-    case CastV2Client::State::Playing: return QStringLiteral("playing");
-    case CastV2Client::State::Paused: return QStringLiteral("paused");
-    case CastV2Client::State::Ended: return QStringLiteral("ended");
-    case CastV2Client::State::Lost: return QStringLiteral("lost");
-    case CastV2Client::State::Failed: return QStringLiteral("failed");
+    switch (m_client ? m_client->state() : CastTarget::State::Idle) {
+    case CastTarget::State::Idle:
+    case CastTarget::State::Connecting:
+    case CastTarget::State::Launching: return QStringLiteral("connecting");
+    case CastTarget::State::Ready: return QStringLiteral("ready");
+    case CastTarget::State::Loading: return QStringLiteral("loading");
+    case CastTarget::State::Buffering: return QStringLiteral("buffering");
+    case CastTarget::State::Playing: return QStringLiteral("playing");
+    case CastTarget::State::Paused: return QStringLiteral("paused");
+    case CastTarget::State::Ended: return QStringLiteral("ended");
+    case CastTarget::State::Lost: return QStringLiteral("lost");
+    case CastTarget::State::Failed: return QStringLiteral("failed");
     }
     return {};
 }
@@ -78,14 +103,15 @@ bool CastSession::start(const QString &deviceId)
         return false;
     m_server.clear();
     m_device = device;
-    m_client.connectTo(QHostAddress(device.value("host").toString()), quint16(device.value("port").toUInt()));
+    adopt(device.value("kind") == QLatin1String("dlna") ? static_cast<CastTarget *>(new DlnaClient(this)) : new CastV2Client(this));
+    m_client->connectTo(device);
     emit stateChanged();
     return true;
 }
 
 void CastSession::stop()
 {
-    m_client.close();
+    adopt(nullptr); // lets go of the TV
     m_server.clear();
     m_device.clear();
     m_path.clear();
@@ -100,8 +126,8 @@ bool CastSession::casting() const
 
 bool CastSession::playing() const
 {
-    const auto s = m_client.state();
-    return casting() && (s == CastV2Client::State::Playing || s == CastV2Client::State::Buffering || s == CastV2Client::State::Loading);
+    const auto s = m_client ? m_client->state() : CastTarget::State::Idle;
+    return casting() && (s == CastTarget::State::Playing || s == CastTarget::State::Buffering || s == CastTarget::State::Loading);
 }
 
 QString CastSession::note() const
@@ -130,7 +156,7 @@ QString CastSession::playFile(const QString &path, const QString &title, double 
     m_title = title;
     m_subtitles = subtitles;
     m_subtitleStream = subtitleStream;
-    m_plan = CastFormats::plan(*probe, audio);
+    m_plan = CastFormats::plan(*probe, audio, m_client->receiver());
     m_duration = probe->duration;
     m_last = start;
     m_error.clear();
@@ -158,7 +184,7 @@ QString CastSession::playStream(const QVariantMap &source, const QString &title,
     m_error.clear();
     ++m_generation;
     // Through OpenRave when the TV couldn't fetch it as it is: a web video's two links, or a host that wants headers.
-    m_relayed = !m_source.audio.isEmpty() || !m_source.referrer.isEmpty() || !m_source.userAgent.isEmpty();
+    m_relayed = !m_source.audio.isEmpty() || !m_source.referrer.isEmpty() || !m_source.userAgent.isEmpty() || !m_client->fetchesLinks();
     if (m_relayed)
         relay(m_last);
     else
@@ -186,7 +212,7 @@ void CastSession::relay(double start)
                 emit self->stateChanged();
                 return;
             }
-            self->m_plan = CastFormats::plan(*probe, -1);
+            self->m_plan = CastFormats::plan(*probe, -1, self->m_client ? self->m_client->receiver() : CastFormats::Receiver{});
             if (self->m_plan.mode == CastFormats::Plan::Direct)
                 self->m_plan.mode = CastFormats::Plan::Repackage; // it goes through us either way: copied as it is
             self->m_duration = probe->duration;
@@ -199,7 +225,7 @@ void CastSession::relay(double start)
 void CastSession::send(double start)
 {
     m_server.clear(); // the last stream's links stop working
-    const QHostAddress tv(m_device.value("host").toString()), local = m_client.localAddress();
+    const QHostAddress tv(m_device.value("host").toString()), local = m_client->localAddress();
     QString url, type = QStringLiteral("video/mp4");
     if (m_stream && !m_relayed) { // the TV fetches the link itself
         const QString path = QUrl(m_source.video).path().toLower();
@@ -209,7 +235,7 @@ void CastSession::send(double start)
                : path.endsWith(QLatin1String(".ts"))   ? QStringLiteral("video/mp2t")
                                                        : QStringLiteral("video/mp4");
         m_offset = 0; // the TV seeks in it itself
-        m_client.load({m_source.video, type, m_title, {}, {}, m_source.live, m_source.live ? 0 : start, 0});
+        m_client->load({m_source.video, type, m_title, {}, {}, m_source.live, m_source.live ? 0 : start, 0});
         return;
     }
     if (m_stream) { // through OpenRave: its links, copied or converted
@@ -243,8 +269,8 @@ void CastSession::send(double start)
             vtt = m_server.shareData(text, QStringLiteral("subtitles.vtt"), QStringLiteral("text/vtt"), tv, local);
     }
     const bool direct = !m_stream && m_plan.mode == CastFormats::Plan::Direct;
-    m_client.load({url, type, m_title, {}, vtt, m_source.live, direct ? start : 0,
-                   direct || m_duration <= 0 ? 0 : qMax(0.0, m_duration - m_offset)});
+    m_client->load({url, type, m_title, {}, vtt, m_source.live, direct ? start : 0,
+                   m_duration <= 0 ? 0 : direct ? m_duration : qMax(0.0, m_duration - m_offset)});
 }
 
 void CastSession::seek(double seconds)
@@ -252,7 +278,7 @@ void CastSession::seek(double seconds)
     if (m_source.live)
         return; // live TV: only play and pause
     if (m_path.isEmpty() || (m_stream && !m_relayed) || (!m_stream && m_plan.mode == CastFormats::Plan::Direct)) {
-        m_client.seek(seconds);
+        m_client->seek(seconds);
         return;
     }
     send(qMax(0.0, seconds)); // a stream can't seek: a new one from there

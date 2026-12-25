@@ -72,7 +72,7 @@ through `BuildFeatures` in C++ or the `Features` singleton in QML, loading its Q
 |---|---|---|
 | `rooms` | `-DOPENRAVE_ROOMS=ON` | Watching together, peer to peer: rooms, invites, chat, synced playback |
 | `web-video` | `-DOPENRAVE_WEB_VIDEO=ON` | Video links and trailers (still off in Settings until you turn them on) |
-| `cast` | `-DOPENRAVE_CAST=ON` | Play on a TV over your home network: Cast devices first, DLNA to come (idea.md §7d). Links FFmpeg's libswresample and libswscale too (on Debian/Ubuntu `libswresample-dev libswscale-dev`). In progress |
+| `cast` | `-DOPENRAVE_CAST=ON` | Play on a TV over your home network: Cast devices and DLNA renderers (idea.md §7d). Links FFmpeg's libswresample and libswscale too (on Debian/Ubuntu `libswresample-dev libswscale-dev`). In progress |
 | `library` | `-DOPENRAVE_LIBRARY=ON` | The library screen: its header (tabs, search, Favourites) for the sections below. Without it the app opens to the player. Keeps favourites in `library.db` through Qt SQL and its SQLite driver (on Debian and Ubuntu the package `libqt6sql6-sqlite`) |
 | `movies` | `-DOPENRAVE_MOVIES=ON` | The library's movies and series from TMDB: Discover, Movies, Series, title pages and trailers (needs `library`). Without it the app never contacts TMDB |
 | `iptv` | `-DOPENRAVE_IPTV=ON` | The library's live TV section: free channels from [iptv-org](https://github.com/iptv-org/iptv), on a TV-style screen (needs `library`; no TMDB key, Node.js or Bare) |
@@ -132,6 +132,8 @@ cd p2p && npx bare test.js --offline    # P2P core, quick checks; `npm test` run
 cd resolver && npm test                 # web-video stream pick, offline
 sh tests/watch_party.sh [host|free|video|request|channel|linked] build/test   # two app copies in one room (needs `make test`)
 python3 tests/fake_cast_tv.py [--show] [--mkv]   # a pretend Cast TV on this computer, for casting without a TV (needs openssl, ffprobe; mpv for --show)
+python3 tests/fake_dlna_tv.py [--show] [--mkv]   # a pretend DLNA TV (needs ffprobe; mpv for --show)
+python3 tests/cast_fake_tv.py build/test/openrave.app/Contents/MacOS/openrave   # casting end to end against both (make test runs it)
 ```
 
 `ctest` also runs `tests/feature_builds.py`, which builds a few feature sets beside the test build (in

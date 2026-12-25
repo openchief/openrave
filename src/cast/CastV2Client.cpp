@@ -15,7 +15,7 @@ constexpr int HeartbeatMs = 5000, LostAfterMs = 15000, PollMs = 1000;
 
 } // namespace
 
-CastV2Client::CastV2Client(QObject *parent) : QObject(parent)
+CastV2Client::CastV2Client(QObject *parent) : CastTarget(parent)
 {
     m_heartbeat.setInterval(HeartbeatMs);
     m_poll.setInterval(PollMs);
@@ -46,12 +46,12 @@ CastV2Client::CastV2Client(QObject *parent) : QObject(parent)
     connect(&m_poll, &QTimer::timeout, this, [this] { media({{"type", "GET_STATUS"}}); });
 }
 
-void CastV2Client::connectTo(const QHostAddress &host, quint16 port)
+void CastV2Client::connectTo(const QVariantMap &device)
 {
     close();
     setState(State::Connecting);
     m_socket.setPeerVerifyMode(QSslSocket::VerifyNone);
-    m_socket.connectToHostEncrypted(host.toString(), port);
+    m_socket.connectToHostEncrypted(device.value("host").toString(), quint16(device.value("port").toUInt()));
 }
 
 void CastV2Client::close()

@@ -319,6 +319,10 @@ void CastStream::run()
     AVBSFContext *adts = nullptr; // copied AAC from a TS or HLS stream: ADTS frames, which MP4 can't hold as they are
     int vIn = -1, aIn = -1, vOut = -1, aOut = -1;
     int64_t base = AV_NOPTS_VALUE; // the first timestamp sent, in AV_TIME_BASE: everything starts from 0 after it
+    // Copied video whose first packets come without a decode time (MKV with B-frames: FFmpeg works it out only a few
+    // packets in): held until one has it, then given the frames' times counted back from that one.
+    QList<AVPacket *> heldVideo;
+    bool videoDts = false;
 
     const auto fail = [&why](const QString &text) { if (why.isEmpty()) why = text; return false; };
     const auto setup = [&]() -> bool {
@@ -562,6 +566,35 @@ void CastStream::run()
         return p || audioOut(true);
     };
 
+    // One copied packet onto the new timeline. Audio from before where the stream starts (two inputs never begin at
+    // quite the same time) is left out; copied AAC from a TS goes through aac_adtstoasc.
+    const auto writeCopy = [&](AVPacket *p, AVStream *is, int out, bool audio) -> bool {
+        if (p->pts == AV_NOPTS_VALUE)
+            p->pts = p->dts;
+        if (p->dts == AV_NOPTS_VALUE)
+            p->dts = p->pts;
+        if (p->dts == AV_NOPTS_VALUE)
+            return true;
+        if (audio && av_rescale_q(p->pts, is->time_base, AV_TIME_BASE_Q) < base)
+            return true;
+        p->pts = shift(p->pts, is->time_base);
+        p->dts = shift(p->dts, is->time_base);
+        av_packet_rescale_ts(p, is->time_base, oc->streams[out]->time_base);
+        p->stream_index = out;
+        p->pos = -1;
+        if (!audio || !adts)
+            return av_interleaved_write_frame(oc, p) >= 0;
+        const AVRational tb = oc->streams[out]->time_base;
+        av_packet_rescale_ts(p, tb, adts->time_base_in);
+        bool fine = av_bsf_send_packet(adts, p) >= 0;
+        while (fine && av_bsf_receive_packet(adts, p) == 0) {
+            av_packet_rescale_ts(p, adts->time_base_out, tb);
+            p->stream_index = out;
+            fine = av_interleaved_write_frame(oc, p) >= 0;
+        }
+        return fine;
+    };
+
     bool ok = setup();
     while (ok && !m_stop) {
         // One input, or two side by side: the one that's behind in time reads next.
@@ -586,8 +619,8 @@ void CastStream::run()
             av_packet_unref(pkt);
             continue;
         }
-        if (base == AV_NOPTS_VALUE) { // everything sent starts at the first packet after the seek
-            const int64_t ts = pkt->dts != AV_NOPTS_VALUE ? pkt->dts : pkt->pts;
+        if (base == AV_NOPTS_VALUE) { // everything sent starts where the first packet after the seek is shown
+            const int64_t ts = pkt->pts != AV_NOPTS_VALUE ? pkt->pts : pkt->dts;
             if (ts != AV_NOPTS_VALUE)
                 base = av_rescale_q(ts, from->ctx->streams[pkt->stream_index]->time_base, AV_TIME_BASE_Q);
         }
@@ -599,39 +632,39 @@ void CastStream::run()
             ok = video(pkt);
         } else if (a && at.enc) {
             ok = audio(pkt);
-        } else { // copied as it is, onto the new timeline
+        } else if (v) { // copied video
             AVStream *is = from->ctx->streams[pkt->stream_index];
-            const int out = v ? vOut : aOut;
-            if (pkt->dts == AV_NOPTS_VALUE)
-                pkt->dts = pkt->pts;
-            if (pkt->pts == AV_NOPTS_VALUE)
-                pkt->pts = pkt->dts;
-            // Before where the stream starts (two inputs never begin at quite the same time): left out, or its
-            // timestamps would go below zero and the muxer would refuse the rest.
-            if (pkt->dts == AV_NOPTS_VALUE || av_rescale_q(pkt->dts, is->time_base, AV_TIME_BASE_Q) < base) {
+            if (!videoDts && pkt->dts == AV_NOPTS_VALUE && heldVideo.size() < 64) {
+                heldVideo << av_packet_clone(pkt);
                 av_packet_unref(pkt);
                 continue;
             }
-            pkt->pts = shift(pkt->pts, is->time_base);
-            pkt->dts = shift(pkt->dts, is->time_base);
-            av_packet_rescale_ts(pkt, is->time_base, oc->streams[out]->time_base);
-            pkt->stream_index = out;
-            pkt->pos = -1;
-            if (a && adts) { // ADTS to plain AAC on the way through
-                const AVRational tb = oc->streams[out]->time_base;
-                av_packet_rescale_ts(pkt, tb, adts->time_base_in);
-                ok = av_bsf_send_packet(adts, pkt) >= 0;
-                while (ok && av_bsf_receive_packet(adts, pkt) == 0) {
-                    av_packet_rescale_ts(pkt, adts->time_base_out, tb);
-                    pkt->stream_index = out;
-                    ok = av_interleaved_write_frame(oc, pkt) >= 0;
+            if (!videoDts) { // the first with a decode time: the held ones go first, a frame apart, counted back from it
+                videoDts = true;
+                const int64_t step = pkt->duration > 0 ? pkt->duration
+                                     : av_rescale_q(1, av_inv_q(is->avg_frame_rate.num > 0 ? is->avg_frame_rate : AVRational{25, 1}), is->time_base);
+                const int64_t first = pkt->dts != AV_NOPTS_VALUE ? pkt->dts : pkt->pts;
+                for (int i = 0; i < heldVideo.size() && ok; ++i) {
+                    heldVideo[i]->dts = first - (heldVideo.size() - i) * step;
+                    ok = writeCopy(heldVideo[i], is, vOut, false);
                 }
-            } else {
-                ok = av_interleaved_write_frame(oc, pkt) >= 0;
+                for (AVPacket *held : heldVideo)
+                    av_packet_free(&held);
+                heldVideo.clear();
             }
+            if (ok)
+                ok = writeCopy(pkt, is, vOut, false);
+        } else { // copied audio
+            ok = writeCopy(pkt, from->ctx->streams[pkt->stream_index], aOut, true);
         }
         av_packet_unref(pkt);
     }
+    if (ok && !m_stop && !heldVideo.isEmpty()) // it never said its decode times: shown order it is
+        for (AVPacket *held : heldVideo)
+            if (ok)
+                ok = writeCopy(held, in.ctx->streams[vIn], vOut, false);
+    for (AVPacket *held : heldVideo)
+        av_packet_free(&held);
     if (ok && !m_stop) {
         if (vt.enc)
             ok = video(nullptr);

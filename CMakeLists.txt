@@ -76,7 +76,7 @@ if(OPENRAVE_CAST)
     list(APPEND app_sources src/cast/MdnsData.h src/cast/CastDevices.h src/cast/CastDevices.cpp src/cast/CastSession.h
         src/cast/CastSession.cpp src/cast/CastV2Data.h src/cast/CastV2Client.h src/cast/CastV2Client.cpp
         src/cast/MediaServer.h src/cast/MediaServer.cpp src/cast/CastFormats.h src/cast/CastPipeline.h
-        src/cast/CastPipeline.cpp)
+        src/cast/CastPipeline.cpp src/cast/CastTarget.h src/cast/DlnaData.h src/cast/DlnaClient.h src/cast/DlnaClient.cpp)
     # Converting for the TV: FFmpeg's resampler and scaler, beside the libraries the player links already.
     find_library(SWRESAMPLE_LIBRARY NAMES swresample REQUIRED)
     find_library(SWSCALE_LIBRARY NAMES swscale REQUIRED)

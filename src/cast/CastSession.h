@@ -3,7 +3,7 @@
 #include "CastDevices.h"
 #include "CastFormats.h"
 #include "CastPipeline.h"
-#include "CastV2Client.h"
+#include "CastTarget.h"
 #include "MediaServer.h"
 
 #include <QObject>
@@ -46,17 +46,17 @@ public:
     QString deviceId() const { return m_device.value("id").toString(); }
     QString deviceName() const { return m_device.value("name").toString(); }
     QString state() const;
-    QString error() const { return m_error.isEmpty() ? m_client.error() : m_error; }
+    QString error() const { return m_error.isEmpty() && m_client ? m_client->error() : m_error; }
     QString note() const;
     bool casting() const;
     bool playing() const;
     // Where it was on the TV, for carrying on here: the last position it reported while it played or paused (it goes
     // back to 0 when it ends, so this keeps the real one).
     Q_INVOKABLE double resumeAt() const { return m_last; }
-    double position() const { return duration() > 0 ? qMin(m_offset + m_client.position(), duration()) : m_offset + m_client.position(); }
-    double duration() const { return m_duration > 0 ? m_duration : m_client.duration(); }
-    double volume() const { return m_client.volume() * 100; }
-    bool muted() const { return m_client.muted(); }
+    double position() const;
+    double duration() const { return m_duration > 0 ? m_duration : m_client ? m_client->duration() : 0; }
+    double volume() const { return m_client ? m_client->volume() * 100 : 0; }
+    bool muted() const { return m_client && m_client->muted(); }
 
     Q_INVOKABLE bool start(const QString &deviceId); // use this TV; false if it isn't in the list
     Q_INVOKABLE void stop(); // back to this computer: the TV stops
@@ -69,11 +69,11 @@ public:
     // MpvPlayer::streamSource gives it. Straight to the TV when it can fetch it itself; through OpenRave when it needs
     // headers, is a web video, or the TV refused it. "" when it's on its way, else why not.
     Q_INVOKABLE QString playStream(const QVariantMap &source, const QString &title, double start = 0);
-    Q_INVOKABLE void play() { m_client.play(); }
-    Q_INVOKABLE void pause() { m_client.pause(); }
+    Q_INVOKABLE void play() { if (m_client) m_client->play(); }
+    Q_INVOKABLE void pause() { if (m_client) m_client->pause(); }
     Q_INVOKABLE void seek(double seconds); // a repackaged or converted stream starts again from there
-    void setVolume(double percent) { m_client.setVolume(qBound(0.0, percent, 100.0) / 100); }
-    void setMuted(bool muted) { m_client.setMuted(muted); }
+    void setVolume(double percent) { if (m_client) m_client->setVolume(qBound(0.0, percent, 100.0) / 100); }
+    void setMuted(bool muted) { if (m_client) m_client->setMuted(muted); }
 
 signals:
     void lost(const QString &why); // the TV went away or refused what it was given, while something was on it
@@ -85,8 +85,9 @@ signals:
 
 private:
     CastDevices m_devices;
-    CastV2Client m_client;
+    CastTarget *m_client = nullptr; // the TV in use: a CastV2Client or a DlnaClient, made for it in start()
     MediaServer m_server;
+    void adopt(CastTarget *client); // the TV's client (nullptr: none), the last one let go of
     void send(double start); // (re)load what's playing from start seconds
     void relay(double start); // a link through OpenRave: probed first (off this thread), then sent
 

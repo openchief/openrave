@@ -1,5 +1,6 @@
 #pragma once
 
+#include "CastTarget.h"
 #include "CastV2Data.h"
 
 #include <QElapsedTimer>
@@ -12,44 +13,29 @@
 // One Cast device, over the Cast protocol (TLS to port 8009): starts Google's Default Media Receiver on it, loads a
 // link, and plays, pauses, seeks and sets its volume, following its status. Cast devices use self-signed certificates,
 // so the certificate isn't checked: the TV is on the local network, and the address is where it answered mDNS from.
-class CastV2Client : public QObject
+class CastV2Client : public CastTarget
 {
     Q_OBJECT
 
 public:
-    // idle → connecting → launching → ready (the receiver is up) → loading → playing / paused / buffering → ended;
-    // lost: the TV went away or another app took it over; failed: it refused what we sent.
-    enum class State { Idle, Connecting, Launching, Ready, Loading, Buffering, Playing, Paused, Ended, Lost, Failed };
-    Q_ENUM(State)
-
     explicit CastV2Client(QObject *parent = nullptr);
 
-    void connectTo(const QHostAddress &host, quint16 port);
-    void close(); // stops the receiver and disconnects
-    struct Media {
-        QString url, contentType, title, image, subtitles; // subtitles: a WebVTT link, or ""
-        bool live = false;
-        double start = 0;
-        double duration = 0; // known here when the TV can't tell (a stream made as it goes); 0: let the TV find out
-    };
-    void load(const Media &media);
-    void play();
-    void pause();
-    void seek(double seconds);
-    void setVolume(double level); // 0..1
-    void setMuted(bool muted);
+    void connectTo(const QVariantMap &device) override; // its host and port
+    void close() override; // stops the receiver and disconnects
+    void load(const Media &media) override;
+    void play() override;
+    void pause() override;
+    void seek(double seconds) override;
+    void setVolume(double level) override;
+    void setMuted(bool muted) override;
 
-    State state() const { return m_state; }
-    double position() const; // seconds, moving on between statuses while it plays
-    double duration() const { return m_duration; }
-    double volume() const { return m_volume; }
-    bool muted() const { return m_muted; }
-    QHostAddress localAddress() const { return m_socket.localAddress(); } // ours, as the TV sees it: for the file server
-    QString error() const { return m_error; }
-
-signals:
-    void stateChanged();
-    void statusChanged(); // position, duration, volume
+    State state() const override { return m_state; }
+    double position() const override;
+    double duration() const override { return m_duration; }
+    double volume() const override { return m_volume; }
+    bool muted() const override { return m_muted; }
+    QHostAddress localAddress() const override { return m_socket.localAddress(); }
+    QString error() const override { return m_error; }
 
 private:
     void send(const QString &ns, const QJsonObject &payload, const QString &destination = QStringLiteral("receiver-0"));

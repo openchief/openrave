@@ -3,6 +3,7 @@
 // Both read what anyone on the network sends, so the malformed cases matter as much as the good ones.
 #include "CastFormats.h"
 #include "CastV2Data.h"
+#include "DlnaData.h"
 #include "MdnsData.h"
 
 #include <cstdio>
@@ -156,6 +157,47 @@ int main()
     expect(convertedSize(1280, 720, 1080) == std::make_pair(1280, 720), "720p stays");
     expect(convertedSize(1919, 803, 1080) == std::make_pair(1918, 802), "even sides");
     expect(videoBitrate(1920, 1080) > 7000000 && videoBitrate(1920, 1080) < 9000000 && videoBitrate(320, 240) == 1500000, "bitrates");
+
+    // DLNA (DlnaData): answers, descriptions, SOAP, times, metadata, what a renderer plays.
+    const auto ans = DlnaData::answer("HTTP/1.1 200 OK\r\nLOCATION: http://192.168.1.50:9197/dmr\r\nST: urn:schemas-upnp-org:device:MediaRenderer:1\r\n\r\n");
+    expect(ans.value("location") == "http://192.168.1.50:9197/dmr" && ans.value("st").contains("MediaRenderer"), "an SSDP answer's headers");
+    expect(DlnaData::answer("M-SEARCH * HTTP/1.1\r\nST: x\r\n\r\n").isEmpty(), "a question isn't an answer");
+    const QByteArray desc = R"(<?xml version="1.0"?><root xmlns="urn:schemas-upnp-org:device-1-0"><device>
+        <friendlyName>Living Room &amp; TV</friendlyName><modelName>Model X</modelName><UDN>uuid:1234</UDN><serviceList>
+        <service><serviceType>urn:schemas-upnp-org:service:AVTransport:1</serviceType><controlURL>/upnp/control/AVTransport1</controlURL></service>
+        <service><serviceType>urn:schemas-upnp-org:service:RenderingControl:1</serviceType><controlURL>http://192.168.1.50:9197/rc</controlURL></service>
+        <service><serviceType>urn:schemas-upnp-org:service:ConnectionManager:1</serviceType><controlURL>http://10.0.0.9/elsewhere</controlURL></service>
+        </serviceList><deviceList><device><friendlyName>Nested</friendlyName></device></deviceList></device></root>)";
+    const auto dev = DlnaData::description(desc, QUrl("http://192.168.1.50:9197/dmr"));
+    expect(dev && dev->name == "Living Room & TV" && dev->model == "Model X" && dev->udn == "uuid:1234", "a description's name, model and id");
+    expect(dev && dev->avTransport == QUrl("http://192.168.1.50:9197/upnp/control/AVTransport1") && dev->renderingControl == QUrl("http://192.168.1.50:9197/rc"),
+           "control links resolved against the description's address");
+    expect(dev && dev->connectionManager.isEmpty(), "a control link to another machine is dropped");
+    expect(!DlnaData::description("<root><device><friendlyName>No transport</friendlyName></device></root>", QUrl("http://1.2.3.4/")),
+           "no AVTransport: not a renderer");
+    expect(!DlnaData::description(QByteArray(70000, 'x'), QUrl("http://1.2.3.4/")), "an oversized description is refused");
+    const QByteArray env = DlnaData::soap(DlnaData::AVTransport, "SetAVTransportURI", {{"InstanceID", "0"}, {"CurrentURI", "http://a/b?x=1&y=<2>"}});
+    expect(env.contains("<u:SetAVTransportURI xmlns:u=\"urn:schemas-upnp-org:service:AVTransport:1\">") && env.contains("x=1&amp;y=&lt;2&gt;"),
+           "a SOAP request, its values escaped");
+    const auto f = DlnaData::fields(R"(<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><u:GetPositionInfoResponse xmlns:u="urn:schemas-upnp-org:service:AVTransport:1"><RelTime>0:01:23</RelTime><TrackDuration>1:30:00.500</TrackDuration></u:GetPositionInfoResponse></s:Body></s:Envelope>)");
+    expect(DlnaData::seconds(f.value("RelTime")) == 83 && DlnaData::seconds(f.value("TrackDuration")) == 5400.5, "a position answer, as seconds");
+    expect(DlnaData::fields(R"(<s:Fault xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><detail><UPnPError xmlns="urn:schemas-upnp-org:control-1-0"><errorDescription>Illegal MIME</errorDescription></UPnPError></detail></s:Fault>)").value("fault") == "Illegal MIME",
+           "a fault's description");
+    expect(DlnaData::seconds("NOT_IMPLEMENTED") == -1 && DlnaData::seconds("1:2") == -1, "a time that isn't one");
+    expect(DlnaData::time(3725.9) == "1:02:05", "seconds as a seek target");
+    const QString meta = DlnaData::didl("Heat & <More>", "http://h/f.mp4?a=1&b=2", "video/mp4", false);
+    expect(meta.contains("<dc:title>Heat &amp; &lt;More&gt;</dc:title>") && meta.contains("a=1&amp;b=2") && meta.contains("DLNA.ORG_OP=01"),
+           "metadata escaped, seekable");
+    expect(DlnaData::didl("x", "u", "video/mp4", true).contains("DLNA.ORG_OP=00"), "a live stream isn't seekable");
+    const Receiver mp4Only = DlnaData::receiver("http-get:*:video/mp4:*,http-get:*:audio/mpeg:*");
+    expect(mp4Only.containers.contains("mp4") && !mp4Only.containers.contains("matroska") && mp4Only.audio.contains("ac3"), "an MP4 renderer");
+    expect(plan(mkv, -1, mp4Only).mode == Plan::Repackage, "MKV is repackaged for it");
+    const Receiver withMkv = DlnaData::receiver("http-get:*:video/mp4:*,http-get:*:video/x-matroska:*");
+    expect(plan(mkv, -1, withMkv).mode == Plan::Direct, "a renderer that lists MKV gets it as it is");
+    Probe ac3mkv = mkv;
+    ac3mkv.audio = {stream(1, "ac3")};
+    expect(plan(ac3mkv, -1, withMkv).mode == Plan::Direct, "AC-3, which DLNA TVs play, isn't converted for one");
+    expect(DlnaData::receiver("").containers.contains("mp4"), "a renderer that says nothing: MP4");
 
     if (failures == 0)
         std::printf("cast: all passed\n");

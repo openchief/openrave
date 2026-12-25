@@ -110,6 +110,7 @@ ApplicationWindow {
         // A TV fetching from us stops when we quit: asked first (once; the dialog's Quit closes for real).
         if (Features.cast && CastSession.casting && !quitWhileCasting.confirmed) { close.accepted = false; quitWhileCasting.open() }
     }
+    Timer { id: quitAfterStop; interval: 600; onTriggered: window.close() }
     ThemedDialog {
         id: quitWhileCasting
         property bool confirmed: false
@@ -134,7 +135,8 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     accent: true
                     text: qsTr("Quit")
-                    onClicked: { quitWhileCasting.confirmed = true; quitWhileCasting.close(); window.close() }
+                    // The TV stopped first, and a moment for that to reach it before the app is gone.
+                    onClicked: { quitWhileCasting.confirmed = true; quitWhileCasting.close(); CastSession.stop(); quitAfterStop.start() }
                 }
             }
         }

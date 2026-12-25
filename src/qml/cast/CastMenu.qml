@@ -38,9 +38,11 @@ BarButton {
     function send() {
         if (!CastSession.active || !player.loaded) return
         const s = selection()
+        // From where it is, unless that's its last moments: the TV would just show the end.
+        const at = player.duration > 0 && player.position > player.duration - 2 ? 0 : player.position
         // A file on this computer, or a stream (a channel, a link, a web video) by its own links.
-        const why = player.filePath !== "" ? CastSession.playFile(player.filePath, player.fileName, player.position, s.audio, s.subFile, s.subIndex)
-                  : player.streamSource().video ? CastSession.playStream(player.streamSource(), player.fileName, player.position)
+        const why = player.filePath !== "" ? CastSession.playFile(player.filePath, player.fileName, at, s.audio, s.subFile, s.subIndex)
+                  : player.streamSource().video ? CastSession.playStream(player.streamSource(), player.fileName, at)
                   : qsTr("This can't be played on a TV.")
         if (why !== "") { view.notice(why, ""); return }
         sent = key()

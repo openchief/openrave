@@ -29,7 +29,8 @@
 // OPENRAVE_STEPS=<steps>        e.g. "8:key=Right,9:key=Enter,12:click=headerArrow,21:shot=/tmp/a.png": seconds after
 //                               start, each a command as act() takes them; prints a "step ..." line for each, and one
 //                               each time the player opens something or fails
-// OPENRAVE_CAST_DEVICE=<host>:<port>:<name>  list that TV for casting without mDNS (tests: tests/cast_fake_tv.py)
+// OPENRAVE_CAST_DEVICE=<TV>[;<TV>]  list TVs for casting without asking the network (tests: tests/cast_fake_tv.py):
+//                               <host>:<port>:<name> for a Cast device, a DLNA renderer's description link for one of those
 // OPENRAVE_TRACE=1              mute, and print "trace <epoch ms> <position> <paused>" every 250 ms to stderr
 // Also (BareRuntime.h, MpvPlayer.cpp): OPENRAVE_BARE, OPENRAVE_P2P_DIR and OPENRAVE_RESOLVER_DIR pick the Bare runtime and
 // code, and the resolver also takes the local test server's links.

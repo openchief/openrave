@@ -557,7 +557,7 @@ A library section of free-to-air channels, played by libmpv like anything else. 
 
 ---
 
-## 7d. Cast (in progress; build feature `cast`: stages 1 and 2 built)
+## 7d. Cast (in progress; build feature `cast`: stages 1 to 3 built)
 
 Play what OpenRave plays on a TV: Cast devices (Chromecast, Google TV, Android TV, TVs with Cast built in) and DLNA
 renderers (most other smart TVs). Its own feature, not part of the library: a player-only build can cast too.
@@ -600,7 +600,9 @@ renderers (most other smart TVs). Its own feature, not part of the library: a pl
   launches Google's free Default Media Receiver (no registration); LOAD, play, pause, seek, volume, status. Cast TVs
   use self-signed certificates: accepted, since everything stays on the local network.
 - **DlnaClient:** AVTransport (set link, play, pause, seek, position by polling), RenderingControl (volume),
-  DIDL-Lite metadata; what a TV plays from its `GetProtocolInfo`. Cast TVs don't say which codecs they take: a guess
+  DIDL-Lite metadata (title, type, length when known); what a TV plays from its `GetProtocolInfo`. Streams always go
+  through OpenRave for DLNA TVs. Subtitles aren't sent to them yet: makers each do them differently (CaptionInfo...).
+  `CastTarget` is what both clients share, so CastSession and everything above it doesn't care which a TV speaks. Cast TVs don't say which codecs they take: a guess
   from the model, and conversion when a TV refuses a file.
 - **CastPipeline:** FFmpeg (libavformat/libavcodec, plus libswresample and libswscale): probe, then straight /
   repackage / convert; relays links and merges web video's picture and sound.

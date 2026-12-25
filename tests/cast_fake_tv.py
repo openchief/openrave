@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Casting end to end against the pretend TV (tests/fake_cast_tv.py): OpenRave finds it, connects, and plays files on
 it sent as they are, repackaged and converted, with subtitles and a chosen audio track, and follows play, pause,
-seek, volume and stop; then links, IPTV channels and web videos, straight to the TV or through OpenRave. Checks both
-what OpenRave says (its hooks) and what the TV, and the test's own stream server, received.
+seek, volume and stop; then links, IPTV channels and web videos, straight to the TV or through OpenRave; then the same
+on a pretend DLNA TV (tests/fake_dlna_tv.py). Checks both what OpenRave says (its hooks) and what the TVs, and the
+test's own stream server, received.
 
     python3 tests/cast_fake_tv.py <the app> [work dir]
 
@@ -37,7 +38,8 @@ def media(d):
     open(srt, "w").write("1\n00:00:01,000 --> 00:00:03,000\nHello from the <i>subtitles</i>\n\n"
                          "2\n00:00:09,000 --> 00:00:11,000\nLater & later\n")
     video = ["-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25", "-f", "lavfi", "-i", "sine=frequency=440"]
-    h264 = ["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-g", "25"]
+    # B-frames, as real films have: copied video whose first packets come without decode times (MKV) must still work.
+    h264 = ["-c:v", "libx264", "-preset", "ultrafast", "-x264-params", "bframes=2", "-pix_fmt", "yuv420p", "-g", "25"]
     files = {
         "direct.mp4": video + ["-t", "12"] + h264 + ["-c:a", "aac", "-movflags", "+faststart"],
         "subs.mkv": video + ["-i", srt, "-t", "12", "-map", "0", "-map", "1", "-map", "2"] + h264 + ["-c:a", "aac", "-c:s", "srt"],
@@ -80,7 +82,10 @@ def serve(root, seen):
 
         def log_message(self, *a):
             pass
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    class Server(http.server.ThreadingHTTPServer):
+        def handle_error(self, request, address):
+            pass  # a player that stops reading mid-file (a seek, a stop) isn't an error here
+    server = Server(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return "http://127.0.0.1:%d" % server.server_address[1]
 
@@ -151,6 +156,19 @@ def main():
         sys.exit(1)
     # The TV is given by address, on 127.0.0.1: local-network privacy and multicast-blocking networks leave that alone,
     # and nobody else on the network sees a pretend TV.
+    dlna_log = open(os.path.join(work, "dlna.log"), "w+")
+    dlna = subprocess.Popen([sys.executable, os.path.join(HERE, "fake_dlna_tv.py"), "--name", "DLNA Test TV", "--no-ssdp"],
+                            stdout=dlna_log, stderr=subprocess.STDOUT)
+
+    def dlna_link():
+        dlna_log.flush()
+        dlna_log.seek(0)
+        m = re.search(r"description at (http://\S+)", dlna_log.read())
+        return m and m.group(1)
+    description = wait(dlna_link, 20)
+    if not description:
+        print("FAIL  the pretend DLNA TV didn't start: see " + dlna_log.name)
+        sys.exit(1)
     requests = []
     base = serve(files, requests)
     iptv(home, base)
@@ -158,7 +176,7 @@ def main():
     resolver = os.path.join(HERE, "fake_resolve.mjs")
     web_video = os.path.exists(os.path.join(HERE, "..", "resolver", "node_modules", "bare-env", "index.js"))
     app_log = open(os.path.join(work, "app.log"), "w")
-    proc = subprocess.Popen([app], env=dict(os.environ, OPENRAVE_HOME=home, OPENRAVE_CAST_DEVICE="127.0.0.1:%s:Cast Test TV" % port,
+    proc = subprocess.Popen([app], env=dict(os.environ, OPENRAVE_HOME=home, OPENRAVE_CAST_DEVICE="127.0.0.1:%s:Cast Test TV;%s" % (port, description),
                                             OPENRAVE_RESOLVER=resolver, FAKE_STREAMS=base),
                             stdout=app_log, stderr=subprocess.STDOUT)
     try:
@@ -327,11 +345,70 @@ def main():
         h("click=castHere")
         wait(lambda: state().get("state") == "", 5)
 
+        # A DLNA TV (stage 3): the same files and streams, through UPnP. It never fetches links itself.
+        def dlna_says(since):
+            dlna_log.flush()
+            dlna_log.seek(0)
+            return dlna_log.read()[since:]
+
+        def dlna_mark():
+            dlna_log.flush()
+            return os.path.getsize(dlna_log.name)
+        # Nothing open in the player: picking a TV sends what's open (the session's rule), and these go by cast=file.
+        h("stop")
+        wait(lambda: not local().get("loaded"), 10)
+        found = wait(lambda: [d for d in h.json("cast") if d.get("kind") == "dlna" and d.get("name") == "DLNA Test TV"], 15)
+        check(bool(found), "the pretend DLNA TV is listed, as DLNA")
+        if found:
+            check(h("cast=to:" + found[0]["id"]).startswith("ok"), "connecting to it")
+            check(bool(wait(lambda: state().get("state") == "ready", 15)), "it answers (ready)")
+
+            def dlna_play(command):
+                """Load something and wait until the TV has taken it (its log) and plays it (OpenRave says)."""
+                since = dlna_mark()
+                h(command)
+                st = wait(lambda: ("<- Play" in dlna_says(since) or "REFUSED" in dlna_says(since))
+                          and state().get("state") in ("playing", "failed") and state(), 30) or {}
+                return st, dlna_says(since)
+            st, seen = dlna_play("cast=file:" + os.path.join(files, "direct.mp4"))
+            check(st.get("state") == "playing" and "HTTP 206" in seen and "DLNA.ORG_OP=01" in seen and "REFUSED" not in seen,
+                  "an MP4 plays as it is, fetched with ranges and the DLNA headers")
+            check("title 'direct'" in seen, "it got the title in its metadata")
+            h("cast=pause")
+            check(bool(wait(lambda: state().get("state") == "paused", 5)), "pause (DLNA)")
+            h("cast=seek:7")  # OpenRave shows it at once; the TV's log a moment later
+            check(bool(wait(lambda: abs(state().get("position", 0) - 7) < 1.5 and "Target': '0:00:07'" in dlna_says(0), 5)), "seek (DLNA)")
+            h("cast=play")
+            check(bool(wait(lambda: state().get("state") == "playing", 5)), "play again (DLNA)")
+            h("cast=volume:65")
+            check(bool(wait(lambda: abs(state().get("volume", 0) - 65) < 2 and "DesiredVolume': '65'" in dlna_says(0), 5)), "volume (DLNA)")
+            st, seen = dlna_play("cast=file:" + os.path.join(files, "ac3.mkv"))
+            check(st.get("state") == "playing" and st.get("note") == "" and "video h264, audio ac3" in seen and "REFUSED" not in seen,
+                  "an MKV with B-frames and AC-3 is repackaged, its AC-3 kept (DLNA TVs play it)")
+            st, seen = dlna_play("cast=file:" + os.path.join(files, "mpeg2.mkv"))
+            check(st.get("state") == "playing" and "video" in st.get("note", "") and "video h264" in seen, "MPEG-2 is converted for it")
+            since = dlna_mark()
+            h("open=" + base + "/plain/film.m3u8")
+            wait(lambda: state().get("state") == "playing" and "/stream.mp4" in dlna_says(since), 30)
+            seen = dlna_says(since)
+            check("/stream.mp4" in seen and "REFUSED" not in seen and "video h264, audio aac" in seen,
+                  "an HLS link goes through OpenRave, as one MP4 stream")
+            since = dlna_mark()
+            h("cast=stop")
+            check(bool(wait(lambda: state().get("state") == "" and "<- Stop" in dlna_says(since), 5)), "stop tells it to stop")
+
         # The TV disappears mid-film: on here, paused, where it was.
-        h("click=castButton")
+        h("file=" + os.path.join(files, "direct.mp4"))  # something open to send (the DLNA part left another stream open)
+        wait(lambda: local().get("loaded") and local().get("name") == "direct.mp4" and local().get("position", 99) < 3, 15)
+        h("player")  # the full player, with its bar: the DLNA part's stop went back to the library
+        h("play")
+        time.sleep(1)
+        h("click=playerView")  # wakes the controls (they hide while it plays), as a mouse move would
+        time.sleep(0.3)
+        check(h("click=castButton").startswith("ok"), "the cast button is there again")
         time.sleep(0.5)
-        h("click=castTo:Cast Test TV")
-        wait(lambda: state().get("state") == "playing", 20)
+        check(h("click=castTo:Cast Test TV").startswith("ok"), "picking the Cast TV again")
+        check(bool(wait(lambda: state().get("state") == "playing", 20)), "playing on the TV before it disappears")
         time.sleep(1.5)
         at = state().get("position", 0)
         tv.kill()
@@ -366,6 +443,8 @@ def main():
             proc.kill()
         tv.terminate()
         tv.wait(timeout=5)
+        dlna.terminate()
+        dlna.wait(timeout=5)
     print("PASS" if not failures else "FAIL (%d): logs in %s" % (len(failures), work))
     if not failures and len(sys.argv) < 3:
         shutil.rmtree(work, ignore_errors=True)

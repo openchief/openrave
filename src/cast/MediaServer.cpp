@@ -111,8 +111,11 @@ void MediaServer::onRequest(QTcpSocket *s)
     if (it->make) { // a stream: made for this request, sent as it comes; it can't seek, so no ranges
         QIODevice *stream = it->make();
         stream->setParent(this);
+        // DLNA TVs want to be told it's a stream they can't seek in (Cast ignores these).
         s->write("HTTP/1.1 200 OK\r\nContent-Type: " + it->contentType.toLatin1()
-                 + "\r\nAccept-Ranges: none\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n");
+                 + "\r\nAccept-Ranges: none\r\ntransferMode.dlna.org: Streaming\r\n"
+                   "contentFeatures.dlna.org: DLNA.ORG_OP=00;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000\r\n"
+                   "Access-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n");
         if (method == "HEAD") {
             delete stream;
             s->disconnectFromHost();
@@ -160,7 +163,9 @@ void MediaServer::onRequest(QTcpSocket *s)
              + QByteArray::number(to - from + 1) + "\r\n";
     if (ranged)
         reply += "Content-Range: bytes " + QByteArray::number(from) + '-' + QByteArray::number(to) + '/' + QByteArray::number(size) + "\r\n";
-    reply += "Access-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n"; // the receiver is a web page: it asks with CORS
+    // The Cast receiver is a web page (it asks with CORS); DLNA TVs want to be told they may seek by byte ranges.
+    reply += "transferMode.dlna.org: Streaming\r\ncontentFeatures.dlna.org: DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000\r\n"
+             "Access-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n";
     s->write(reply);
     if (method == "HEAD") {
         delete file;
