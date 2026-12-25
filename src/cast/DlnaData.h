@@ -8,6 +8,7 @@
 #include <QStringList>
 #include <QUrl>
 #include <QXmlStreamReader>
+#include <optional>
 
 // The pure parts of DLNA (UPnP AV) for casting (DlnaClient.h, CastDevices.h): SSDP answers, a renderer's description,
 // SOAP envelopes and answers, DIDL-Lite metadata, times. Tested without a network (tests/cast_test.cpp). Everything a

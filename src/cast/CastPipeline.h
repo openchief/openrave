@@ -7,6 +7,7 @@
 #include <QMutex>
 #include <QWaitCondition>
 #include <atomic>
+#include <optional>
 #include <thread>
 
 // FFmpeg's side of casting (idea.md §7d): what's in a file (probe), its subtitles as WebVTT, and CastStream, the

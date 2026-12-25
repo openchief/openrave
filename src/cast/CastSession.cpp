@@ -9,6 +9,7 @@
 #include <QPointer>
 #include <QUrl>
 #include <thread>
+#include <utility>
 
 CastSession::CastSession(QObject *parent) : QObject(parent)
 {

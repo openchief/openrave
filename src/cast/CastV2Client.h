@@ -9,6 +9,7 @@
 #include <QObject>
 #include <QSslSocket>
 #include <QTimer>
+#include <optional>
 
 // One Cast device, over the Cast protocol (TLS to port 8009): starts Google's Default Media Receiver on it, loads a
 // link, and plays, pauses, seeks and sets its volume, following its status. Cast devices use self-signed certificates,

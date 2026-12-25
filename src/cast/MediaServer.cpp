@@ -7,6 +7,7 @@
 #include <QRegularExpression>
 #include <QTcpSocket>
 #include <QUrl>
+#include <functional>
 
 namespace {
 

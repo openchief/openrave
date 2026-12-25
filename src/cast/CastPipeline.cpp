@@ -2,6 +2,8 @@
 
 #include <QMetaObject>
 #include <QRegularExpression>
+#include <cstring>
+#include <optional>
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -9,6 +11,7 @@ extern "C" {
 #include <libavformat/avformat.h>
 #include <libavutil/audio_fifo.h>
 #include <libavutil/channel_layout.h>
+#include <libavutil/hwcontext.h>
 #include <libavutil/opt.h>
 #include <libavutil/pixdesc.h>
 #include <libswresample/swresample.h>
@@ -20,9 +23,10 @@ namespace {
 constexpr qint64 BufferMax = 8 * 1024 * 1024; // what the worker may get ahead of the TV
 constexpr int AudioRate = 48000, AudioBitrate = 192000;
 
-// H.264 encoders to try for converted video, in order: hardware first (macOS, NVIDIA, Intel, AMD, Windows), then
-// software. The first that opens is used.
-const char *const VideoEncoders[] = {"h264_videotoolbox", "h264_nvenc", "h264_qsv", "h264_amf", "h264_mf", "libx264", "libopenh264"};
+// H.264 encoders to try for converted video, in order: hardware first (macOS; NVIDIA; Intel Quick Sync; VA-API, Intel
+// and AMD on Linux; AMD; Windows' Media Foundation), then software. The first that opens is used.
+const char *const VideoEncoders[] = {"h264_videotoolbox", "h264_nvenc", "h264_qsv", "h264_vaapi", "h264_amf", "h264_mf",
+                                     "libx264", "libopenh264"};
 
 QString err(int code)
 {
@@ -290,6 +294,8 @@ struct Transcoder {
     SwrContext *swr = nullptr;
     AVAudioFifo *fifo = nullptr;
     AVFrame *frame = nullptr, *out = nullptr;
+    AVBufferRef *hwFrames = nullptr; // VA-API: the GPU frames the encoder takes
+    AVFrame *hw = nullptr; // VA-API: out, uploaded
     int64_t samples = 0; // audio: what's been encoded, for timestamps
     int64_t firstPts = AV_NOPTS_VALUE;
     ~Transcoder()
@@ -302,6 +308,8 @@ struct Transcoder {
             av_audio_fifo_free(fifo);
         av_frame_free(&frame);
         av_frame_free(&out);
+        av_frame_free(&hw);
+        av_buffer_unref(&hwFrames);
     }
 };
 
@@ -376,10 +384,31 @@ void CastStream::run()
                     const AVCodec *ec = avcodec_find_encoder_by_name(name);
                     if (!ec)
                         continue;
+                    // VA-API encodes from GPU memory: a device and a pool of NV12 frames there, or (no such device) skipped.
+                    AVBufferRef *frames = nullptr;
+                    if (qstrcmp(name, "h264_vaapi") == 0) {
+                        AVBufferRef *device = nullptr;
+                        if (av_hwdevice_ctx_create(&device, AV_HWDEVICE_TYPE_VAAPI, nullptr, nullptr, 0) < 0)
+                            continue;
+                        frames = av_hwframe_ctx_alloc(device);
+                        av_buffer_unref(&device);
+                        auto *fc = reinterpret_cast<AVHWFramesContext *>(frames->data);
+                        fc->format = AV_PIX_FMT_VAAPI;
+                        fc->sw_format = AV_PIX_FMT_NV12;
+                        fc->width = w;
+                        fc->height = h;
+                        fc->initial_pool_size = 20;
+                        if (av_hwframe_ctx_init(frames) < 0) {
+                            av_buffer_unref(&frames);
+                            continue;
+                        }
+                    }
                     AVCodecContext *e = avcodec_alloc_context3(ec);
                     e->width = w;
                     e->height = h;
-                    e->pix_fmt = AV_PIX_FMT_YUV420P;
+                    e->pix_fmt = frames ? AV_PIX_FMT_VAAPI : AV_PIX_FMT_YUV420P;
+                    if (frames)
+                        e->hw_frames_ctx = av_buffer_ref(frames);
                     e->time_base = is->time_base;
                     e->framerate = fps;
                     e->bit_rate = CastFormats::videoBitrate(w, h);
@@ -393,17 +422,22 @@ void CastStream::run()
                     av_opt_set(e->priv_data, "profile", "high", 0);
                     if (avcodec_open2(e, ec, nullptr) == 0) {
                         vt.enc = e;
+                        vt.hwFrames = frames;
                         break;
                     }
                     avcodec_free_context(&e);
+                    av_buffer_unref(&frames);
                 }
                 if (!vt.enc)
                     return fail(tr("There's no H.264 encoder to convert the video with."));
-                vt.sws = sws_getContext(vt.dec->width, vt.dec->height, vt.dec->pix_fmt, w, h, AV_PIX_FMT_YUV420P, SWS_BILINEAR,
-                                        nullptr, nullptr, nullptr);
+                // Scaled on the CPU into what the encoder takes: NV12 to upload for VA-API, 4:2:0 planes for the rest.
+                const AVPixelFormat scaled = vt.hwFrames ? AV_PIX_FMT_NV12 : AV_PIX_FMT_YUV420P;
+                vt.sws = sws_getContext(vt.dec->width, vt.dec->height, vt.dec->pix_fmt, w, h, scaled, SWS_BILINEAR, nullptr, nullptr, nullptr);
                 vt.frame = av_frame_alloc();
                 vt.out = av_frame_alloc();
-                vt.out->format = AV_PIX_FMT_YUV420P;
+                if (vt.hwFrames)
+                    vt.hw = av_frame_alloc();
+                vt.out->format = scaled;
                 vt.out->width = w;
                 vt.out->height = h;
                 av_frame_get_buffer(vt.out, 0);
@@ -507,7 +541,15 @@ void CastStream::run()
             sws_scale(vt.sws, vt.frame->data, vt.frame->linesize, 0, vt.frame->height, vt.out->data, vt.out->linesize);
             vt.out->pts = shift(ts, in.ctx->streams[vIn]->time_base);
             av_frame_unref(vt.frame);
-            if (avcodec_send_frame(vt.enc, vt.out) < 0 || !writeEncoded(vt.enc, vOut))
+            AVFrame *send = vt.out;
+            if (vt.hwFrames) { // VA-API: up to the GPU first
+                av_frame_unref(vt.hw);
+                if (av_hwframe_get_buffer(vt.hwFrames, vt.hw, 0) < 0 || av_hwframe_transfer_data(vt.hw, vt.out, 0) < 0)
+                    return false;
+                vt.hw->pts = vt.out->pts;
+                send = vt.hw;
+            }
+            if (avcodec_send_frame(vt.enc, send) < 0 || !writeEncoded(vt.enc, vOut))
                 return false;
         }
         if (!p) { // the end: flush the encoder

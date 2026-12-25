@@ -4,6 +4,7 @@
 #include "MdnsData.h"
 
 #include <QNetworkReply>
+#include <algorithm>
 #include <limits>
 #include <QNetworkDatagram>
 #include <QNetworkInterface>
