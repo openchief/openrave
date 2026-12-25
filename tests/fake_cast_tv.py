@@ -169,7 +169,7 @@ def probe(url):
 
 
 def playable(info, args):
-    containers = {"mov", "mp4", "m4a", "3gp", "3g2", "mj2", "webm"} | ({"matroska"} if args.mkv else set())
+    containers = {"mov", "mp4", "m4a", "3gp", "3g2", "mj2", "webm", "hls"} | ({"matroska"} if args.mkv else set())
     if not set(info["format"]["format_name"].split(",")) & containers:
         return "container " + info["format"]["format_name"]
     for s in info.get("streams", []):
@@ -394,6 +394,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--name", default="OpenRave Test TV")
     ap.add_argument("--port", type=int, default=0, help="the Cast port (default: any free one)")
+    ap.add_argument("--no-mdns", action="store_true", help="don't announce it on the network (tests give it by address)")
     ap.add_argument("--show", action="store_true", help="play it in an mpv window")
     ap.add_argument("--mkv", action="store_true", help="also take Matroska (newer Cast devices do)")
     ap.add_argument("--video", default="h264,vp8,vp9", help="video codecs it plays")
@@ -412,7 +413,10 @@ def main():
     server.bind(("", args.port))
     server.listen()
     port = server.getsockname()[1]
-    threading.Thread(target=mdns, args=(tv, port), daemon=True).start()
+    if args.no_mdns:
+        log("not announced on the network; Cast on port %d" % port)
+    else:
+        threading.Thread(target=mdns, args=(tv, port), daemon=True).start()
     try:
         while True:
             conn, addr = server.accept()

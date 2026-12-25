@@ -703,6 +703,15 @@ void MpvPlayer::setQuality(int height)
     }
 }
 
+QVariantMap MpvPlayer::streamSource() const
+{
+    if (!m_loaded || m_openKind == QLatin1String("file") || m_lastStream.video.isEmpty())
+        return {};
+    return {{"video", QString::fromUtf8(m_lastStream.video)}, {"audio", QString::fromUtf8(m_lastStream.audio)},
+            {"referrer", QString::fromUtf8(m_lastStream.referrer)}, {"userAgent", QString::fromUtf8(m_lastStream.userAgent)},
+            {"live", m_live}};
+}
+
 // loadfile with named arguments, so the audio URL (commas and all) goes in as one option value, unparsed.
 void MpvPlayer::openStream(const QByteArray &video, const QByteArray &audio, double start, const QByteArray &referrer,
                            const QByteArray &userAgent, bool unverified)

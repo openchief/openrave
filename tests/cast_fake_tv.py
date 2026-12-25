@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Casting end to end against the pretend TV (tests/fake_cast_tv.py): OpenRave finds it, connects, and plays files on
 it sent as they are, repackaged and converted, with subtitles and a chosen audio track, and follows play, pause,
-seek, volume and stop. Checks both what OpenRave says (its hooks) and what the TV received.
+seek, volume and stop; then links, IPTV channels and web videos, straight to the TV or through OpenRave. Checks both
+what OpenRave says (its hooks) and what the TV, and the test's own stream server, received.
 
     python3 tests/cast_fake_tv.py <the app> [work dir]
 
 Needs a build with cast and hooks, and ffmpeg, ffprobe and openssl (exits 77, skipped, without them). Standard
 library only.
 """
+import http.server
 import json
 import os
 import re
@@ -16,6 +18,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -45,7 +48,53 @@ def media(d):
     }
     for name, args in files.items():
         subprocess.run(["ffmpeg", "-loglevel", "error", "-y"] + args + [os.path.join(d, name)], check=True)
+    # Streams for the second half: an HLS link, the same behind a host that wants headers, and a web video's picture
+    # and sound as two HLS links (what tests/fake_resolve.mjs hands out: v720, v360, sound).
+    hls = ["-c", "copy", "-f", "hls", "-hls_time", "2", "-hls_playlist_type", "vod"]
+    for folder in ("plain", "locked"):
+        os.makedirs(os.path.join(d, folder))
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", os.path.join(d, "direct.mp4")] + hls + [os.path.join(d, folder, "film.m3u8")], check=True)
+    src = os.path.join(d, "direct.mp4")
+    for name, keep in (("v720", "-an"), ("v360", "-an"), ("sound", "-vn")):
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", src, keep, "-c", "copy", "-f", "hls", "-hls_time", "2",
+                        "-hls_playlist_type", "vod", "-hls_segment_filename", os.path.join(d, name + "-%d.ts"), os.path.join(d, name + ".m3u8")], check=True)
     return d
+
+
+REFERRER, AGENT = "https://tv.example/", "TestTV/1.0"
+
+
+def serve(root, seen):
+    """The streams over HTTP on 127.0.0.1. /locked/ answers 403 unless asked with the right Referer and User-Agent, as
+    some IPTV hosts do; every request's path and headers are kept in seen."""
+    class Handler(http.server.SimpleHTTPRequestHandler):
+        def __init__(self, *a, **k):
+            super().__init__(*a, directory=root, **k)
+
+        def do_GET(self):
+            seen.append((self.path, self.headers.get("Referer"), self.headers.get("User-Agent")))
+            if self.path.startswith("/locked/") and (self.headers.get("Referer") != REFERRER or self.headers.get("User-Agent") != AGENT):
+                self.send_error(403)
+                return
+            super().do_GET()
+
+        def log_message(self, *a):
+            pass
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return "http://127.0.0.1:%d" % server.server_address[1]
+
+
+def iptv(home, base):
+    """A made-up channel whose one stream is behind the locked host, as a fresh copy of iptv-org's list."""
+    d = os.path.join(home, "iptv")
+    os.makedirs(d)
+    data = {"channels": [{"id": "Locked.zz", "name": "Locked Channel", "country": "ZZ", "categories": ["general"]}],
+            "streams": [{"channel": "Locked.zz", "url": base + "/locked/film.m3u8", "referrer": REFERRER, "user_agent": AGENT, "quality": "360p"}],
+            "countries": [{"code": "ZZ", "name": "Testland", "flag": ""}], "categories": [{"id": "general", "name": "General"}],
+            "logos": [], "blocklist": []}
+    for name, value in data.items():
+        json.dump(value, open(os.path.join(d, name + ".json"), "w"))
 
 
 class Hooks:
@@ -89,7 +138,7 @@ def main():
     files = media(tempfile.mkdtemp(dir=work, prefix="media-"))
     home = tempfile.mkdtemp(dir=work, prefix="home-")
     tv_log = open(os.path.join(work, "tv.log"), "w+")
-    tv = subprocess.Popen([sys.executable, os.path.join(HERE, "fake_cast_tv.py"), "--name", "Cast Test TV"], stdout=tv_log, stderr=subprocess.STDOUT)
+    tv = subprocess.Popen([sys.executable, os.path.join(HERE, "fake_cast_tv.py"), "--name", "Cast Test TV", "--no-mdns"], stdout=tv_log, stderr=subprocess.STDOUT)
 
     def tv_port():
         tv_log.flush()
@@ -100,10 +149,17 @@ def main():
     if not port:
         print("FAIL  the pretend TV didn't start: see " + tv_log.name)
         sys.exit(1)
-    # The TV is given by address (on 127.0.0.1, which local-network privacy and multicast-blocking networks leave
-    # alone); mDNS discovery is checked on its own below, and only reported where the machine lets it through.
+    # The TV is given by address, on 127.0.0.1: local-network privacy and multicast-blocking networks leave that alone,
+    # and nobody else on the network sees a pretend TV.
+    requests = []
+    base = serve(files, requests)
+    iptv(home, base)
+    open(os.path.join(home, "config.ini"), "w").write("[General]\nwebVideo=true\n")  # as a user who turned web videos on
+    resolver = os.path.join(HERE, "fake_resolve.mjs")
+    web_video = os.path.exists(os.path.join(HERE, "..", "resolver", "node_modules", "bare-env", "index.js"))
     app_log = open(os.path.join(work, "app.log"), "w")
-    proc = subprocess.Popen([app], env=dict(os.environ, OPENRAVE_HOME=home, OPENRAVE_CAST_DEVICE="127.0.0.1:%s:Cast Test TV" % port),
+    proc = subprocess.Popen([app], env=dict(os.environ, OPENRAVE_HOME=home, OPENRAVE_CAST_DEVICE="127.0.0.1:%s:Cast Test TV" % port,
+                                            OPENRAVE_RESOLVER=resolver, FAKE_STREAMS=base),
                             stdout=app_log, stderr=subprocess.STDOUT)
     try:
         if not wait(lambda: os.path.exists(os.path.join(home, "hooks.json")), 30):
@@ -126,8 +182,8 @@ def main():
         # Found, then connected.
         tvs = wait(lambda: [d for d in h.json("cast") if d.get("name") == "Cast Test TV" and d.get("host") == "127.0.0.1"], 20)
         check(bool(tvs), "the pretend TV shows in the list")
-        heard = wait(lambda: [d for d in h.json("cast") if d.get("model") == "Fake Cast TV"], 8)
-        print(("ok    " if heard else "skip  ") + "mDNS discovery found it too" + ("" if heard else " (multicast doesn't get through here)"))
+        # It isn't announced on the network (other people's devices would see a pretend TV): mDNS is covered by the unit
+        # tests, and by running tests/fake_cast_tv.py on its own.
         if not tvs:
             raise SystemExit
         check(h("cast=to:" + tvs[0]["id"]).startswith("ok"), "connecting to it")
@@ -216,6 +272,61 @@ def main():
         check(bool(back) and abs(back.get("position", -9) - at) < 2.5 and back.get("paused") is False,
               "This computer carries on here, playing, from the TV's spot (%.1f vs %.1f)" % (back.get("position", -1), at))
 
+        # Streams (stage 2). The TV stays picked; each thing opened goes to it as it opens.
+        h("click=castButton")
+        time.sleep(0.5)
+        h("click=castTo:Cast Test TV")
+        wait(lambda: state().get("state") in ("ready", "playing"), 20)
+
+        def opened(command, server_path):
+            """Open something in the player and wait until the TV plays it; what the TV saw meanwhile."""
+            since = mark()
+            h(command)
+            st = wait(lambda: state().get("state") == "playing" and server_path in (state().get("note", "") + tv_says(since)) and state(), 30) or {}
+            time.sleep(0.5)
+            return st, tv_says(since)
+
+        # A plain HLS link: the TV fetches it straight from its host; OpenRave isn't in the way.
+        st, seen = opened("open=" + base + "/plain/film.m3u8", "/plain/film.m3u8")
+        check(bool(st), "an HLS link plays on the TV")
+        check(("loading " + base + "/plain/film.m3u8") in seen and "hls" in seen and "REFUSED" not in seen,
+              "the TV fetched the link itself, as HLS")
+
+        # A channel whose host wants headers: through OpenRave, which sends them; the TV fetches only from OpenRave.
+        del requests[:]
+        st, seen = opened("channel=Locked.zz", "stream.mp4")
+        check(bool(st), "a channel that needs headers plays on the TV")
+        check("loading http://127.0.0.1:" in seen and "/stream.mp4" in seen and "REFUSED" not in seen and "video h264, audio aac" in seen,
+              "it went through OpenRave, copied into one MP4 stream")
+        locked = [r for r in requests if r[0].startswith("/locked/")]
+        check(bool(locked) and all(r[1] == REFERRER and r[2] == AGENT for r in locked),
+              "OpenRave asked the host with its referrer and user agent (%d requests)" % len(locked))
+
+        # A plain link the TV refuses (MKV with AC-3 sound): sent straight, refused, then through OpenRave, converted.
+        st, seen = opened("open=" + base + "/ac3.mkv", "/stream.mp4")
+        check(bool(st) and "sound" in st.get("note", ""), "a link the TV refused plays after all, its sound converted")
+        check("REFUSED" in seen and seen.rindex("REFUSED") < seen.rindex("/stream.mp4") and "video h264, audio aac" in seen,
+              "first straight (refused), then through OpenRave as MP4 with AAC")
+        since = mark()
+        h("cast=seek:6")
+        st = wait(lambda: state().get("state") == "playing" and 6 <= state().get("position", 0) < 9 and state(), 20) or {}
+        check(bool(st), "seeking it starts the relay again from there (%.1f)" % st.get("position", -1))
+
+        # A web video: its picture and sound links merged into one stream by OpenRave.
+        if web_video:
+            st, seen = opened("open=dQw4w9WgXcQ", "/stream.mp4")
+            check(bool(st), "a web video plays on the TV")
+            check("video h264, audio aac" in seen and "REFUSED" not in seen,
+                  "its separate picture and sound arrive as one MP4 stream")
+            check(any(r[0].startswith("/sound") for r in requests) and any(r[0].startswith("/v720") for r in requests),
+                  "OpenRave fetched both the picture and the sound")
+        else:
+            print("skip  web videos (the resolver's packages aren't installed)")
+        h("click=castButton")
+        time.sleep(0.5)
+        h("click=castHere")
+        wait(lambda: state().get("state") == "", 5)
+
         # The TV disappears mid-film: on here, paused, where it was.
         h("click=castButton")
         time.sleep(0.5)
@@ -229,9 +340,9 @@ def main():
         check(bool(gone) and abs(gone.get("position", -9) - at) < 3, "a TV that disappears: on here, paused, from its spot (%.1f vs %.1f)"
               % (gone.get("position", -1), at))
         # A new TV on the same port, so the address the app was given still points at it.
-        tv = subprocess.Popen([sys.executable, os.path.join(HERE, "fake_cast_tv.py"), "--name", "Cast Test TV", "--port", port],
+        tv = subprocess.Popen([sys.executable, os.path.join(HERE, "fake_cast_tv.py"), "--name", "Cast Test TV", "--no-mdns", "--port", port],
                               stdout=tv_log, stderr=subprocess.STDOUT)
-        check(bool(wait(lambda: "Cast on port %s" % port in tv_says(0).split("answering mDNS")[-1], 20)), "the TV comes back")
+        check(bool(wait(lambda: tv_says(0).count("Cast on port %s" % port) >= 2, 20)), "the TV comes back")
 
         # Quitting while casting asks first; Quit stops the TV.
         h("click=castButton")

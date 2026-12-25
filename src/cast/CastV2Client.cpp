@@ -200,6 +200,8 @@ void CastV2Client::load(const Media &media)
     setState(State::Loading);
     send(MediaNs, load, m_transport);
     m_poll.start();
+    if (!m_heartbeat.isActive() && m_socket.state() == QAbstractSocket::ConnectedState)
+        m_heartbeat.start(); // a refused load stopped it: this one's a retry on the same connection
 }
 
 void CastV2Client::media(const QJsonObject &command)

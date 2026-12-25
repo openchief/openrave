@@ -2,6 +2,7 @@
 
 #include "CastDevices.h"
 #include "CastFormats.h"
+#include "CastPipeline.h"
 #include "CastV2Client.h"
 #include "MediaServer.h"
 
@@ -64,6 +65,10 @@ public:
     // with subtitleStream (-1: none). "" when it's on its way, else why not.
     Q_INVOKABLE QString playFile(const QString &path, const QString &title, double start = 0, int audio = -1,
                                  const QString &subtitles = {}, int subtitleStream = -1);
+    // Play a stream on the TV: an IPTV channel, a link, or a web video (its picture and sound links), as
+    // MpvPlayer::streamSource gives it. Straight to the TV when it can fetch it itself; through OpenRave when it needs
+    // headers, is a web video, or the TV refused it. "" when it's on its way, else why not.
+    Q_INVOKABLE QString playStream(const QVariantMap &source, const QString &title, double start = 0);
     Q_INVOKABLE void play() { m_client.play(); }
     Q_INVOKABLE void pause() { m_client.pause(); }
     Q_INVOKABLE void seek(double seconds); // a repackaged or converted stream starts again from there
@@ -83,10 +88,14 @@ private:
     CastV2Client m_client;
     MediaServer m_server;
     void send(double start); // (re)load what's playing from start seconds
+    void relay(double start); // a link through OpenRave: probed first (off this thread), then sent
 
     QVariantMap m_device; // the TV in use, as CastDevices lists it
     // What's playing: the file, how it goes (CastFormats::Plan), and where its stream started (the TV counts from 0).
-    QString m_path, m_title, m_subtitles, m_error;
+    QString m_path, m_title, m_subtitles, m_error; // m_path: what's playing (a file, or a stream's link)
+    CastPipeline::Source m_source; // a stream: its links, headers, live
+    bool m_stream = false, m_relayed = false; // a stream; going through OpenRave
+    int m_generation = 0; // a probe that comes back after something else was sent is dropped
     int m_subtitleStream = -1;
     CastFormats::Plan m_plan;
     double m_offset = 0, m_duration = 0, m_last = 0;

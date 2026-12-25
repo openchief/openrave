@@ -557,7 +557,7 @@ A library section of free-to-air channels, played by libmpv like anything else. 
 
 ---
 
-## 7d. Cast (in progress; build feature `cast`: stage 1 built)
+## 7d. Cast (in progress; build feature `cast`: stages 1 and 2 built)
 
 Play what OpenRave plays on a TV: Cast devices (Chromecast, Google TV, Android TV, TVs with Cast built in) and DLNA
 renderers (most other smart TVs). Its own feature, not part of the library: a player-only build can cast too.
@@ -569,7 +569,8 @@ renderers (most other smart TVs). Its own feature, not part of the library: a pl
   (usually the sound; video as H.264 at the source's size, at most 1080p, with the hardware encoder where there is
   one). A seek in a converted stream restarts the conversion there.
 - **IPTV channels and stream links:** straight to the TV; relayed through OpenRave when they need headers (referrer,
-  user agent) the TV won't send.
+  user agent) the TV won't send, or when the TV turns the link down (then probed and converted as needed). Probing a
+  link reads the network, so it runs off the UI thread. Copied AAC from TS/HLS goes through `aac_adtstoasc`.
 - **Web videos:** always relayed, picture and sound merged into one stream (the site's links work only from here).
 - **Subtitles:** the chosen one, converted to WebVTT and sent to the TV (DLNA only where the TV takes a subtitle link);
   ASS styling is lost. **Audio:** the chosen track; changing it restarts the stream on the TV at the same spot.

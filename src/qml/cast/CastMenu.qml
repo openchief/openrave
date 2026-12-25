@@ -28,15 +28,20 @@ BarButton {
         const sub = tracks.find((t) => t.type === "sub" && t.selected)
         return { audio: audio ? audio.index : -1, subFile: sub && sub.file ? sub.file : "", subIndex: sub && !sub.file ? sub.index : -1 }
     }
-    function key() { const s = selection(); return [player.filePath, s.audio, s.subFile, s.subIndex].join("|") }
+    // What the TV has: a file with its picked tracks, or a stream by its link (its tracks fill in as it opens, and
+    // aren't sent).
+    function key() {
+        if (player.filePath === "") return player.streamSource().video ?? ""
+        const s = selection()
+        return [player.filePath, s.audio, s.subFile, s.subIndex].join("|")
+    }
     function send() {
         if (!CastSession.active || !player.loaded) return
-        if (player.filePath === "") { // links, channels and web videos come in the next stage
-            view.notice(qsTr("%1 can't play this yet: only files on this computer can be cast for now.").arg(CastSession.deviceName), "")
-            return
-        }
         const s = selection()
-        const why = CastSession.playFile(player.filePath, player.fileName, player.position, s.audio, s.subFile, s.subIndex)
+        // A file on this computer, or a stream (a channel, a link, a web video) by its own links.
+        const why = player.filePath !== "" ? CastSession.playFile(player.filePath, player.fileName, player.position, s.audio, s.subFile, s.subIndex)
+                  : player.streamSource().video ? CastSession.playStream(player.streamSource(), player.fileName, player.position)
+                  : qsTr("This can't be played on a TV.")
         if (why !== "") { view.notice(why, ""); return }
         sent = key()
     }
@@ -73,11 +78,16 @@ BarButton {
             })
         }
     }
+    // Something new opened, or another audio or subtitle track picked: to the TV, from where it is. Checked once the
+    // player has settled (a new file changes its tracks before it names itself), and only if it differs from what's there.
+    function check() {
+        if (CastSession.active && player.loaded && CastSession.state !== "connecting" && !sendWhenReady && key() !== sent)
+            send()
+    }
     Connections {
         target: button.player
-        // Something new opened, or another audio or subtitle track picked: to the TV, from where it is.
-        function onLoadedChanged() { if (CastSession.active && button.player.loaded && CastSession.state !== "connecting") button.send() }
-        function onTracksChanged() { if (CastSession.casting && button.sent !== "" && button.key() !== button.sent) button.send() }
+        function onLoadedChanged() { Qt.callLater(button.check) }
+        function onTracksChanged() { Qt.callLater(button.check) }
     }
 
     // ---- The list ----

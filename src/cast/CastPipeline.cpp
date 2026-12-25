@@ -5,6 +5,7 @@
 
 extern "C" {
 #include <libavcodec/avcodec.h>
+#include <libavcodec/bsf.h>
 #include <libavformat/avformat.h>
 #include <libavutil/audio_fifo.h>
 #include <libavutil/channel_layout.h>
@@ -32,15 +33,29 @@ QString err(int code)
 
 struct Input {
     AVFormatContext *ctx = nullptr;
+    int64_t last = INT64_MIN; // the newest timestamp read (AV_TIME_BASE), to read two inputs side by side
+    bool done = false;
     ~Input() { avformat_close_input(&ctx); }
-    bool open(const QString &path, std::atomic<bool> *stop = nullptr)
+    bool open(const QString &path, const CastPipeline::Source &source = {}, std::atomic<bool> *stop = nullptr)
     {
         ctx = avformat_alloc_context();
         if (stop) {
             ctx->interrupt_callback.callback = [](void *o) { return static_cast<std::atomic<bool> *>(o)->load() ? 1 : 0; };
             ctx->interrupt_callback.opaque = stop;
         }
-        if (avformat_open_input(&ctx, path.toUtf8().constData(), nullptr, nullptr) < 0)
+        AVDictionary *opts = nullptr;
+        if (path.startsWith(QLatin1String("http://")) || path.startsWith(QLatin1String("https://"))) {
+            if (!source.referrer.isEmpty())
+                av_dict_set(&opts, "referer", source.referrer.constData(), 0);
+            if (!source.userAgent.isEmpty())
+                av_dict_set(&opts, "user_agent", source.userAgent.constData(), 0);
+            av_dict_set(&opts, "reconnect", "1", 0); // a dropped connection mid-film picks up again
+            av_dict_set(&opts, "reconnect_streamed", "1", 0);
+            av_dict_set(&opts, "rw_timeout", "15000000", 0); // 15 s without data: give up rather than hang
+        }
+        const int r = avformat_open_input(&ctx, path.toUtf8().constData(), nullptr, &opts);
+        av_dict_free(&opts);
+        if (r < 0)
             return false; // ctx is freed on failure
         return avformat_find_stream_info(ctx, nullptr) >= 0;
     }
@@ -54,10 +69,10 @@ QString tag(AVStream *s, const char *key)
 
 } // namespace
 
-std::optional<CastFormats::Probe> CastPipeline::probe(const QString &input)
+std::optional<CastFormats::Probe> CastPipeline::probe(const Source &source)
 {
     Input in;
-    if (!in.open(input))
+    if (!in.open(source.video, source))
         return std::nullopt;
     CastFormats::Probe p;
     p.container = QString::fromUtf8(in.ctx->iformat->name);
@@ -84,6 +99,26 @@ std::optional<CastFormats::Probe> CastPipeline::probe(const QString &input)
             p.subtitles << s;
         }
     }
+    // A web video's sound comes from its own link: its audio streams instead (indexes in that input).
+    if (!source.audio.isEmpty()) {
+        Input sound;
+        if (!sound.open(source.audio, source))
+            return std::nullopt;
+        p.audio.clear();
+        for (unsigned i = 0; i < sound.ctx->nb_streams; ++i) {
+            const AVCodecParameters *c = sound.ctx->streams[i]->codecpar;
+            if (c->codec_type != AVMEDIA_TYPE_AUDIO)
+                continue;
+            CastFormats::Stream s;
+            s.index = int(i);
+            s.codec = QString::fromUtf8(avcodec_get_name(c->codec_id));
+            s.channels = c->ch_layout.nb_channels;
+            s.isDefault = p.audio.isEmpty();
+            p.audio << s;
+        }
+    }
+    if (source.live)
+        p.duration = 0;
     return p;
 }
 
@@ -179,8 +214,8 @@ QByteArray CastPipeline::webvtt(const QString &input, int stream, double offset)
 
 // ---- CastStream ----
 
-CastStream::CastStream(const QString &input, const CastFormats::Plan &plan, double start, int maxHeight, QObject *parent)
-    : QIODevice(parent), m_input(input), m_plan(plan), m_start(start), m_maxHeight(maxHeight)
+CastStream::CastStream(const CastPipeline::Source &source, const CastFormats::Plan &plan, double start, int maxHeight, QObject *parent)
+    : QIODevice(parent), m_source(source), m_plan(plan), m_start(source.live ? 0 : start), m_maxHeight(maxHeight)
 {
     open(QIODevice::ReadOnly);
     m_worker = std::thread([this] { run(); });
@@ -275,24 +310,34 @@ struct Transcoder {
 void CastStream::run()
 {
     QString why;
-    Input in;
+    Input in, sound; // sound: a web video's second input
+    Input *ain = &in; // where the audio stream is
     AVFormatContext *oc = nullptr;
     AVIOContext *io = nullptr;
     AVPacket *pkt = av_packet_alloc();
     Transcoder vt, at;
+    AVBSFContext *adts = nullptr; // copied AAC from a TS or HLS stream: ADTS frames, which MP4 can't hold as they are
     int vIn = -1, aIn = -1, vOut = -1, aOut = -1;
     int64_t base = AV_NOPTS_VALUE; // the first timestamp sent, in AV_TIME_BASE: everything starts from 0 after it
 
     const auto fail = [&why](const QString &text) { if (why.isEmpty()) why = text; return false; };
     const auto setup = [&]() -> bool {
-        if (!in.open(m_input, &m_stop))
-            return fail(tr("Couldn't open the file."));
+        if (!in.open(m_source.video, m_source, &m_stop))
+            return fail(m_source.video.contains(QLatin1String("://")) ? tr("Couldn't open the stream.") : tr("Couldn't open the file."));
+        if (!m_source.audio.isEmpty()) {
+            if (!sound.open(m_source.audio, m_source, &m_stop))
+                return fail(tr("Couldn't open the stream's sound."));
+            ain = &sound;
+        }
         vIn = av_find_best_stream(in.ctx, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
         if (vIn >= 0 && (in.ctx->streams[vIn]->disposition & AV_DISPOSITION_ATTACHED_PIC))
             vIn = -1; // cover art isn't video
         aIn = m_plan.audio;
-        if (m_start > 0)
+        if (m_start > 0) {
             avformat_seek_file(in.ctx, -1, INT64_MIN, int64_t(m_start * AV_TIME_BASE), int64_t(m_start * AV_TIME_BASE), 0);
+            if (ain != &in)
+                avformat_seek_file(ain->ctx, -1, INT64_MIN, int64_t(m_start * AV_TIME_BASE), int64_t(m_start * AV_TIME_BASE), 0);
+        }
         if (avformat_alloc_output_context2(&oc, nullptr, "mp4", nullptr) < 0)
             return fail(tr("Couldn't make the stream."));
         auto *buffer = static_cast<unsigned char *>(av_malloc(65536));
@@ -363,12 +408,22 @@ void CastStream::run()
             }
         }
         // Audio: the chosen track, copied, or decoded, resampled to stereo 48 kHz and encoded as AAC.
-        if (aIn >= 0 && aIn < int(in.ctx->nb_streams)) {
-            AVStream *is = in.ctx->streams[aIn];
+        if (aIn >= 0 && aIn < int(ain->ctx->nb_streams)) {
+            AVStream *is = ain->ctx->streams[aIn];
             AVStream *os = avformat_new_stream(oc, nullptr);
             aOut = os->index;
             if (!m_plan.convertAudio) {
                 avcodec_parameters_copy(os->codecpar, is->codecpar);
+                const QString container = QString::fromUtf8(ain->ctx->iformat->name);
+                if (is->codecpar->codec_id == AV_CODEC_ID_AAC && (container.contains(QLatin1String("mpegts")) || container.contains(QLatin1String("hls")))) {
+                    const AVBitStreamFilter *f = av_bsf_get_by_name("aac_adtstoasc");
+                    if (f && av_bsf_alloc(f, &adts) == 0) {
+                        avcodec_parameters_copy(adts->par_in, is->codecpar);
+                        adts->time_base_in = is->time_base;
+                        if (av_bsf_init(adts) < 0)
+                            av_bsf_free(&adts);
+                    }
+                }
                 os->codecpar->codec_tag = 0;
                 os->time_base = is->time_base;
             } else {
@@ -410,8 +465,10 @@ void CastStream::run()
         if (vOut < 0 && aOut < 0)
             return fail(tr("There's nothing to play in this file."));
         AVDictionary *opts = nullptr;
-        // Fragments a TV can play as they arrive, from a stream that can't seek back to write an index.
-        av_dict_set(&opts, "movflags", "frag_keyframe+empty_moov+default_base_moof", 0);
+        // Fragments a TV can play as they arrive, from a stream that can't seek back to write an index. delay_moov: the
+        // header waits for the first fragment, which has what a copied stream only says in its first packets (AAC's
+        // configuration from a TS) and where it really starts.
+        av_dict_set(&opts, "movflags", "frag_keyframe+empty_moov+default_base_moof+delay_moov", 0);
         const int r = avformat_write_header(oc, &opts);
         av_dict_free(&opts);
         return r >= 0 || fail(tr("Couldn't start the stream: %1").arg(err(r)));
@@ -483,7 +540,7 @@ void CastStream::run()
             return true;
         while (avcodec_receive_frame(at.dec, at.frame) == 0) {
             const int64_t ts = at.frame->best_effort_timestamp;
-            const AVRational tb = in.ctx->streams[aIn]->time_base;
+            const AVRational tb = ain->ctx->streams[aIn]->time_base;
             if (ts != AV_NOPTS_VALUE && av_rescale_q(ts, tb, AV_TIME_BASE_Q) < base) {
                 av_frame_unref(at.frame);
                 continue;
@@ -507,13 +564,24 @@ void CastStream::run()
 
     bool ok = setup();
     while (ok && !m_stop) {
-        const int r = av_read_frame(in.ctx, pkt);
+        // One input, or two side by side: the one that's behind in time reads next.
+        Input *from = &in;
+        if (ain != &in && (in.done || (!ain->done && ain->last < in.last)))
+            from = ain;
+        if (from->done)
+            break;
+        const int r = av_read_frame(from->ctx, pkt);
         if (r < 0) {
             if (r != AVERROR_EOF && !m_stop)
-                why = tr("Reading the file failed: %1").arg(err(r));
-            break;
+                why = tr("Reading failed: %1").arg(err(r));
+            from->done = true;
+            if (r != AVERROR_EOF || ain == &in || (in.done && ain->done))
+                break;
+            continue;
         }
-        const bool v = pkt->stream_index == vIn, a = pkt->stream_index == aIn;
+        if (const int64_t t = pkt->dts != AV_NOPTS_VALUE ? pkt->dts : pkt->pts; t != AV_NOPTS_VALUE)
+            from->last = av_rescale_q(t, from->ctx->streams[pkt->stream_index]->time_base, AV_TIME_BASE_Q);
+        const bool v = from == &in && pkt->stream_index == vIn, a = from == ain && pkt->stream_index == aIn;
         if (!v && !a) {
             av_packet_unref(pkt);
             continue;
@@ -521,7 +589,7 @@ void CastStream::run()
         if (base == AV_NOPTS_VALUE) { // everything sent starts at the first packet after the seek
             const int64_t ts = pkt->dts != AV_NOPTS_VALUE ? pkt->dts : pkt->pts;
             if (ts != AV_NOPTS_VALUE)
-                base = av_rescale_q(ts, in.ctx->streams[pkt->stream_index]->time_base, AV_TIME_BASE_Q);
+                base = av_rescale_q(ts, from->ctx->streams[pkt->stream_index]->time_base, AV_TIME_BASE_Q);
         }
         if (base == AV_NOPTS_VALUE) {
             av_packet_unref(pkt);
@@ -532,14 +600,35 @@ void CastStream::run()
         } else if (a && at.enc) {
             ok = audio(pkt);
         } else { // copied as it is, onto the new timeline
-            AVStream *is = in.ctx->streams[pkt->stream_index];
+            AVStream *is = from->ctx->streams[pkt->stream_index];
             const int out = v ? vOut : aOut;
+            if (pkt->dts == AV_NOPTS_VALUE)
+                pkt->dts = pkt->pts;
+            if (pkt->pts == AV_NOPTS_VALUE)
+                pkt->pts = pkt->dts;
+            // Before where the stream starts (two inputs never begin at quite the same time): left out, or its
+            // timestamps would go below zero and the muxer would refuse the rest.
+            if (pkt->dts == AV_NOPTS_VALUE || av_rescale_q(pkt->dts, is->time_base, AV_TIME_BASE_Q) < base) {
+                av_packet_unref(pkt);
+                continue;
+            }
             pkt->pts = shift(pkt->pts, is->time_base);
             pkt->dts = shift(pkt->dts, is->time_base);
             av_packet_rescale_ts(pkt, is->time_base, oc->streams[out]->time_base);
             pkt->stream_index = out;
             pkt->pos = -1;
-            ok = av_interleaved_write_frame(oc, pkt) >= 0;
+            if (a && adts) { // ADTS to plain AAC on the way through
+                const AVRational tb = oc->streams[out]->time_base;
+                av_packet_rescale_ts(pkt, tb, adts->time_base_in);
+                ok = av_bsf_send_packet(adts, pkt) >= 0;
+                while (ok && av_bsf_receive_packet(adts, pkt) == 0) {
+                    av_packet_rescale_ts(pkt, adts->time_base_out, tb);
+                    pkt->stream_index = out;
+                    ok = av_interleaved_write_frame(oc, pkt) >= 0;
+                }
+            } else {
+                ok = av_interleaved_write_frame(oc, pkt) >= 0;
+            }
         }
         av_packet_unref(pkt);
     }
@@ -554,6 +643,7 @@ void CastStream::run()
     if (oc && io)
         avio_flush(io);
     av_packet_free(&pkt);
+    av_bsf_free(&adts);
     if (io) {
         av_freep(&io->buffer);
         avio_context_free(&io);

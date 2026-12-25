@@ -41,9 +41,10 @@ What you leave out isn't in the app at all.
   where; the control bar, keys and volume work the TV. Files on this computer are served to the TV by OpenRave: sent as
   they are when the TV plays them, repackaged (e.g. MKV) or converted (sound to AAC, video to H.264 at most 1080p)
   when it doesn't, with the subtitles and audio track you picked. A TV that disappears hands back to OpenRave, paused;
-  quitting while casting asks first. Your computer and the TV must be on the same network; the first time, allow
-  OpenRave to find devices on the local network and to accept incoming connections. Links, channels and web videos
-  are next.
+  quitting while casting asks first. IPTV channels, stream links and web videos cast too: a link the TV can fetch
+  itself goes straight to it; one whose host wants headers, a web video (its picture and sound merged into one), or a
+  link the TV turns down goes through OpenRave, converted as needed. Your computer and the TV must be on the same
+  network; the first time, allow OpenRave to find devices on the local network and to accept incoming connections.
 - Keys: <kbd>Space</kbd> play/pause, <kbd>←</kbd>/<kbd>→</kbd> 10 s, <kbd>↑</kbd>/<kbd>↓</kbd> volume,
   <kbd>M</kbd> mute, <kbd>R</kbd> record, <kbd>F</kbd> or double-click full screen.
 

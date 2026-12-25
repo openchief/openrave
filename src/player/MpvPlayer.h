@@ -140,6 +140,9 @@ public:
 
     // Opens paused at the start, so nothing plays until the room says so.
     Q_INVOKABLE void load(const QUrl &file);
+    // What a stream that's open is fetched from, for casting: { video, audio (a web video's sound, or ""), referrer,
+    // userAgent, live }. {} for a file (filePath has it) or when nothing is open.
+    Q_INVOKABLE QVariantMap streamSource() const;
     // A web video by its 11-character ID, or a pasted link with one in it (VideoLink.h): resolver/resolve.mjs finds its
     // stream in a separate process, then it opens like load(). Only the ID goes on, so nothing outside the app chooses
     // what mpv fetches. Errors land in `error`.

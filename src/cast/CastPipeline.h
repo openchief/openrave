@@ -13,8 +13,18 @@
 // repackaged or converted stream a TV fetches (CastFormats::Plan says which streams are copied and which converted).
 namespace CastPipeline {
 
-// What's in a file (or, later, a link): its container and streams. nullopt if FFmpeg can't open it.
-std::optional<CastFormats::Probe> probe(const QString &input);
+// What a stream is made from: a file or a link, and for a web video its sound from a second link.
+struct Source {
+    QString video; // a path or an http(s) link
+    QString audio; // a second link for the sound, or ""
+    QByteArray referrer, userAgent; // what some hosts want with each request (line breaks already stripped)
+    bool live = false; // live TV: no seeking, sent to the TV as live
+};
+
+// What's in a file or link: its container and streams (a web video's: the picture's, with the sound's audio). nullopt
+// if FFmpeg can't open it.
+std::optional<CastFormats::Probe> probe(const Source &source);
+inline std::optional<CastFormats::Probe> probe(const QString &path) { return probe(Source{path, {}, {}, {}, false}); }
 
 // A subtitle stream as WebVTT, its times moved back by offset seconds (a stream that starts later in the film).
 // stream -1: the first subtitle stream (an .srt or .ass file has just the one). Empty if there's none.
@@ -33,7 +43,8 @@ class CastStream : public QIODevice
     Q_OBJECT
 
 public:
-    CastStream(const QString &input, const CastFormats::Plan &plan, double start, int maxHeight = 1080, QObject *parent = nullptr);
+    CastStream(const CastPipeline::Source &source, const CastFormats::Plan &plan, double start, int maxHeight = 1080,
+               QObject *parent = nullptr);
     ~CastStream() override;
 
     bool isSequential() const override { return true; }
@@ -50,7 +61,7 @@ private:
     bool push(const uint8_t *data, int size); // from the worker: waits while the buffer is full; false once stopped
     static int write(void *opaque, const uint8_t *data, int size);
 
-    const QString m_input;
+    const CastPipeline::Source m_source;
     const CastFormats::Plan m_plan;
     const double m_start;
     const int m_maxHeight;
