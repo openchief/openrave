@@ -557,7 +557,7 @@ A library section of free-to-air channels, played by libmpv like anything else. 
 
 ---
 
-## 7d. Cast (planned; build feature `cast`)
+## 7d. Cast (in progress; build feature `cast`: stage 1 built)
 
 Play what OpenRave plays on a TV: Cast devices (Chromecast, Google TV, Android TV, TVs with Cast built in) and DLNA
 renderers (most other smart TVs). Its own feature, not part of the library: a player-only build can cast too.

@@ -1,4 +1,5 @@
 #include "CastDevices.h"
+#include "Features.h"
 #include "MdnsData.h"
 
 #include <QNetworkDatagram>
@@ -28,6 +29,16 @@ CastDevices::CastDevices(QObject *parent) : QObject(parent)
     m_ask.setInterval(AskEveryMs);
     connect(&m_ask, &QTimer::timeout, this, &CastDevices::ask);
     connect(&m_socket, &QUdpSocket::readyRead, this, &CastDevices::read);
+    // Hooks builds only (tests): OPENRAVE_CAST_DEVICE=<host>:<port>:<name> lists a TV without asking the network, for
+    // machines where multicast doesn't get through (a test's pretend TV on 127.0.0.1). Never forgotten.
+    if (BuildFeatures::Hooks) {
+        const QStringList parts = qEnvironmentVariable("OPENRAVE_CAST_DEVICE").split(QLatin1Char(':'));
+        if (parts.size() >= 3 && !QHostAddress(parts[0]).isNull() && parts[1].toUInt() > 0) {
+            const QString name = clean(parts.mid(2).join(QLatin1Char(':')));
+            m_devices.insert(QStringLiteral("env:") + name, {QStringLiteral("env:") + name, name, QStringLiteral("Set by OPENRAVE_CAST_DEVICE"),
+                                                             QHostAddress(parts[0]), quint16(parts[1].toUInt()), std::numeric_limits<qint64>::max()});
+        }
+    }
 }
 
 void CastDevices::setSearching(bool on)
@@ -106,7 +117,7 @@ void CastDevices::read()
 void CastDevices::expire()
 {
     const qint64 now = m_clock.elapsed();
-    const auto n = m_devices.removeIf([now](const auto &it) { return now - it.value().seen > ForgetAfterMs; });
+    const auto n = m_devices.removeIf([now](const auto &it) { return it.value().seen != std::numeric_limits<qint64>::max() && now - it.value().seen > ForgetAfterMs; });
     if (n > 0)
         emit changed();
 }

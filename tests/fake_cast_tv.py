@@ -393,6 +393,7 @@ def mdns(tv, port):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--name", default="OpenRave Test TV")
+    ap.add_argument("--port", type=int, default=0, help="the Cast port (default: any free one)")
     ap.add_argument("--show", action="store_true", help="play it in an mpv window")
     ap.add_argument("--mkv", action="store_true", help="also take Matroska (newer Cast devices do)")
     ap.add_argument("--video", default="h264,vp8,vp9", help="video codecs it plays")
@@ -408,7 +409,7 @@ def main():
     context.load_cert_chain(cert, key)
     server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    server.bind(("", 0))
+    server.bind(("", args.port))
     server.listen()
     port = server.getsockname()[1]
     threading.Thread(target=mdns, args=(tv, port), daemon=True).start()

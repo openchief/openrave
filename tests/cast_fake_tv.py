@@ -90,12 +90,25 @@ def main():
     home = tempfile.mkdtemp(dir=work, prefix="home-")
     tv_log = open(os.path.join(work, "tv.log"), "w+")
     tv = subprocess.Popen([sys.executable, os.path.join(HERE, "fake_cast_tv.py"), "--name", "Cast Test TV"], stdout=tv_log, stderr=subprocess.STDOUT)
+
+    def tv_port():
+        tv_log.flush()
+        tv_log.seek(0)
+        m = re.search(r"Cast on port (\d+)", tv_log.read())
+        return m and m.group(1)
+    port = wait(tv_port, 20)
+    if not port:
+        print("FAIL  the pretend TV didn't start: see " + tv_log.name)
+        sys.exit(1)
+    # The TV is given by address (on 127.0.0.1, which local-network privacy and multicast-blocking networks leave
+    # alone); mDNS discovery is checked on its own below, and only reported where the machine lets it through.
     app_log = open(os.path.join(work, "app.log"), "w")
-    proc = subprocess.Popen([app], env=dict(os.environ, OPENRAVE_HOME=home), stdout=app_log, stderr=subprocess.STDOUT)
+    proc = subprocess.Popen([app], env=dict(os.environ, OPENRAVE_HOME=home, OPENRAVE_CAST_DEVICE="127.0.0.1:%s:Cast Test TV" % port),
+                            stdout=app_log, stderr=subprocess.STDOUT)
     try:
         if not wait(lambda: os.path.exists(os.path.join(home, "hooks.json")), 30):
             check(False, "the app started (hooks answered)")
-            return
+            raise SystemExit
         h = Hooks(home)
 
         def tv_says(since):
@@ -111,10 +124,12 @@ def main():
             return h.json("cast=state")
 
         # Found, then connected.
-        tvs = wait(lambda: [d for d in h.json("cast") if d.get("name") == "Cast Test TV"], 20)
+        tvs = wait(lambda: [d for d in h.json("cast") if d.get("name") == "Cast Test TV" and d.get("host") == "127.0.0.1"], 20)
         check(bool(tvs), "the pretend TV shows in the list")
+        heard = wait(lambda: [d for d in h.json("cast") if d.get("model") == "Fake Cast TV"], 8)
+        print(("ok    " if heard else "skip  ") + "mDNS discovery found it too" + ("" if heard else " (multicast doesn't get through here)"))
         if not tvs:
-            return
+            raise SystemExit
         check(h("cast=to:" + tvs[0]["id"]).startswith("ok"), "connecting to it")
         check(bool(wait(lambda: state().get("state") == "ready", 15)), "its player starts (ready)")
 
@@ -138,7 +153,7 @@ def main():
         h("cast=play")
         check(bool(wait(lambda: state().get("state") == "playing", 5)), "play again")
         h("cast=volume:30")
-        check(bool(wait(lambda: abs(state().get("volume", 0) - 0.3) < 0.02, 5)), "volume (the TV's own)")
+        check(bool(wait(lambda: abs(state().get("volume", 0) - 30) < 2, 5)), "volume (the TV's own)")
 
         # Repackaged: MKV with H.264 + AAC, and its subtitle track as WebVTT.
         answer, st, seen = play("subs.mkv", "|subs=#2")
@@ -174,8 +189,67 @@ def main():
         since = mark()
         h("cast=stop")
         check(bool(wait(lambda: state().get("state") == "" and "STOP" in tv_says(since), 5)), "stop closes the TV's player")
-        h("quit")
-        proc.wait(timeout=10)
+
+        # The way a user does it: the player's cast button, its list, the bar as the remote, back here.
+        def local():
+            return h.json("state").get("player", {})
+        h("file=" + os.path.join(files, "direct.mp4"))
+        check(bool(wait(lambda: local().get("loaded"), 15)), "a file opens in the player")
+        h("play")
+        time.sleep(2)
+        check(h("click=castButton").startswith("ok"), "the cast button opens its list")
+        time.sleep(0.5)
+        check(h("click=castTo:Cast Test TV").startswith("ok"), "the pretend TV is in the list")
+        st = wait(lambda: state().get("state") == "playing" and state(), 20) or {}
+        check(bool(st) and st.get("position", 0) >= 1.5, "what's open goes to the TV, from where it was (%.1f s)" % st.get("position", -1))
+        check(local().get("paused") is True, "our own player waits paused")
+        h("key=Space")
+        check(bool(wait(lambda: state().get("state") == "paused", 5)), "Space pauses the TV")
+        h("key=Space")
+        check(bool(wait(lambda: state().get("state") == "playing", 5)), "Space plays it again")
+        time.sleep(1)
+        at = state().get("position", 0)
+        h("click=castButton")
+        time.sleep(0.5)
+        h("click=castHere")
+        back = wait(lambda: state().get("state") == "" and local().get("paused") is False and local(), 5) or {}  # mpv reports a moment later
+        check(bool(back) and abs(back.get("position", -9) - at) < 2.5 and back.get("paused") is False,
+              "This computer carries on here, playing, from the TV's spot (%.1f vs %.1f)" % (back.get("position", -1), at))
+
+        # The TV disappears mid-film: on here, paused, where it was.
+        h("click=castButton")
+        time.sleep(0.5)
+        h("click=castTo:Cast Test TV")
+        wait(lambda: state().get("state") == "playing", 20)
+        time.sleep(1.5)
+        at = state().get("position", 0)
+        tv.kill()
+        tv.wait(timeout=5)
+        gone = wait(lambda: state().get("state") == "" and local().get("paused") is True and local(), 30) or {}
+        check(bool(gone) and abs(gone.get("position", -9) - at) < 3, "a TV that disappears: on here, paused, from its spot (%.1f vs %.1f)"
+              % (gone.get("position", -1), at))
+        # A new TV on the same port, so the address the app was given still points at it.
+        tv = subprocess.Popen([sys.executable, os.path.join(HERE, "fake_cast_tv.py"), "--name", "Cast Test TV", "--port", port],
+                              stdout=tv_log, stderr=subprocess.STDOUT)
+        check(bool(wait(lambda: "Cast on port %s" % port in tv_says(0).split("answering mDNS")[-1], 20)), "the TV comes back")
+
+        # Quitting while casting asks first; Quit stops the TV.
+        h("click=castButton")
+        time.sleep(0.5)
+        h("click=castTo:Cast Test TV")
+        wait(lambda: state().get("state") == "playing", 20)
+        since = mark()
+        h("close")
+        time.sleep(1)
+        check(proc.poll() is None, "closing the window while casting asks first")
+        h("click=quitAndStop")
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            pass
+        check(proc.poll() is not None and "STOP" in tv_says(since), "Quit closes the app and stops the TV")
+    except SystemExit:
+        pass  # a check failed that the rest needs: reported below
     finally:
         if proc.poll() is None:
             proc.kill()

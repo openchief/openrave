@@ -105,7 +105,40 @@ ApplicationWindow {
         if (window.roomOpen) { window.roomOpen = false; return true }
         return false
     }
-    onClosing: (close) => { if (Qt.platform.os === "android" && window.back()) close.accepted = false }
+    onClosing: (close) => {
+        if (Qt.platform.os === "android" && window.back()) { close.accepted = false; return }
+        // A TV fetching from us stops when we quit: asked first (once; the dialog's Quit closes for real).
+        if (Features.cast && CastSession.casting && !quitWhileCasting.confirmed) { close.accepted = false; quitWhileCasting.open() }
+    }
+    ThemedDialog {
+        id: quitWhileCasting
+        property bool confirmed: false
+        width: Math.min(420, window.width - 32)
+        title: qsTr("Stop playing on the TV?")
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 20
+            Label {
+                Layout.fillWidth: true
+                text: Features.cast ? qsTr("%1 is playing from OpenRave. Quitting stops it.").arg(CastSession.deviceName) : ""
+                textFormat: Text.PlainText // a TV's name, from the network
+                color: Theme.textSecondary
+                wrapMode: Text.Wrap
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 12
+                FlatButton { Layout.fillWidth: true; text: qsTr("Cancel"); onClicked: quitWhileCasting.close() }
+                FlatButton {
+                    objectName: "quitAndStop" // DevHooks: click=quitAndStop
+                    Layout.fillWidth: true
+                    accent: true
+                    text: qsTr("Quit")
+                    onClicked: { quitWhileCasting.confirmed = true; quitWhileCasting.close(); window.close() }
+                }
+            }
+        }
+    }
 
     // Keyboard users land in the room when it opens, and back on its button when it closes.
     // (Over the full player, its keys come back to it instead: Space, arrows.)

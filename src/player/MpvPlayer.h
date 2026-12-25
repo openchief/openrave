@@ -42,7 +42,8 @@ class MpvPlayer : public QQuickFramebufferObject
     // Local to each viewer, not synced: volume, and which audio and subtitle track plays.
     Q_PROPERTY(double volume READ volume WRITE setVolume NOTIFY volumeChanged) // 0-100
     Q_PROPERTY(bool muted READ muted WRITE setMuted NOTIFY volumeChanged)
-    Q_PROPERTY(QVariantList tracks READ tracks NOTIFY tracksChanged) // [{ id, type: "audio" | "sub", label, selected }]
+    // [{ id, type: "audio" | "sub", label, selected, codec, index (FFmpeg's stream index), file (a loaded subtitle file) }]
+    Q_PROPERTY(QVariantList tracks READ tracks NOTIFY tracksChanged)
     // Shape to show the picture in, like VLC's Aspect ratio menu: "" for the file's own, or e.g. "16:9", "2.35:1".
     Q_PROPERTY(QString aspect READ aspect WRITE setAspect NOTIFY aspectChanged)
     // Cut the picture to a shape, keeping its middle, like VLC's Crop menu: "" for none, or e.g. "16:9", "2.35:1".

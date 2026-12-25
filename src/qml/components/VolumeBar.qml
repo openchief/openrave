@@ -2,10 +2,11 @@ import QtQuick
 import QtQuick.Controls.Basic
 import OpenRave
 
-// A player's volume slider: shows 0 while muted, and moving it up unmutes.
+// A volume slider: shows 0 while muted, and moving it up unmutes. Its target has volume (0-100) and muted: the player,
+// or (casting) the TV's.
 Slider {
     id: volumeBar
-    required property MpvPlayer target
+    required property QtObject target
 
     from: 0
     to: 100

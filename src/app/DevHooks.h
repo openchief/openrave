@@ -29,6 +29,7 @@
 // OPENRAVE_STEPS=<steps>        e.g. "8:key=Right,9:key=Enter,12:click=headerArrow,21:shot=/tmp/a.png": seconds after
 //                               start, each a command as act() takes them; prints a "step ..." line for each, and one
 //                               each time the player opens something or fails
+// OPENRAVE_CAST_DEVICE=<host>:<port>:<name>  list that TV for casting without mDNS (tests: tests/cast_fake_tv.py)
 // OPENRAVE_TRACE=1              mute, and print "trace <epoch ms> <position> <paused>" every 250 ms to stderr
 // Also (BareRuntime.h, MpvPlayer.cpp): OPENRAVE_BARE, OPENRAVE_P2P_DIR and OPENRAVE_RESOLVER_DIR pick the Bare runtime and
 // code, and the resolver also takes the local test server's links.
@@ -284,6 +285,10 @@ inline void act(QObject *root, const QString &what, const Reply &reply)
     } else if (name == QLatin1String("quit")) {
         reply(true, QStringLiteral("quit"));
         QTimer::singleShot(0, qApp, &QCoreApplication::quit);
+    } else if (name == QLatin1String("close")) { // as the window's close button: the app may ask first (casting)
+        reply(window != nullptr, QStringLiteral("close"));
+        if (window)
+            QTimer::singleShot(0, window, &QWindow::close);
     } else if (name == QLatin1String("play") && sync) { // playback, through the room's controller as the buttons go
         sync->play();
         reply(true, QStringLiteral("play"));
@@ -505,7 +510,7 @@ inline void act(QObject *root, const QString &what, const Reply &reply)
         else if (verb == QLatin1String("play")) cast->play();
         else if (verb == QLatin1String("pause")) cast->pause();
         else if (verb == QLatin1String("seek")) cast->seek(rest.toDouble());
-        else if (verb == QLatin1String("volume")) cast->setVolume(rest.toDouble() / 100);
+        else if (verb == QLatin1String("volume")) cast->setVolume(rest.toDouble());
         else if (verb == QLatin1String("stop")) cast->stop();
         else if (verb != QLatin1String("state")) return reply(false, QStringLiteral("cast=%1: to:<id>, file:<path>, play, pause, seek:<s>, volume:<0-100>, stop, state").arg(verb));
         reply(true, QString::fromUtf8(QJsonDocument(QJsonObject{{"device", cast->deviceName()}, {"state", cast->state()}, {"error", cast->error()}, {"note", cast->note()},
@@ -516,7 +521,7 @@ inline void act(QObject *root, const QString &what, const Reply &reply)
                                     "Input: key=, click=, drag=, type=. Playing: open=, file=, channel=, stream=, play, pause, toggle, "
                                     "seek=, skip=, rate=, volume=, mute, audio=, sub=, subfile=, quality=, aspect=, crop=, fill=, golive, "
                                     "stop, fullscreen, size=WxH, player. Library: section=, search=, category=, title=, trailer, favorite[=kind/id], "
-                                    "back, country=, showall=. Rooms: room=... Also quit").arg(name));
+                                    "back, country=, showall=. Rooms: room=... Also close (as the window's button), quit").arg(name));
     }
 }
 

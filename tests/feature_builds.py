@@ -32,7 +32,7 @@ OWNER = {
     "TmdbClient": "movies", "MoviesPages": "movies", "BrowsePage": "movies", "TitlePage": "movies", "TrailerPlayer": "movies",
     "IptvClient": "iptv", "IptvPages": "iptv", "IptvScreen": "iptv", "ChannelTile": "iptv",
     "Recordings": "available", "AvailablePage": "available", "MediaLinks": "available", "LinkMenu": "available",
-    "CastSession": "cast",
+    "CastSession": "cast", "CastMenu": "cast", "CastCard": "cast",
     "Extensions": "extensions", "ExtensionLoader": "extensions",
 }
 QML_TROUBLE = ("qrc:", "ReferenceError", "TypeError", "is not a type", "is not defined", "Cannot assign", "Cannot read")

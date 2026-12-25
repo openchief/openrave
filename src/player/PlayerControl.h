@@ -8,6 +8,10 @@
 
 #include "MpvPlayer.h"
 
+#ifdef OPENRAVE_CAST
+class CastSession;
+#endif
+
 // The player's play, pause, seek and speed as its buttons use them, and opening a link or a channel the way the open
 // field and the IPTV screen do. Outside a room this is all there is; SyncController (rooms) keeps a room in step on
 // top of it, so builds without rooms have none of that.
@@ -30,6 +34,10 @@ class PlayerControl : public QObject
     Q_PROPERTY(bool hostLinked READ hostLinked NOTIFY changed) // the host's file is linked to a title (MediaLinks), as a member
     // Settings: web videos at all. Off, a web video link isn't looked up (an extension may still play it).
     Q_PROPERTY(bool webVideo READ webVideo WRITE setWebVideo NOTIFY changed)
+    // Playing on a TV (build feature "cast"): the CastSession, set from QML; while something is on the TV, play, pause
+    // and seek go to it, and our own player stays open but paused.
+    Q_PROPERTY(QObject *cast READ cast WRITE setCast NOTIFY playerChanged)
+    Q_PROPERTY(bool casting READ casting NOTIFY changed)
 
 public:
     explicit PlayerControl(QObject *parent = nullptr) : QObject(parent) {}
@@ -49,6 +57,9 @@ public:
     virtual QString hostChannel() const { return {}; }
     virtual bool hostLinked() const { return false; }
     bool webVideo() const { return m_webVideo; }
+    QObject *cast() const;
+    void setCast(QObject *cast);
+    bool casting() const;
     virtual void setWebVideo(bool on);
 
     Q_INVOKABLE virtual void play();
@@ -78,6 +89,9 @@ protected:
     bool m_wantPlay = false; // play was pressed (actual playing also needs nobody to be buffering)
     double m_rate = 1; // the speed we play (and, as a room's host, send)
     bool m_webVideo = false;
+#ifdef OPENRAVE_CAST
+    QPointer<CastSession> m_cast;
+#endif
 
 private:
     QVariantList m_notified; // the properties' values at the last changed()

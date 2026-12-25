@@ -1,5 +1,8 @@
 #include "PlayerControl.h"
 #include "VideoLink.h"
+#ifdef OPENRAVE_CAST
+#include "CastSession.h"
+#endif
 
 #include <QUrl>
 
@@ -23,12 +26,54 @@ void PlayerControl::playerStateChanged()
     apply();
 }
 
+QObject *PlayerControl::cast() const
+{
+#ifdef OPENRAVE_CAST
+    return m_cast;
+#else
+    return nullptr;
+#endif
+}
+
+void PlayerControl::setCast(QObject *cast)
+{
+#ifdef OPENRAVE_CAST
+    auto *session = qobject_cast<CastSession *>(cast);
+    if (session == m_cast)
+        return;
+    if (m_cast)
+        disconnect(m_cast, nullptr, this, nullptr);
+    m_cast = session;
+    if (session) {
+        // What we want follows the TV (its remote, its end), and our player stays paused while it plays there.
+        connect(session, &CastSession::stateChanged, this, [this] {
+            if (casting())
+                m_wantPlay = m_cast->playing();
+            apply();
+        });
+    }
+    emit playerChanged();
+    notify();
+#else
+    Q_UNUSED(cast)
+#endif
+}
+
+bool PlayerControl::casting() const
+{
+#ifdef OPENRAVE_CAST
+    return m_cast && m_cast->casting();
+#else
+    return false;
+#endif
+}
+
 // The twelve properties share one signal (a room's states arrive every 2 s): tell QML only when one of them moved, so
 // no binding runs again for nothing.
 void PlayerControl::notify()
 {
     const QVariantList now{playing(), rate(), canControl(), localPause(), canSyncToHost(), waitingFor(), hostFile(),
-                           hostFileSize(), hostVideo(), hostChannel(), m_webVideo};
+                           hostFileSize(), hostVideo(), hostChannel(), m_webVideo, casting()};
     if (now == m_notified)
         return;
     m_notified = now;
@@ -46,19 +91,31 @@ void PlayerControl::setWebVideo(bool on)
 void PlayerControl::play()
 {
     m_wantPlay = true;
+#ifdef OPENRAVE_CAST
+    if (casting())
+        m_cast->play();
+#endif
     apply();
 }
 
 void PlayerControl::pause()
 {
     m_wantPlay = false;
+#ifdef OPENRAVE_CAST
+    if (casting())
+        m_cast->pause();
+#endif
     apply();
 }
 
 void PlayerControl::seek(double seconds)
 {
+#ifdef OPENRAVE_CAST
+    if (casting())
+        m_cast->seek(seconds);
+#endif
     if (m_player)
-        m_player->seek(seconds);
+        m_player->seek(seconds); // ours follows, so coming back from the TV starts near there
     broadcast(true);
 }
 
@@ -117,7 +174,8 @@ void PlayerControl::apply()
 {
     if (m_player) {
         m_player->setSpeed(m_rate);
-        m_player->setPaused(!(m_wantPlay && m_player->loaded() && waitingIds().isEmpty()));
+        // On a TV, ours waits paused: the picture and sound are there, not here.
+        m_player->setPaused(casting() || !(m_wantPlay && m_player->loaded() && waitingIds().isEmpty()));
     }
     broadcast();
     notify();

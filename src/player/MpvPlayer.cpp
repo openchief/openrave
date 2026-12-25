@@ -1158,6 +1158,9 @@ void MpvPlayer::onEvents()
                     const int id = t.value("id").toInt();
                     m_tracks.append(QVariantMap{{"id", id}, {"type", type}, {"selected", t.value("selected").toBool()},
                                                 {"codec", t.value("codec").toString()},
+                                                // For casting: FFmpeg's stream index in the file, or the subtitle file it came from
+                                                {"index", t.contains("ff-index") ? t.value("ff-index").toInt() : -1},
+                                                {"file", t.value("external").toBool() ? t.value("external-filename").toString() : QString()},
                                                 {"label", parts.isEmpty() ? tr("Track %1").arg(id) : parts.join(QStringLiteral(" · "))}});
                 }
                 emit tracksChanged();

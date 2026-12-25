@@ -71,6 +71,8 @@ if(OPENRAVE_ROOMS)
     list(APPEND app_icons copy user-switch user-circle-minus)
 endif()
 if(OPENRAVE_CAST)
+    list(APPEND app_qml src/qml/cast/CastMenu.qml src/qml/cast/CastCard.qml)
+    list(APPEND app_icons screencast television-simple)
     list(APPEND app_sources src/cast/MdnsData.h src/cast/CastDevices.h src/cast/CastDevices.cpp src/cast/CastSession.h
         src/cast/CastSession.cpp src/cast/CastV2Data.h src/cast/CastV2Client.h src/cast/CastV2Client.cpp
         src/cast/MediaServer.h src/cast/MediaServer.cpp src/cast/CastFormats.h src/cast/CastPipeline.h

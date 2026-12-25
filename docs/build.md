@@ -164,9 +164,9 @@ Commands (`name` or `name=value`), everything the app does except Settings:
 | Input | `key=` (Left Right Up Down Enter Space Tab I F M Escape), `click=<objectName>`, `drag=<objectName>`, `type=<text>` |
 | Playing | `open=<link>`, `file=<path>`, `channel=<iptv-org id>`, `stream=<n>`, `play`, `pause`, `toggle`, `seek=<s>`, `skip=<±s>` (not on live TV), `golive`, `rate=`, `volume=<0-100>`, `mute[=on\|off]`, `audio=<id>`, `sub=<id>`, `subfile=<path>`, `quality=<height>`, `aspect=`, `crop=`, `fill=on\|off`, `fullscreen[=on\|off]`, `size=<w>x<h>`, `player`, `stop` |
 | Library | `section=<tab>`, `search=<text>`, `category=<id>`, `title=movie/<id>` or `tv/<id>`, `trailer`, `favorite` (what's showing) or `favorite=movie/<id>`, `tv/<id>`, `channel/<id>`, `link=<path>` (a file, or a series' folder, to the title page showing, as its link button does), `back`, `country=<code>`, `showall=on\|off` |
-| Cast | `cast` (the TVs found), `cast=to:<id>`, `cast=file:<path>`, `cast=play`, `cast=pause`, `cast=seek:<s>`, `cast=volume:<0-100>`, `cast=stop`, `cast=state` |
+| Cast | `cast` (the TVs found), `cast=to:<id>`, `cast=file:<path>` (with `\|start=<s>`, `\|audio=<stream>`, `\|subs=<file>` or `\|subs=#<stream>`), `cast=play`, `cast=pause`, `cast=seek:<s>`, `cast=volume:<0-100>`, `cast=stop`, `cast=state`; `click=castButton`, `castTo:<TV name>`, `castHere`, `castStop` |
 | Rooms | `room=create[:host\|all\|free]`, `room=join:<code>`, `room=leave`, `room=chat:<text>`, `room=approve:<id>`, `room=deny:<id>`, `room=kick:<id>`, `room=host:<id>`, `room=end`, `room=newcode`, `room=close`, `room=sync`, `room=panel:on\|off` |
-| App | `quit` |
+| App | `close` (as the window's close button: it may ask first, e.g. while casting), `quit` |
 
 Settings stay the user's. While they're open, every command except the reading ones is refused, and **Allow hooks**
 there (on by default) closes the socket and removes `hooks.json` the moment it's turned off. The same commands work at

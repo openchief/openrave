@@ -8,11 +8,18 @@ CastSession::CastSession(QObject *parent) : QObject(parent)
 {
     connect(&m_devices, &CastDevices::changed, this, &CastSession::devicesChanged);
     connect(&m_client, &CastV2Client::stateChanged, this, [this] {
-        m_client.state() == CastV2Client::State::Playing ? m_tick.start() : m_tick.stop();
+        const auto s = m_client.state();
+        s == CastV2Client::State::Playing ? m_tick.start() : m_tick.stop();
+        if ((s == CastV2Client::State::Lost || s == CastV2Client::State::Failed) && !m_path.isEmpty()) {
+            m_path.clear(); // nothing on it any more; the TV stays picked only if it's still there
+            emit lost(m_client.error());
+        }
         emit stateChanged();
         emit positionChanged();
     });
     connect(&m_client, &CastV2Client::statusChanged, this, [this] {
+        if (m_client.state() == CastV2Client::State::Playing || m_client.state() == CastV2Client::State::Paused)
+            m_last = position();
         emit positionChanged();
         emit volumeChanged();
     });
@@ -71,8 +78,19 @@ void CastSession::stop()
     m_server.clear();
     m_device.clear();
     m_path.clear();
-    m_offset = m_duration = 0;
+    m_offset = m_duration = m_last = 0;
     emit stateChanged();
+}
+
+bool CastSession::casting() const
+{
+    return active() && !m_path.isEmpty();
+}
+
+bool CastSession::playing() const
+{
+    const auto s = m_client.state();
+    return casting() && (s == CastV2Client::State::Playing || s == CastV2Client::State::Buffering || s == CastV2Client::State::Loading);
 }
 
 QString CastSession::note() const
@@ -100,6 +118,7 @@ QString CastSession::playFile(const QString &path, const QString &title, double 
     m_subtitleStream = subtitleStream;
     m_plan = CastFormats::plan(*probe, audio);
     m_duration = probe->duration;
+    m_last = start;
     m_error.clear();
     send(start);
     emit stateChanged();

@@ -65,7 +65,7 @@ FocusScope {
         if (pauseEligible) pauseTimer.restart() // counts again from now
     }
     // The pause screen: full size, paused, nothing open over the video, and nobody touching anything for the delay.
-    readonly property bool pauseEligible: Features.library && pauseScreen && !mini && shown && player.loaded && player.paused
+    readonly property bool pauseEligible: Features.library && pauseScreen && !mini && shown && !casting && player.loaded && player.paused
                                           && !player.opening && popupsOpen === 0 && !openDialog.visible && !errorDialog.visible
     property bool pauseShown: false
     // Started and stopped here, not bound: wake() restarts it, and that would undo a binding on running.
@@ -149,7 +149,7 @@ FocusScope {
             behindLive = Math.max(0, behindLive - step)
             return
         }
-        sync.seek(Math.min(Math.max(0, player.position + seconds), player.duration))
+        sync.seek(Math.min(Math.max(0, view.position + seconds), view.duration))
     }
     function tracksOf(type) { return player.tracks.filter((t) => t.type === type) }
 
@@ -158,6 +158,12 @@ FocusScope {
                                               .createObject(view, { player: player })
     onBridgeChanged: if (Features.rooms && sync) sync.bridge = bridge // the room comes after the player (Main.qml)
     Binding { target: view.sync; property: "webVideo"; value: view.webVideo }
+    // Playing on a TV (build feature "cast"): while something's on it, the bar is its remote (CastMenu.qml, CastCard.qml).
+    Binding { target: view.sync; property: "cast"; value: Features.cast ? CastSession : null }
+    readonly property bool casting: sync.casting
+    readonly property real position: casting && Features.cast ? CastSession.position : player.position
+    readonly property real duration: casting && Features.cast ? CastSession.duration : player.duration
+    readonly property QtObject volumeTarget: casting && Features.cast ? CastSession : player // volume and mute
     property bool wasPlaying: false
     Connections {
         target: view.sync
@@ -168,7 +174,7 @@ FocusScope {
     Timer {
         id: hideTimer
         interval: 2500
-        onTriggered: if (sync.playing && !barHover.hovered && view.popupsOpen === 0) view.controlsShown = false
+        onTriggered: if (sync.playing && !view.casting && !barHover.hovered && view.popupsOpen === 0) view.controlsShown = false
     }
 
     FileDialog {
@@ -253,9 +259,9 @@ FocusScope {
         case Qt.Key_Space: case Qt.Key_K: view.togglePlay(); break
         case Qt.Key_Left: if (sync.canControl || view.live) view.skip(-10); break // live TV: within its minute, just here
         case Qt.Key_Right: if (sync.canControl || view.live) view.skip(10); break
-        case Qt.Key_Up: player.volume = player.volume + 5; break
-        case Qt.Key_Down: player.volume = player.volume - 5; break
-        case Qt.Key_M: player.muted = !player.muted; break
+        case Qt.Key_Up: view.volumeTarget.volume = Math.min(100, view.volumeTarget.volume + 5); break
+        case Qt.Key_Down: view.volumeTarget.volume = Math.max(0, view.volumeTarget.volume - 5); break
+        case Qt.Key_M: view.volumeTarget.muted = !view.volumeTarget.muted; break
         case Qt.Key_F: view.toggleFullscreen(); break
         case Qt.Key_R: if (player.loaded) view.toggleRecording(); break
         default: return
@@ -388,6 +394,12 @@ FocusScope {
                 }
             }
         }
+    }
+
+    // On a TV: the card over the picture (CastCard.qml), in builds with cast.
+    Loader {
+        anchors.fill: parent
+        Component.onCompleted: if (Features.cast) setSource("../cast/CastCard.qml", { view: view })
     }
 
     // The pause screen (PauseScreen.qml), in builds with the library.
@@ -593,7 +605,7 @@ FocusScope {
                 Label {
                     visible: !view.live
                     Layout.leftMargin: 8
-                    text: view.time(seekBar.pressed ? seekBar.value : player.position)
+                    text: view.time(seekBar.pressed ? seekBar.value : view.position)
                     color: "white"
                     font.features: { "tnum": 1 } // digits don't jiggle as they change
                 }
@@ -603,15 +615,15 @@ FocusScope {
                     Layout.fillWidth: true
                     Layout.leftMargin: 8
                     Layout.rightMargin: 8
-                    enabled: sync.canControl && player.duration > 0
-                    playhead: player.position
-                    duration: player.duration
+                    enabled: sync.canControl && view.duration > 0
+                    playhead: view.position
+                    duration: view.duration
                     onSeek: (seconds) => sync.seek(seconds)
                 }
                 Label {
                     visible: !view.live
                     Layout.rightMargin: 4
-                    text: "-" + view.time(player.duration - (seekBar.pressed ? seekBar.value : player.position))
+                    text: "-" + view.time(view.duration - (seekBar.pressed ? seekBar.value : view.position))
                     color: Theme.gray300
                     font.features: { "tnum": 1 }
                 }
@@ -763,14 +775,19 @@ FocusScope {
                     }
                 }
                 BarButton {
-                    icon.source: player.muted || player.volume === 0 ? "../../assets/icons/speaker-x.svg" : "../../assets/icons/speaker-high.svg"
-                    tip: player.muted ? qsTr("Unmute (M)") : qsTr("Mute (M)")
-                    onClicked: player.muted = !player.muted
+                    icon.source: view.volumeTarget.muted || view.volumeTarget.volume === 0 ? "../../assets/icons/speaker-x.svg" : "../../assets/icons/speaker-high.svg"
+                    tip: view.volumeTarget.muted ? qsTr("Unmute (M)") : qsTr("Mute (M)")
+                    onClicked: view.volumeTarget.muted = !view.volumeTarget.muted
                 }
                 VolumeBar {
                     visible: view.width > 700
                     Layout.preferredWidth: 90
-                    target: player
+                    target: view.volumeTarget
+                }
+                Loader { // the cast button and its list (CastMenu.qml), in builds with cast
+                    Layout.preferredWidth: item ? item.implicitWidth : 0
+                    Layout.preferredHeight: item ? item.implicitHeight : 0
+                    Component.onCompleted: if (Features.cast) setSource("../cast/CastMenu.qml", { view: view })
                 }
                 BarButton {
                     visible: Features.rooms

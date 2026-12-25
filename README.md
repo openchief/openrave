@@ -35,6 +35,15 @@ What you leave out isn't in the app at all.
   to copy is on you. With `available`, recordings show up in **Available** (the warehouse icon), laid out like
   Favourites: a hero of the latest, then rows of Live TV, Stream links and Files, each with its picture, date, length
   and size. Click one to play it; hover for Show in folder and Delete.
+- **Play on a TV** (`cast`): the cast button in the control bar lists the Cast TVs on your network (Chromecast, Google
+  TV, Android TV, TVs with Cast built in). Pick one and what plays goes to it, from where it was, and keeps going to
+  it until you pick **This computer**, which carries on here from the TV's spot. Your screen shows what's playing and
+  where; the control bar, keys and volume work the TV. Files on this computer are served to the TV by OpenRave: sent as
+  they are when the TV plays them, repackaged (e.g. MKV) or converted (sound to AAC, video to H.264 at most 1080p)
+  when it doesn't, with the subtitles and audio track you picked. A TV that disappears hands back to OpenRave, paused;
+  quitting while casting asks first. Your computer and the TV must be on the same network; the first time, allow
+  OpenRave to find devices on the local network and to accept incoming connections. Links, channels and web videos
+  are next.
 - Keys: <kbd>Space</kbd> play/pause, <kbd>←</kbd>/<kbd>→</kbd> 10 s, <kbd>↑</kbd>/<kbd>↓</kbd> volume,
   <kbd>M</kbd> mute, <kbd>R</kbd> record, <kbd>F</kbd> or double-click full screen.
 
@@ -142,7 +151,7 @@ Bare inside. See [docs/build.md](docs/build.md#build-features) for the full list
 |---|---|
 | `rooms` | Watching together, peer to peer |
 | `web-video` | Video links and trailers |
-| `cast` | Play on a TV (Cast, later DLNA) over your home network. In progress |
+| `cast` | Play on a TV over your home network (Cast devices; DLNA to come) |
 | `library` | The library screen: search and Favourites, for the sections below |
 | `movies` | Movies and series from TMDB: Discover, Movies, Series and title pages (needs `library`) |
 | `iptv`, `available`, `requests` | Those library sections (need `library`) |
