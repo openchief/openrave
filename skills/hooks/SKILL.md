@@ -74,7 +74,9 @@ Commands are `name` or `name=value`.
 | Rooms | `room=create[:host\|all\|free]`, `room=join:<code>`, `room=leave`, `room=chat:<text>`, `room=approve:<id>`, `room=deny:<id>`, `room=kick:<id>`, `room=host:<id>`, `room=end`, `room=newcode`, `room=close`, `room=sync`, `room=panel:on\|off` |
 | App | `quit` |
 
-Objects `click=` can find by name include `searchField`, `favoritesButton`, `roomButton`, `roomMenuButton`, `allowButton`, `declineButton` (the oldest request's), `openAnyway` (a stream whose certificate failed), `moreButton` (opens the second row of controls: record, aspect ratio, crop, open video, extensions), `recordButton` and
+Objects `click=` can find by name include `searchField`, `headerArrow` (opens the header's drawer; click it before
+`favoritesButton`, `availableButton`, `requestsButton`, `downloadsButton`, `playerButton` or `drawerRoomButton`, which
+live there), `favoritesButton`, `roomButton` (beside Settings only while in a room), `roomMenuButton`, `allowButton`, `declineButton` (the oldest request's), `openAnyway` (a stream whose certificate failed), `moreButton` (opens the second row of controls: record, aspect ratio, crop, open video, extensions), `recordButton` and
 `aspectButton` (in that row), `recordingBadge` (while recording: stops it), `toast` (a note; clicking opens its link, e.g. a recording's folder), `favoriteChannel` (a channel in Favourites), `recordingCard` (a recording in Available), `playButton`, `linkButton` and `favoriteButton` (on a title page), `playerStar`,
 `streamButton`, `liveButton`, `tileStar`, `errorClose` and `miniClose`. For list items (IPTV tiles) it takes the first
 visible match.

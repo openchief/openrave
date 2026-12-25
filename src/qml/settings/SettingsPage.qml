@@ -5,7 +5,7 @@ import OpenRave
 
 // Settings, in tabs (each only when the build has something for it): Profile (the username peers see as
 // "name (a1b2c3)"), Library (the TMDB key, write-only: never shown back), Playback (web videos, background trailers,
-// the live TV cushion: switches apply at once), Extensions, Advanced (hooks). Back and Save stay below every tab.
+// the live TV cushion: switches apply at once), Interface (the header's drawer), Extensions, Advanced (hooks). Back and Save stay below every tab.
 ColumnLayout {
     id: page
     property string username
@@ -20,6 +20,8 @@ ColumnLayout {
     signal liveCushionToggled(bool on)
     property bool hooksAllowed: true
     signal hooksAllowedToggled(bool on)
+    property bool keepHeaderOpen: false
+    signal keepHeaderOpenToggled(bool on)
     signal closed()
 
     spacing: 24
@@ -29,7 +31,8 @@ ColumnLayout {
 
     // The tabs this build has: [key, title]. Playback is always there (live TV and links play in any build).
     readonly property var tabs: [["profile", qsTr("Profile"), Features.rooms], ["library", qsTr("Library"), Features.movies],
-                                 ["playback", qsTr("Playback"), true], ["extensions", qsTr("Extensions"), Features.extensions],
+                                 ["playback", qsTr("Playback"), true], ["interface", qsTr("Interface"), Features.library],
+                                 ["extensions", qsTr("Extensions"), Features.extensions],
                                  ["advanced", qsTr("Advanced"), Features.hooks]].filter((t) => t[2])
     property string tab: tabs[0][0]
 
@@ -206,6 +209,28 @@ ColumnLayout {
                         font.pixelSize: Theme.fontSmall
                         wrapMode: Text.Wrap
                     }
+                }
+            }
+
+            // Interface: how the app's own controls behave (the header's drawer comes with the library)
+            ColumnLayout {
+                visible: page.tab === "interface"
+                Layout.fillWidth: true
+                spacing: 8
+
+                SettingSwitch {
+                    objectName: "keepHeaderOpenSwitch"
+                    Layout.fillWidth: true
+                    text: qsTr("Keep header buttons open")
+                    checked: page.keepHeaderOpen
+                    onToggled: page.keepHeaderOpenToggled(checked)
+                }
+                Label {
+                    Layout.fillWidth: true
+                    text: qsTr("After you pick Favourites, Available or another button behind the < arrow, the buttons stay out until you press >. Off, they fold away.")
+                    color: Theme.textTertiary
+                    font.pixelSize: Theme.fontSmall
+                    wrapMode: Text.Wrap
                 }
             }
 

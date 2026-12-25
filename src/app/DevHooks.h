@@ -26,7 +26,7 @@
 // OPENRAVE_PLAY_CHANNEL=<id>    play that IPTV channel's default stream (in a room: for the room, like the IPTV page),
 //                               OPENRAVE_PLAY_CHANNEL_MS after start (default 1000)
 // OPENRAVE_WATCH_TRAILER=<s>    press the open title page's Watch trailer that many seconds after start
-// OPENRAVE_STEPS=<steps>        e.g. "8:key=Right,9:key=Enter,12:click=favoritesButton,21:shot=/tmp/a.png": seconds after
+// OPENRAVE_STEPS=<steps>        e.g. "8:key=Right,9:key=Enter,12:click=headerArrow,21:shot=/tmp/a.png": seconds after
 //                               start, each a command as act() takes them; prints a "step ..." line for each, and one
 //                               each time the player opens something or fails
 // OPENRAVE_TRACE=1              mute, and print "trace <epoch ms> <position> <paused>" every 250 ms to stderr

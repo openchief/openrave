@@ -96,6 +96,7 @@ ApplicationWindow {
     // then may Back leave the app.
     function back() {
         if (window.fullscreen) { window.fullscreen = false; return true }
+        if (libraryHeader.item?.open) { libraryHeader.item.open = false; return true } // the header's drawer
         if (window.mobile && window.roomOpen) { window.roomOpen = false; return true }
         if (window.showSettings) { window.showSettings = false; return true }
         if (window.showPlayer) { window.showPlayer = false; return true }
@@ -108,7 +109,7 @@ ApplicationWindow {
     // Keyboard users land in the room when it opens, and back on its button when it closes.
     // (Over the full player, its keys come back to it instead: Space, arrows.)
     onRoomOpenChanged: roomOpen ? Qt.callLater(() => roomDock.item?.focusInput())
-                                : playerMode === "full" ? playerView.forceActiveFocus() : roomButton.forceActiveFocus()
+                                : playerMode === "full" || !roomButton.visible ? playerView.forceActiveFocus() : roomButton.forceActiveFocus()
     // Keys go where the eyes are: the full player takes them when it opens (Space, arrows), and the library's page
     // (e.g. the IPTV screen's tiles) gets them back when it closes.
     // Only on leaving the full player: the small one coming or going leaves focus where it is (e.g. the search field).
@@ -138,6 +139,7 @@ ApplicationWindow {
             window.webVideo = Features.webVideo && window.setting("webVideo", false) // the saved choice stays for a build with it
             window.hooksAllowed = window.setting("hooks", true)
             window.liveCushion = window.setting("liveCushion", false)
+            window.keepHeaderOpen = window.setting("keepHeaderOpen", false)
         }
     }
     // On/off settings, kept outside Settings' own properties: its ini file holds them as the text "true"/"false",
@@ -165,6 +167,8 @@ ApplicationWindow {
     onHooksAllowedChanged: settings.setValue("hooks", hooksAllowed)
     property bool liveCushion: false // live TV 10 s behind the edge, for streams that stall; off until turned on
     onLiveCushionChanged: settings.setValue("liveCushion", liveCushion)
+    property bool keepHeaderOpen: false // the header's drawer stays open after picking one of its icons (LibraryHeader)
+    onKeepHeaderOpenChanged: settings.setValue("keepHeaderOpen", keepHeaderOpen)
     Binding { target: Features.movies ? TmdbClient : null; property: "token"; value: window.tmdbKey }
 
     color: Theme.page
@@ -237,6 +241,8 @@ ApplicationWindow {
                     onHooksAllowedToggled: (on) => window.hooksAllowed = on
                     webVideo: window.webVideo
                     onWebVideoToggled: (on) => window.webVideo = on
+                    keepHeaderOpen: window.keepHeaderOpen
+                    onKeepHeaderOpenToggled: (on) => window.keepHeaderOpen = on
                     liveCushion: window.liveCushion
                     onLiveCushionToggled: (on) => window.liveCushion = on
                     onClosed: window.showSettings = false
@@ -442,7 +448,8 @@ ApplicationWindow {
             IconButton {
                 id: roomButton
                 objectName: "roomButton" // DevHooks: OPENRAVE_STEPS click=roomButton
-                visible: Features.rooms
+                // With the library, the door is in the header's drawer until you're in a room (or its panel is open).
+                visible: Features.rooms && (!Features.library || window.p2p?.state === "inRoom" || window.roomOpen)
                 large: true
                 icon.source: "../assets/icons/door.svg" // Phosphor "door" (regular)
                 readonly property int waiting: window.p2p?.requests.length ?? 0

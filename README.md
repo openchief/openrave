@@ -78,10 +78,13 @@ What you leave out isn't in the app at all.
   becomes **Find file**. In a room, when the host plays a linked file, members who linked the very same file (same
   size and hash) to the same title open theirs on their own; nobody's file paths leave their computer.
 - **Favourites:** star a movie or series on its page, or a channel (the ☆ on its tile, <kbd>F</kbd>, or the ☆ in the
-  player's bar while it plays); the ☆ in the header opens them, with a hero of the latest and rows of Movies, Series
+  player's bar while it plays); the ☆ behind the header's < arrow opens them, with a hero of the latest and rows of Movies, Series
   and Channels. A starred channel gets the backdrop of a TMDB series with exactly its name, if there is one, else its
   logo's colour (with `movies`). Kept on this computer, so the page also opens offline and without a TMDB key.
-- Available, Requests and the download client are icons on the right of the header, next to Favourites.
+- **The header** keeps the tabs, the category, search and Settings in view. The rest (Favourites, Available, Requests,
+  the download client, the player and the room) waits behind the **<** arrow beside Settings: it slides out to the
+  left, search and the category step aside meanwhile, and **>** (or <kbd>Esc</kbd>) folds it. Picking one folds it
+  too, unless **Settings → Interface → Keep header buttons open** is on. In a room, its door stays beside Settings.
   **Available** shows linked movies and series (in its hero, then rows of Movies and Series) and your recordings.
 
 ### Live TV (`iptv`, a library section)

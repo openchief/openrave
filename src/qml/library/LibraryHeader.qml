@@ -4,9 +4,10 @@ import QtQuick.Controls.impl // IconImage
 import QtQuick.Layouts
 import OpenRave
 
-// The window header's part for the library (build feature "library"): its sections' tabs, the category, search,
-// Favourites, the other sections' icons, and the player button. Main.qml loads it only in builds with the library.
-// It gives way as the header narrows (the room open, a small screen) rather than running under the room: see `level`.
+// The window header's part for the library (build feature "library"): its sections' tabs, the category, search, and
+// behind the < arrow a drawer of Favourites, the other sections' icons, the player button and the room (Main.qml keeps
+// Settings beside it, and the room's door while in one). Main.qml loads it only in builds with the library. It gives
+// way as the header narrows (the room open, a small screen) rather than running under the room: see `level`.
 RowLayout {
     id: header
     required property var app // the window (Main.qml): section, search, playerMode, openSection()...
@@ -24,29 +25,47 @@ RowLayout {
                                    ["downloads", qsTr("Download client"), "arrows-down-up"]].filter((s) => Features[s[0]])
     readonly property bool browsing: !app.headerInDock && app.playerMode !== "full" // tabs, category and search show
 
-    // How far it gives way to fit: 0 everything; 1 the tabs become one menu; 2 Favourites, the other sections and the
-    // player button go into the ⋯ menu; 3 the category goes there too; 4 search becomes a button. Worked out from the parts' text (FontMetrics),
-    // not their items: a hidden item measures nothing, and the level would then swing back and forth.
+    // The drawer behind the arrow: open, its icons slide out to the left and search and the category step aside.
+    // Picking one of its icons folds it again, unless Settings keeps it open. Closed on every start.
+    property bool open: false
+    function picked() { if (!app.keepHeaderOpen) open = false }
+    readonly property bool roomInDrawer: Features.rooms && app.p2p?.state !== "inRoom" && !app.roomOpen // else Main.qml shows the door
+    readonly property int drawerIcons: 2 + others.length + (roomInDrawer ? 1 : 0) // Favourites, the others, the player, the room
+
+    // How far it gives way to fit. Closed: 0 everything; 1 the tabs become one menu; 2 the category goes into that
+    // menu; 3 search becomes a button. Open: 0 the tabs; 1 the tabs' menu; 2 no tabs, just the drawer. Worked out from
+    // the parts' text (FontMetrics), not their items: a hidden item measures nothing, and the level would then swing
+    // back and forth. Some slack on top, so an estimate a little short never puts the last icon under Settings.
     FontMetrics { id: label; font.family: Theme.fontFamily; font.pixelSize: Theme.fontBody; font.weight: Font.DemiBold }
     function pill(text, max) { return Math.min(label.advanceWidth(text), max ?? 1e6) + 14 + 10 + 6 + 14 + 2 } // + padding, caret
-    function needs(level) {
-        const parts = []
-        if (browsing) parts.push(12 + (level >= 1 ? pill(tabMenu.text)
-                                                  : tabs.reduce((w, t) => w + label.advanceWidth(t[1]) + 28 + 4, 0)))
-        if (browsing && categoryButton.choices.length > 0 && level < 3) parts.push(pill(categoryButton.text, 180))
-        if (browsing) parts.push(level >= 4 ? Theme.iconButtonLarge : 200) // the field, before it squeezes toward its minimum
-        const icons = level >= 2 ? 1 : 2 + others.length // the ⋯ button, or Favourites, the others and the player
-        for (let i = 0; i < icons; ++i) parts.push(Theme.iconButtonLarge)
-        return parts.reduce((a, b) => a + b, 0) + spacing * parts.length // one gap each, the spacer's included
+    function tabsWidth(menu) {
+        return 12 + (menu ? pill(tabMenu.text) : tabs.reduce((w, t) => w + label.advanceWidth(t[1]) + 28 + 4, 0))
     }
-    readonly property int level: width >= needs(0) ? 0 : width >= needs(1) ? 1 : width >= needs(2) ? 2 : width >= needs(3) ? 3 : 4
+    function total(parts) { return parts.reduce((a, b) => a + b, 0) + spacing * parts.length + 24 } // a gap each (the spacer's too), slack
+    function needs(level) {
+        const parts = [Theme.iconButtonLarge] // the arrow
+        if (browsing) parts.push(tabsWidth(level >= 1))
+        if (browsing && categoryButton.choices.length > 0 && level < 2) parts.push(pill(categoryButton.text, 180))
+        if (browsing) parts.push(level >= 3 ? Theme.iconButtonLarge : 200) // the field, before it squeezes toward its minimum
+        return total(parts)
+    }
+    function needsOpen(level) {
+        const parts = [Theme.iconButtonLarge, drawerIcons * Theme.iconButtonLarge + (drawerIcons - 1) * drawerRow.spacing + drawerRow.leftPadding]
+        if (browsing && level < 2) parts.push(tabsWidth(level === 1))
+        return total(parts)
+    }
+    readonly property int level: width >= needs(0) ? 0 : width >= needs(1) ? 1 : width >= needs(2) ? 2 : 3
+    readonly property int openLevel: width >= needsOpen(0) ? 0 : width >= needsOpen(1) ? 1 : 2
+    readonly property bool drawerOut: open || drawer.visible // still folding counts: the tabs come back after it
+    readonly property bool tabsAsMenu: drawerOut ? openLevel === 1 : level >= 1
+    readonly property bool tabsShown: browsing && !(drawerOut && openLevel === 2)
     function togglePlayer() {
         app.showSettings = false
         app.miniClosed = false
         app.showPlayer = app.playerMode !== "full"
     }
 
-    // A short list under its button (the tabs' menu, the ⋯ menu): [{ key, text, icon, checked }].
+    // A short list under its button (the tabs' menu): [{ key, text, icon, checked }].
     component MenuList: Popup {
         id: menu
         property var items: []
@@ -91,7 +110,7 @@ RowLayout {
     // The library's sections as tabs (not while the player is full size: just its own buttons).
     Row {
         id: tabRow
-        visible: header.browsing && header.level === 0
+        visible: header.tabsShown && !header.tabsAsMenu
         Layout.leftMargin: 12
         spacing: 4
         Repeater {
@@ -128,7 +147,7 @@ RowLayout {
     AbstractButton {
         id: tabMenu
         objectName: "tabMenu" // DevHooks: click=tabMenu
-        visible: header.browsing && header.level >= 1
+        visible: header.tabsShown && header.tabsAsMenu
         Layout.leftMargin: 12
         hoverEnabled: true
         leftPadding: 14
@@ -150,8 +169,11 @@ RowLayout {
         MenuList {
             id: tabList
             x: 0
+            // The category too, once its pill doesn't fit.
             items: header.tabs.map((t) => ({ key: t[0], text: t[1], checked: t[0] === app.section }))
-            onPicked: (key) => app.openSection(key)
+                .concat(!header.open && header.level >= 2 && categoryButton.choices.length > 0
+                        ? [{ key: "category", text: qsTr("Category: %1").arg(categoryButton.text), icon: "caret-right" }] : [])
+            onPicked: (key) => key === "category" ? categoryMenu.open() : app.openSection(key)
         }
     }
 
@@ -163,7 +185,7 @@ RowLayout {
         id: categoryButton
         readonly property var choices: header.library?.categoryChoices ?? []
         readonly property string current: app.categories[app.section] ?? ""
-        visible: header.browsing && choices.length > 0 && header.level < 3
+        visible: header.browsing && choices.length > 0 && header.level < 2 && !header.open && !drawer.visible
         hoverEnabled: true
         leftPadding: 14
         rightPadding: 10
@@ -200,7 +222,7 @@ RowLayout {
 
         Popup {
             id: categoryMenu
-            parent: header.level >= 3 ? moreButton : categoryButton // from the ⋯ menu, once the pill doesn't fit
+            parent: header.level >= 2 ? tabMenu : categoryButton // from the tabs' menu, once the pill doesn't fit
             y: parent.height + 8
             x: parent.width - width
             width: 240
@@ -250,7 +272,7 @@ RowLayout {
     UnderlineField {
         id: searchField
         objectName: "searchField" // DevHooks: OPENRAVE_STEPS click=searchField, type=...
-        visible: header.browsing && header.level < 4
+        visible: header.browsing && header.level < 3 && !header.open && !drawer.visible // back once the drawer has folded
         // Typing stays here; ↓ or Enter goes down to the page (e.g. the IPTV results, to move with the arrows).
         Keys.onDownPressed: header.library?.focusPage()
         Keys.onReturnPressed: header.library?.focusPage()
@@ -279,7 +301,7 @@ RowLayout {
     // Search as a button, once even the squeezed field doesn't fit: the same search, in a field under it.
     IconButton {
         id: searchButton
-        visible: header.browsing && header.level >= 4
+        visible: header.browsing && header.level >= 3 && !header.open && !drawer.visible
         large: true
         icon.source: "../../assets/icons/magnifying-glass.svg"
         Accessible.name: qsTr("Search")
@@ -309,69 +331,81 @@ RowLayout {
         }
     }
 
-    IconButton { // Favourites: what's been starred (FavoritesPage)
-        objectName: "favoritesButton" // DevHooks: OPENRAVE_STEPS click=favoritesButton
-        visible: header.level < 2
-        large: true
-        icon.source: checked ? "../../assets/icons/star-fill.svg" : "../../assets/icons/star.svg" // Phosphor "star"
-        Accessible.name: qsTr("Favourites")
-        ToolTip.visible: hovered
-        ToolTip.text: qsTr("Favourites")
-        checkable: true
-        checked: app.section === "favorites" && app.playerMode !== "full" && !app.showSettings
-        onClicked: app.openSection("favorites")
-    }
+    // The drawer: its icons slide out from the arrow to the left, and back.
+    Item {
+        id: drawer
+        Layout.preferredWidth: header.open ? drawerRow.implicitWidth : 0
+        Layout.preferredHeight: drawerRow.implicitHeight + 12 // room for the buttons' hover rings
+        visible: Layout.preferredWidth > 0
+        clip: true
+        Behavior on Layout.preferredWidth { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
 
-    // Available, Requests and the download client: icons beside Favourites, each a build feature.
-    Repeater {
-        model: header.others
-        delegate: IconButton {
-            required property var modelData
-            objectName: modelData[0] + "Button" // DevHooks: click=availableButton, requestsButton, downloadsButton
-            visible: header.level < 2
-            large: true
-            icon.source: "../../assets/icons/" + modelData[2] + ".svg" // Phosphor
-            Accessible.name: modelData[1]
-            ToolTip.visible: hovered
-            ToolTip.text: modelData[1]
-            checkable: true
-            checked: app.section === modelData[0] && app.playerMode !== "full" && !app.showSettings
-            onClicked: app.openSection(modelData[0])
+        Row {
+            id: drawerRow
+            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+            spacing: 16
+            leftPadding: 6
+
+            IconButton { // Favourites: what's been starred (FavoritesPage)
+                objectName: "favoritesButton" // DevHooks: click=headerArrow first, then click=favoritesButton
+                large: true
+                icon.source: checked ? "../../assets/icons/star-fill.svg" : "../../assets/icons/star.svg" // Phosphor "star"
+                Accessible.name: qsTr("Favourites")
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("Favourites")
+                checkable: true
+                checked: app.section === "favorites" && app.playerMode !== "full" && !app.showSettings
+                onClicked: { app.openSection("favorites"); header.picked() }
+            }
+
+            // Available, Requests and the download client, each a build feature.
+            Repeater {
+                model: header.others
+                delegate: IconButton {
+                    required property var modelData
+                    objectName: modelData[0] + "Button" // DevHooks: click=availableButton, requestsButton, downloadsButton
+                    large: true
+                    icon.source: "../../assets/icons/" + modelData[2] + ".svg" // Phosphor
+                    Accessible.name: modelData[1]
+                    ToolTip.visible: hovered
+                    ToolTip.text: modelData[1]
+                    checkable: true
+                    checked: app.section === modelData[0] && app.playerMode !== "full" && !app.showSettings
+                    onClicked: { app.openSection(modelData[0]); header.picked() }
+                }
+            }
+
+            IconButton {
+                objectName: "playerButton" // DevHooks: click=playerButton
+                large: true
+                icon.source: "../../assets/icons/monitor-play.svg" // Phosphor "monitor-play": the theatre
+                Accessible.name: qsTr("Player")
+                ToolTip.visible: hovered
+                ToolTip.text: app.playerMode === "full" ? qsTr("Back to the library") : qsTr("Player")
+                checkable: true
+                checked: app.playerMode === "full"
+                onClicked: { header.togglePlayer(); header.picked() }
+            }
+
+            IconButton { // the room, until you're in one (then Main.qml shows its door beside Settings)
+                objectName: "drawerRoomButton" // DevHooks: click=drawerRoomButton
+                visible: header.roomInDrawer
+                large: true
+                icon.source: "../../assets/icons/door.svg" // Phosphor "door"
+                Accessible.name: qsTr("Room")
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("Room")
+                onClicked: { app.roomOpen = true; header.picked() }
+            }
         }
     }
 
-    IconButton {
-        visible: header.level < 2
+    IconButton { // < opens the drawer, > folds it
+        objectName: "headerArrow" // DevHooks: click=headerArrow
         large: true
-        icon.source: "../../assets/icons/monitor-play.svg" // Phosphor "monitor-play": the theatre
-        Accessible.name: qsTr("Player")
-        ToolTip.visible: hovered
-        ToolTip.text: app.playerMode === "full" ? qsTr("Back to the library") : qsTr("Player")
-        checkable: true
-        checked: app.playerMode === "full"
-        onClicked: header.togglePlayer()
-    }
-
-    // ⋯: Favourites, the other sections, the player (and the category) once they don't fit as buttons.
-    IconButton {
-        id: moreButton
-        objectName: "moreSections" // DevHooks: click=moreSections
-        visible: header.level >= 2
-        large: true
-        icon.source: "../../assets/icons/dots-three-vertical.svg" // Phosphor "dots-three-vertical"
-        Accessible.name: qsTr("More")
-        ToolTip.visible: hovered && !moreList.visible
-        ToolTip.text: qsTr("More")
-        checked: moreList.visible
-        onClicked: moreList.visible ? moreList.close() : moreList.open()
-        MenuList {
-            id: moreList
-            items: (header.level >= 3 && header.browsing && categoryButton.choices.length > 0
-                    ? [{ key: "category", text: qsTr("Category: %1").arg(categoryButton.text), icon: "caret-right" }] : [])
-                .concat([{ key: "favorites", text: qsTr("Favourites"), icon: "star", checked: app.section === "favorites" && app.playerMode !== "full" }])
-                .concat(header.others.map((o) => ({ key: o[0], text: o[1], icon: o[2], checked: app.section === o[0] && app.playerMode !== "full" })))
-                .concat([{ key: "player", text: app.playerMode === "full" ? qsTr("Back to the library") : qsTr("Player"), icon: "monitor-play" }])
-            onPicked: (key) => key === "category" ? categoryMenu.open() : key === "player" ? header.togglePlayer() : app.openSection(key)
-        }
+        icon.source: header.open ? "../../assets/icons/caret-right.svg" : "../../assets/icons/caret-left.svg" // Phosphor
+        Accessible.name: header.open ? qsTr("Hide buttons") : qsTr("Show buttons")
+        checked: header.open
+        onClicked: header.open = !header.open
     }
 }
