@@ -1,9 +1,13 @@
 #include "MpvPlayer.h"
 #include "AppHome.h"
 #include "BareRuntime.h"
-#include "Extensions.h"
-#include "IptvClient.h"
 #include "Features.h"
+#ifdef OPENRAVE_EXTENSIONS
+#include "Extensions.h"
+#endif
+#ifdef OPENRAVE_IPTV
+#include "IptvClient.h"
+#endif
 #include "RecordingTrim.h"
 #include "VideoLink.h"
 
@@ -150,6 +154,7 @@ private:
     QOpenGLFramebufferObject *m_drawnInto = nullptr; // the FBO the last frame went into (a resize makes a new one)
 };
 
+#ifdef OPENRAVE_WEB_VIDEO
 // One resolver process for every player, kept running while web videos are in use (resolve.mjs --serve): starting a
 // runtime and loading the site library was most of each lookup's second. It closes itself after a few idle minutes,
 // and the next lookup starts a new one.
@@ -221,6 +226,7 @@ private:
     QHash<int, std::function<void(const QJsonObject &)>> m_waiting;
     int m_next = 1;
 };
+#endif
 
 } // namespace
 
@@ -286,6 +292,7 @@ MpvPlayer::MpvPlayer(QQuickItem *parent)
             QMetaObject::invokeMethod(link->item, &MpvPlayer::onEvents, Qt::QueuedConnection);
     }, m_link.get());
 
+#ifdef OPENRAVE_WEB_VIDEO
     m_lookupTimeout.setSingleShot(true);
     m_lookupTimeout.setInterval(20000);
     connect(&m_lookupTimeout, &QTimer::timeout, this, [this] {
@@ -294,6 +301,7 @@ MpvPlayer::MpvPlayer(QQuickItem *parent)
         LookupServer::instance()->forget(std::exchange(m_lookupTicket, 0));
         openLookup(QJsonObject{{"error", tr("the lookup took too long")}}, true);
     });
+#endif
 
     // Tell mpv when a frame actually reached the screen, so its frame timing is real rather than guessed.
     // frameSwapped comes on the render thread, where the render context lives.
@@ -424,7 +432,8 @@ void MpvPlayer::stopCurrent()
 
 void MpvPlayer::loadExtensions()
 {
-    if (!BuildFeatures::Extensions || !m_extensions)
+#ifdef OPENRAVE_EXTENSIONS
+    if (!m_extensions)
         return;
     for (const QString &script : Extensions::instance()->mpvScripts(m_playbackExtensions)) {
         if (m_loadedScripts.contains(script))
@@ -433,14 +442,15 @@ void MpvPlayer::loadExtensions()
         const QByteArray s = script.toUtf8();
         command({"load-script", s.constData()});
     }
+#endif
 }
 
 void MpvPlayer::loadVideo(const QString &linkOrId)
 {
-    if (!BuildFeatures::WebVideo) {
-        setError(tr("This build has no web videos (build it with FEATURES=web-video)."));
-        return;
-    }
+#ifndef OPENRAVE_WEB_VIDEO
+    Q_UNUSED(linkOrId)
+    setError(tr("This build has no web videos (build it with FEATURES=web-video)."));
+#else
     const QString id = VideoLink::id(linkOrId);
     if (id.isEmpty()) {
         setError(tr("That isn't a video link."));
@@ -458,6 +468,7 @@ void MpvPlayer::loadVideo(const QString &linkOrId)
     m_pendingChannel.clear();
     setOpening(true);
     resolve(id, false);
+#endif
 }
 
 // Web stream URLs: https only. Dev builds also take the local test server (tests/watch_party.sh).
@@ -472,6 +483,9 @@ static bool streamUrl(const QUrl &url)
 
 void MpvPlayer::resolve(const QString &id, bool fresh)
 {
+#ifndef OPENRAVE_WEB_VIDEO
+    Q_UNUSED(id) Q_UNUSED(fresh)
+#else
 #ifdef OPENRAVE_HOOKS
     if (const QString env = qEnvironmentVariable("OPENRAVE_RESOLVER"); !env.isEmpty()) { // a stand-in that never asks
         const QString dir = BareRuntime::scriptsDir(QStringLiteral("resolver")); // the site (tests/fake_resolve.mjs)
@@ -491,6 +505,7 @@ void MpvPlayer::resolve(const QString &id, bool fresh)
     m_lookupTicket = ticket;
     // A lookup takes about a second; one that hangs (no network) gives up here, as the one-shot process did.
     m_lookupTimeout.start();
+#endif
 }
 
 void MpvPlayer::loadChannelStream(const QString &url, const QString &referrer, const QString &userAgent, const QString &title, bool live)
@@ -525,6 +540,10 @@ void MpvPlayer::loadChannelStream(const QString &url, const QString &referrer, c
 
 void MpvPlayer::loadChannel(const QString &channelId, int stream)
 {
+#ifndef OPENRAVE_IPTV
+    Q_UNUSED(channelId) Q_UNUSED(stream)
+    setError(tr("This build has no IPTV."));
+#else
     QObject::disconnect(m_waitForChannels);
     IptvClient *iptv = IptvClient::instance();
     if (iptv->status() != QLatin1String("ready")) { // e.g. a room's channel before we ever opened the IPTV tab
@@ -555,10 +574,15 @@ void MpvPlayer::loadChannel(const QString &channelId, int stream)
     loadChannelStream(s.url, s.referrer, s.userAgent, name);
     m_pendingChannel = channelId; // after: loadChannelStream starts a fresh open
     m_pendingStream = stream;
+#endif
 }
 
 bool MpvPlayer::loadFromExtension(const QString &link)
 {
+#ifndef OPENRAVE_EXTENSIONS
+    Q_UNUSED(link)
+    return false;
+#else
     const Extensions::Source source = Extensions::instance()->sourceFor(QUrl(link.trimmed()));
     if (source.script.isEmpty())
         return false;
@@ -574,6 +598,7 @@ bool MpvPlayer::loadFromExtension(const QString &link)
         qWarning("extension %s: can't create %s", qPrintable(source.id), qPrintable(source.stateDir));
     runLookup(BareRuntime::binary(source.folder), source.folder, {source.script, link.trimmed(), source.stateDir}, false);
     return true;
+#endif
 }
 
 // A lookup's answer (the resolver's, or an extension source's): open its stream, or say why not.
@@ -884,10 +909,12 @@ void MpvPlayer::savedPart(const QString &file)
 void MpvPlayer::stopResolving()
 {
     stopRecording(); // every open starts here: a recording never runs on into the next video
+#ifdef OPENRAVE_WEB_VIDEO
     if (m_lookupTicket) { // the warm resolver's answer to the last open, still on its way: dropped when it comes
         LookupServer::instance()->forget(std::exchange(m_lookupTicket, 0));
         m_lookupTimeout.stop();
     }
+#endif
     if (QProcess *proc = m_resolver) {
         m_resolver = nullptr; // first: its finished() now sees it was cancelled
         proc->kill();

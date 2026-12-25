@@ -64,13 +64,16 @@ from the build folder instead, add `-DOPENRAVE_RUN_FROM_SOURCE=ON` (on by defaul
 
 ### Build features
 
-Some parts of OpenRave are optional and **left out unless you name them**:
+Some parts of OpenRave are optional and **left out unless you name them**, code and all: CMake compiles a feature's
+C++, QML and icons only when it's on (the lists in `CMakeLists.txt`), and what's shared reaches a feature's parts only
+through `BuildFeatures` in C++ or the `Features` singleton in QML, loading its QML files by name.
 
 | Feature | CMake option | What it adds |
 |---|---|---|
 | `rooms` | `-DOPENRAVE_ROOMS=ON` | Watching together, peer to peer: rooms, invites, chat, synced playback |
 | `web-video` | `-DOPENRAVE_WEB_VIDEO=ON` | Video links and trailers (still off in Settings until you turn them on) |
-| `library` | `-DOPENRAVE_LIBRARY=ON` | The media library: movies and series from TMDB. Without it the app opens to the player and never contacts TMDB |
+| `library` | `-DOPENRAVE_LIBRARY=ON` | The library screen: its header (tabs, search, Favourites) for the sections below. Without it the app opens to the player |
+| `movies` | `-DOPENRAVE_MOVIES=ON` | The library's movies and series from TMDB: Discover, Movies, Series, title pages and trailers (needs `library`). Without it the app never contacts TMDB |
 | `iptv` | `-DOPENRAVE_IPTV=ON` | The library's live TV section: free channels from [iptv-org](https://github.com/iptv-org/iptv), on a TV-style screen (needs `library`; no TMDB key, Node.js or Bare) |
 | `available` | `-DOPENRAVE_AVAILABLE=ON` | The library's Available section (needs `library`) |
 | `requests` | `-DOPENRAVE_REQUESTS=ON` | The library's Requests section (needs `library`) |
@@ -85,14 +88,15 @@ no Bare inside and you can skip `npm ci`.
 
 A plain `make build` asks: a checkbox menu opens in the terminal (↑/↓ to move, Space to select, `a` all, `n` none,
 Enter to build, `q` to cancel), and the build goes on with what you picked. Picking a library section picks the library
-too. To skip the menu (scripts, CI), list features in `FEATURES` yourself; an unknown name stops the build, and with no
+too (with plain CMake, a section without `-DOPENRAVE_LIBRARY=ON` stops the configure). To skip the menu (scripts, CI), list features in `FEATURES` yourself; an unknown name stops the build, and with no
 terminal the build includes none. `make test` includes all of them unless you name some:
 
 ```sh
 make build                                      # asks which features to include
-make build FEATURES="rooms web-video library"   # watch together, with the library and web videos
+make build FEATURES="rooms web-video library movies"   # watch together, with movies and series and web videos
+make build FEATURES="rooms library iptv"        # watch live TV together: the library has just its IPTV section
 make build FEATURES=rooms                       # a player with rooms
-make test FEATURES=library                      # dev build with only the library
+make test FEATURES="library movies"             # dev build with only movies and series
 ```
 
 Then run it (the path differs by system, see below). Settings, your identity and the library cache live in
@@ -128,6 +132,10 @@ cd resolver && npm test                 # web-video stream pick, offline
 sh tests/watch_party.sh [host|free|video|request|channel] build/test   # two app copies in one room (needs `make test`)
 ```
 
+`ctest` also runs `tests/feature_builds.py`, which builds a few feature sets beside the test build (in
+`build/test/feature-builds/`) and checks that each holds only its own parts and starts without QML errors. The first run
+builds them all, so it takes a few minutes; later runs only rebuild what changed.
+
 ### Controlling the app (hooks)
 
 A build with the `hooks` feature (every `make test` build) can be driven by tests and agents while it runs. It
@@ -160,7 +168,9 @@ Commands (`name` or `name=value`), everything the app does except Settings:
 Settings stay the user's. While they're open, every command except the reading ones is refused, and **Allow hooks**
 there (on by default) closes the socket and removes `hooks.json` the moment it's turned off. The same commands work at
 set times from start through `OPENRAVE_STEPS`, and `src/app/DevHooks.h` lists the other `OPENRAVE_*` variables (rooms,
-scripted playback, screenshots). Builds without `hooks` have none of this.
+scripted playback, screenshots). A command for a part the build doesn't have (`room=` without rooms, `channel=`
+without IPTV, `title=` without movies) answers `error <name>: not in this build`. Builds without `hooks` have none of
+this.
 
 ## Linux
 

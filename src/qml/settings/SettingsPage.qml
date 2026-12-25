@@ -28,7 +28,7 @@ ColumnLayout {
     Component.onCompleted: nameField.text = username // also when Settings is open from the start
 
     // The tabs this build has: [key, title]. Playback is always there (live TV and links play in any build).
-    readonly property var tabs: [["profile", qsTr("Profile"), Features.rooms], ["library", qsTr("Library"), Features.library],
+    readonly property var tabs: [["profile", qsTr("Profile"), Features.rooms], ["library", qsTr("Library"), Features.movies],
                                  ["playback", qsTr("Playback"), true], ["extensions", qsTr("Extensions"), Features.extensions],
                                  ["advanced", qsTr("Advanced"), Features.hooks]].filter((t) => t[2])
     property string tab: tabs[0][0]
@@ -141,7 +141,11 @@ ColumnLayout {
                     font.pixelSize: Theme.fontSmall
                     wrapMode: Text.Wrap
                 }
-                TmdbAttribution { Layout.fillWidth: true; Layout.topMargin: 8 }
+                Loader { // TmdbAttribution.qml, with movies (the only builds with this tab)
+                    Layout.fillWidth: true
+                    Layout.topMargin: 8
+                    Component.onCompleted: if (Features.movies) setSource("../library/TmdbAttribution.qml")
+                }
             }
 
             // Playback
@@ -185,6 +189,7 @@ ColumnLayout {
                         wrapMode: Text.Wrap
                     }
                     SettingSwitch {
+                        visible: Features.movies // title pages come with movies
                         Layout.fillWidth: true
                         Layout.topMargin: 8
                         enabled: page.webVideo
@@ -193,6 +198,7 @@ ColumnLayout {
                         onToggled: page.backgroundTrailersToggled(checked)
                     }
                     Label {
+                        visible: Features.movies
                         Layout.fillWidth: true
                         opacity: page.webVideo ? 1 : 0.4
                         text: qsTr("After a few seconds on a movie or series, its trailer plays muted in place of the backdrop.")
@@ -217,7 +223,7 @@ ColumnLayout {
                 }
                 Label {
                     Layout.fillWidth: true
-                    text: Extensions.list.length === 0
+                    text: Features.extensions && Extensions.list.length === 0
                           ? qsTr("None yet. Each extension is a folder with an extension.json and its mpv scripts (.lua or .js).")
                           : qsTr("Extensions run code inside the player: turn on only those you trust. They load as the next video opens; one turned off stays until you restart.")
                     color: Theme.textTertiary
@@ -225,7 +231,7 @@ ColumnLayout {
                     wrapMode: Text.Wrap
                 }
                 Repeater {
-                    model: Extensions.list
+                    model: Features.extensions ? Extensions.list : []
                     delegate: ColumnLayout {
                         id: ext
                         required property var modelData
@@ -253,11 +259,10 @@ ColumnLayout {
                             wrapMode: Text.Wrap
                             textFormat: Text.PlainText // from the extension's own manifest
                         }
-                        ExtensionLoader { // its own settings panel (UI extensions), while it's on
+                        Loader { // ExtensionLoader.qml: its own settings panel (UI extensions), while it's on
                             Layout.fillWidth: true
                             Layout.topMargin: 4
-                            ext: parent.modelData // not ext.modelData: inside here `ext` is this loader's own property
-                            file: parent.modelData.ui.settings
+                            Component.onCompleted: setSource("../extensions/ExtensionLoader.qml", { ext: ext.modelData, file: ext.modelData.ui.settings })
                         }
                     }
                 }
@@ -291,7 +296,7 @@ ColumnLayout {
         FlatButton { text: qsTr("Back"); onClicked: page.closed() }
         FlatButton {
             id: saveButton
-            visible: Features.rooms || Features.library // nothing to save otherwise
+            visible: Features.rooms || Features.movies // nothing to save otherwise
             accent: true
             text: qsTr("Save")
             enabled: nameField.text.trim() !== page.username || keyField.text.trim() !== ""

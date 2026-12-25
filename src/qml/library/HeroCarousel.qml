@@ -29,7 +29,7 @@ Item {
         current = kept >= 0 ? kept : 0
         currentKey = items[current] ? items[current].media_type + "-" + items[current].id : "" // also when current stayed but the list changed
         for (const it of items) {
-            if (it.media_type === "channel" || it.media_type === "recording") continue // no TMDB logo for these
+            if (!Features.movies || it.media_type === "channel" || it.media_type === "recording") continue // no TMDB logo for these
             const key = it.media_type + "-" + it.id
             if (key in logos) continue // asked already
             TmdbClient.get(it.media_type + "/" + it.id + "/images", { include_image_language: "en,null" }, 168, (data) => {

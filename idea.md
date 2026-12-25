@@ -69,6 +69,17 @@
 
 **Key principle:** the room and sync protocol lives in one shared module. UI shell, torrent engine and player can be swapped later without touching it.
 
+**Build features:** every optional part (rooms, web videos, the library and each of its sections, extensions, hooks)
+is chosen at build time, and one that's off is left out, not hidden: CMake compiles its C++, QML and icons only when
+it's on. What's always there reaches a part only through a seam that a build without it can skip:
+- C++: `#ifdef OPENRAVE_<NAME>` where shared code calls into a part (`MpvPlayer` opening a channel, `DevHooks`).
+- Playback: `PlayerControl` is play, pause, seek and opening links; `SyncController` (rooms) derives from it and adds
+  the room. The player view makes whichever the build has, by name.
+- QML: a part's files are loaded by name (a `Loader`, or `Qt.createComponent` for a popup or a holder of pages) and
+  only when `Features` says it's built; a one-line reference to a part's singleton is guarded by its `Features` flag.
+  The library's sections each bring their own pages (`MoviesPages.qml`, `IptvPages.qml`) to `LibraryView`.
+`tests/feature_builds.py` (ctest) builds a few feature sets and checks each holds only its own parts.
+
 ---
 
 ## 4. Platform Plan
@@ -382,6 +393,9 @@ files, and keep a watchlist and room requests. It shows what exists and what you
 (Phase 2), and only when you approve a request.
 
 ### Layout
+- **Sections are build features:** `movies` brings Discover, Movies, Series and title pages; `iptv`, `available`,
+  `requests` and `downloads` their own; the `library` feature is the screen they share (header, search, Favourites).
+  A build shows the sections it has and opens on the first of them (Discover, else IPTV, else Available).
 - **Top bar:** Discover, Movies, Series, Available, Requests as tabs; a search field that searches everything; the
   player, Settings and room buttons. It's see-through over a page's hero and turns solid as the page scrolls.
 - **Discover:** a full-width hero that cycles through this week's trending titles (backdrop, the title's logo, "#N in

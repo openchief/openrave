@@ -95,6 +95,9 @@ visible match.
   **Allow hooks** included. Never try to work around that.
 - **Keys need the window in front.** `key=` brings the window forward first, but a window launched in the background
   may take a few seconds to get focus; check `focus` in `state`.
+- **Only what the build has.** Each part is a build feature; a command for one it doesn't have (`room=` without rooms,
+  `channel=` without IPTV, `title=` or `trailer` without movies, `section=` without the library) answers
+  `error <name>: not in this build`, and `state` leaves out what isn't there (no `room` without rooms).
 - **A failed open** leaves what was playing alone and puts the reason in `player.error`. Its dialog stays up until
   dismissed: `click=errorClose`.
 - **Screenshots** are of the window. Read the image back to check what the user would see.

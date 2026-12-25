@@ -21,8 +21,9 @@ Flickable {
     readonly property real cardWidth: Math.max(220, (width - 2 * sidePadding - 5 * 16) / 6)
 
     function asTitle(f) { return Object.assign({}, f, { id: Number(f.id), media_type: f.kind }) }
-    readonly property var movies: Favorites.items.filter((f) => f.kind === "movie").map(asTitle)
-    readonly property var series: Favorites.items.filter((f) => f.kind === "tv").map(asTitle)
+    // Each kind only in a build that has it (movies, IPTV): one saved by a fuller build stays saved, just not shown.
+    readonly property var movies: Features.movies ? Favorites.items.filter((f) => f.kind === "movie").map(asTitle) : []
+    readonly property var series: Features.movies ? Favorites.items.filter((f) => f.kind === "tv").map(asTitle) : []
     readonly property var channels: Features.iptv ? Favorites.items.filter((f) => f.kind === "channel") : []
 
     // Channel id → the TMDB series named exactly like it. Searched once per channel (kept a week by TMDB's cache);
@@ -31,6 +32,7 @@ Flickable {
     property var asked: ({}) // channels searched already; not bound to anything
     function plain(s) { return (s ?? "").toLowerCase().replace(/[^a-z0-9À-￿]+/g, "") }
     function matchChannels() {
+        if (!Features.movies) return // the pictures come from TMDB
         for (const c of channels) {
             if (asked[c.id]) continue
             asked[c.id] = true
@@ -51,7 +53,7 @@ Flickable {
 
     // Newest first, mixed: titles with a backdrop, and every channel (the carousel reads each channel's colour itself).
     readonly property var heroItems: Favorites.items
-        .filter((f) => f.kind === "channel" ? Features.iptv : !!f.backdrop_path)
+        .filter((f) => f.kind === "channel" ? Features.iptv : Features.movies && !!f.backdrop_path)
         .slice(0, 8)
         .map((f) => f.kind !== "channel" ? asTitle(f) : {
             media_type: "channel", id: f.id, name: f.name ?? f.id, countryName: f.countryName ?? "", flag: f.flag ?? "",
@@ -78,8 +80,10 @@ Flickable {
             Layout.fillWidth: true
             Layout.preferredHeight: page.height
             title: qsTr("No favourites yet")
-            text: Features.iptv ? qsTr("Star a movie or series on its page, or a channel on the IPTV screen (F, or in its list of streams).")
-                                : qsTr("Star a movie or series on its page to keep it here.")
+            text: Features.iptv && Features.movies ? qsTr("Star a movie or series on its page, or a channel on the IPTV screen (F, or in its list of streams).")
+                  : Features.iptv ? qsTr("Star a channel on the IPTV screen (F, or in its list of streams) to keep it here.")
+                  : Features.movies ? qsTr("Star a movie or series on its page to keep it here.")
+                  : qsTr("Nothing in this build can be starred yet.")
         }
 
         MediaRow {

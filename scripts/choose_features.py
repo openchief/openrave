@@ -12,7 +12,8 @@ import sys
 DESCRIPTIONS = {
     "rooms": "Watch together, peer to peer (adds the Bare runtime)",
     "web-video": "Video links and trailers (adds the Bare runtime; off in Settings until turned on)",
-    "library": "Movies and series from TMDB; without it the app opens to the player",
+    "library": "A browsing screen with search and Favourites, for the sections below; without it the app opens to the player",
+    "movies": "The library's movies and series from TMDB: Discover, Movies, Series and title pages",
     "iptv": "The library's IPTV section",
     "available": "The library's Available section",
     "requests": "The library's Requests section",
@@ -23,7 +24,7 @@ DESCRIPTIONS = {
 # Not for everyday builds: shown with a warning, and never ticked by "all".
 EXPERIMENTAL = {"hooks"}
 WARNING = "EXPERIMENTAL: hooks can break things, and anything running as you can drive the app. Only for testing."
-PARENT = {"iptv": "library", "available": "library", "requests": "library", "downloads": "library"}  # a section needs its library
+PARENT = {"movies": "library", "iptv": "library", "available": "library", "requests": "library", "downloads": "library"}  # a section needs its library
 
 
 def toggle(chosen, name):

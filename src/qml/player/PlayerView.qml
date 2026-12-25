@@ -5,10 +5,11 @@ import QtQuick.Layouts
 import OpenRave
 
 // A full player: the video edge to edge with its controls over it, hidden while it plays and the mouse rests.
-// In a room, SyncController keeps play/pause/seek/speed in step with the host; volume and tracks are each viewer's own.
+// Play, pause, seek and speed go through sync: a PlayerControl, or in builds with rooms a SyncController, which keeps
+// them in step with the room's host. Volume and tracks are each viewer's own.
 FocusScope {
     id: view
-    required property P2PBridge bridge
+    property var bridge: null // the room's P2PBridge (Main.qml); null in a build without rooms
     property bool webVideo: false // Settings: video links (and the host's web videos) at all
     property bool liveCushion: false // Settings: live TV 10 s behind the edge (MpvPlayer.liveCushion)
     property bool fullscreen: false
@@ -135,14 +136,16 @@ FocusScope {
     }
     function tracksOf(type) { return player.tracks.filter((t) => t.type === type) }
 
-    SyncController {
-        id: sync
-        bridge: view.bridge
-        player: player
-        webVideo: view.webVideo
-        property bool wasPlaying: false
+    // Made once: the binding reads nothing that changes (the bridge comes later, below, so it can't make a second one).
+    readonly property PlayerControl sync: Qt.createComponent("OpenRave", Features.rooms ? "SyncController" : "PlayerControl")
+                                              .createObject(view, { player: player })
+    onBridgeChanged: if (Features.rooms && sync) sync.bridge = bridge // the room comes after the player (Main.qml)
+    Binding { target: view.sync; property: "webVideo"; value: view.webVideo }
+    property bool wasPlaying: false
+    Connections {
+        target: view.sync
         // The notify signal also fires on every state from the host (every 2 s): wake only on a real change.
-        onPlayingChanged: if (playing !== wasPlaying) { wasPlaying = playing; view.wake() }
+        function onChanged() { if (view.sync.playing !== view.wasPlaying) { view.wasPlaying = view.sync.playing; view.wake() } }
     }
 
     Timer {
@@ -158,10 +161,10 @@ FocusScope {
         onAccepted: player.load(selectedFile)
     }
     // The folder button: a file from this computer, or a web video link. With a say over the room, a link changes the
-    // video for everyone (SyncController::openVideo); a file only ever opens here, since everyone needs their own copy.
+    // video for everyone (PlayerControl::openVideo); a file only ever opens here, since everyone needs their own copy.
     ThemedDialog {
         id: openDialog
-        readonly property bool inRoom: view.bridge.state === "inRoom"
+        readonly property bool inRoom: view.bridge?.state === "inRoom"
         width: Math.min(440, view.width - 32)
         title: qsTr("Open a video")
         onOpened: { form.clear(); form.focusLink() }
@@ -179,7 +182,7 @@ FocusScope {
                       : sync.hostFile !== "" && !player.loaded ? qsTr("The host is playing %1 (%2). Open your copy to watch along.").arg(sync.hostFile).arg(view.size(sync.hostFileSize))
                       : !openDialog.inRoom ? qsTr("A video from this computer, or a link to a video or stream.")
                       : !view.webVideo ? qsTr("A file or stream link opens just for you: everyone in the room needs their own copy.")
-                      : view.bridge.freePlay && !view.bridge.isHost ? qsTr("Everyone plays at their own pace here, so this opens just for you.")
+                      : view.bridge?.freePlay && !view.bridge.isHost ? qsTr("Everyone plays at their own pace here, so this opens just for you.")
                       : sync.canControl ? qsTr("A web video link changes the video for everyone in the room. A file or stream link opens just for you.")
                       : qsTr("The host chooses what the room watches, so this opens just for you.")
                 color: Theme.textSecondary
@@ -211,7 +214,7 @@ FocusScope {
         webVideo: view.webVideo
         liveCushion: view.liveCushion
         // Extensions that seek or pause would fight the room's clock: not for a member without control.
-        playbackExtensions: view.bridge.state !== "inRoom" || sync.canControl || view.bridge.freePlay
+        playbackExtensions: view.bridge?.state !== "inRoom" || sync.canControl || view.bridge.freePlay
         Component.onCompleted: if (Features.extensions) Extensions.player = player // for UI extensions
     }
 
@@ -264,7 +267,10 @@ FocusScope {
         if (!shown) { openDialog.close(); errorDialog.close() }
         else if (player.error !== "") errorDialog.open() // it failed while hidden (e.g. the room's video): say so now
     }
-    Component.onCompleted: if (empty) Qt.callLater(openDialog.open)
+    Component.onCompleted: {
+        if (Features.rooms && bridge) sync.bridge = bridge // a bridge there before sync was made
+        if (empty) Qt.callLater(openDialog.open)
+    }
 
     // Something couldn't be opened: say so in a dialog, not over the picture (the last video may still be playing).
     ThemedDialog {
@@ -462,7 +468,7 @@ FocusScope {
                 }
                 // UI extensions' buttons (ExtensionLoader.qml): each opens its own QML in a popup above it.
                 Repeater {
-                    model: Extensions.list.filter((e) => e.enabled && e.error === "" && e.ui.button !== "")
+                    model: Features.extensions ? Extensions.list.filter((e) => e.enabled && e.error === "" && e.ui.button !== "") : []
                     delegate: BarButton {
                         id: extButton
                         required property var modelData
@@ -478,7 +484,9 @@ FocusScope {
                             onOpened: view.popupsOpen++
                             onClosed: { view.popupsOpen--; view.wake() }
                             background: Rectangle { color: Theme.surface; radius: Theme.radiusTile; border.width: 1; border.color: Theme.divider }
-                            contentItem: ExtensionLoader { ext: extButton.modelData; file: extButton.modelData.ui.button }
+                            contentItem: Loader { // ExtensionLoader.qml, in builds with extensions (the only ones with these buttons)
+                                Component.onCompleted: setSource("../extensions/ExtensionLoader.qml", { ext: extButton.modelData, file: extButton.modelData.ui.button })
+                            }
                         }
                     }
                 }
@@ -697,7 +705,7 @@ FocusScope {
                 // Star the channel playing, for Favourites (as on its tile on the IPTV screen).
                 BarButton {
                     objectName: "playerStar" // DevHooks: OPENRAVE_STEPS click=playerStar
-                    readonly property bool starred: Favorites.items.length >= 0 && Favorites.has("channel", player.channelId)
+                    readonly property bool starred: Features.iptv && Favorites.items.length >= 0 && Favorites.has("channel", player.channelId)
                     visible: Features.iptv && player.channelId !== ""
                     icon.source: starred ? "../../assets/icons/star-fill.svg" : "../../assets/icons/star.svg" // Phosphor "star"
                     tip: starred ? qsTr("Remove from favourites") : qsTr("Add to favourites")

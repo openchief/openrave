@@ -1,7 +1,10 @@
 #include "ArtworkProvider.h"
 
 #include "AppHome.h"
+#include "Features.h"
+#ifdef OPENRAVE_IPTV
 #include "IptvClient.h"
+#endif
 #include "PublicHost.h"
 
 #include <QDir>
@@ -66,6 +69,7 @@ private:
     std::atomic<bool> m_finished = false;
 };
 
+#ifdef OPENRAVE_IPTV
 // An IPTV logo's tile colour (IptvCatalog::tileColor), kept by IptvClient. Worked out once per logo, off the main
 // thread, and saved beside it, so scrolling back over tiles doesn't analyse the same picture again.
 void reportColor(const QString &channelId, const QString &file, const QImage &image)
@@ -82,6 +86,7 @@ void reportColor(const QString &channelId, const QString &file, const QImage &im
     QMetaObject::invokeMethod(IptvClient::instance(), [channelId, color] { IptvClient::instance()->setLogoColor(channelId, color); },
                               Qt::QueuedConnection);
 }
+#endif
 
 // The picture cut to exactly `size` (cropped to fill, from the middle) with its corners rounded: a card's whole look in
 // one texture, so QML needs no mask and no offscreen passes per picture (RoundImage.qml).
@@ -134,6 +139,7 @@ QQuickImageResponse *ArtworkProvider::requestImageResponse(const QString &id, co
 {
     auto *response = new ArtResponse;
 
+#ifdef OPENRAVE_IPTV
     // IPTV channel logos (IptvClient): iptv/<channel id>, from whatever host iptv-org lists, saved by the channel id.
     static const QRegularExpression iptv(QStringLiteral("^iptv/([A-Za-z0-9][A-Za-z0-9_.-]{0,99})$"));
     if (const auto m = iptv.match(id); m.hasMatch()) {
@@ -142,7 +148,9 @@ QQuickImageResponse *ArtworkProvider::requestImageResponse(const QString &id, co
                                   Qt::QueuedConnection);
         return response;
     }
+#endif
 
+#ifdef OPENRAVE_MOVIES
     // The id becomes a file name: TMDB paths only (letters and digits), known kinds and sizes, never "..". A
     // round<r>/ in front: cropped to the requested size, corners rounded by r pixels (RoundImage.qml).
     static const QRegularExpression valid(QStringLiteral("^(?:round([0-9]{1,3})/)?(title|person|still)/(w[0-9]{2,4}|h[0-9]{2,4}|original)/([A-Za-z0-9]+\\.(jpg|png|svg))$"));
@@ -161,6 +169,11 @@ QQuickImageResponse *ArtworkProvider::requestImageResponse(const QString &id, co
           QUrl(QStringLiteral("https://image.tmdb.org/t/p/%1/%2").arg(m.captured(3), m.captured(4))), requestedSize, false,
           m.captured(1).isEmpty() ? -1 : m.captured(1).toInt());
     return response;
+#else
+    Q_UNUSED(id) Q_UNUSED(requestedSize)
+    response->finish({}, QStringLiteral("bad artwork id"));
+    return response;
+#endif
 }
 
 ArtworkProvider::~ArtworkProvider()
@@ -168,6 +181,7 @@ ArtworkProvider::~ArtworkProvider()
     QThreadPool::globalInstance()->waitForDone(); // nothing left that could reach m_net once it's gone
 }
 
+#ifdef OPENRAVE_IPTV
 // Main thread. A logo already on disk is served from there, catalogue or not. Otherwise its address comes from the
 // catalogue, which may still be loading (Favourites opened first): then this waits for it instead of finishing empty.
 void ArtworkProvider::fetchLogo(QQuickImageResponse *response, const QString &channel, const QSize &requestedSize)
@@ -198,6 +212,7 @@ void ArtworkProvider::fetchLogo(QQuickImageResponse *response, const QString &ch
     }
     fetch(response, dir, channel, QUrl(url), requestedSize, true);
 }
+#endif
 
 // From <dir>/<name> if it's there, else downloaded from url and saved there (only if it's a real picture).
 void ArtworkProvider::fetch(QQuickImageResponse *r, const QString &dir, const QString &name, const QUrl &url, const QSize &requestedSize,
@@ -211,8 +226,10 @@ void ArtworkProvider::fetch(QQuickImageResponse *r, const QString &dir, const QS
         if (cached.open(QIODevice::ReadOnly)) {
             const QImage image = decode(cached.readAll(), requestedSize, quiet, radius);
             if (!image.isNull()) {
+#ifdef OPENRAVE_IPTV
                 if (quiet)
                     reportColor(name, file, image);
+#endif
                 response->finish(image, {});
                 return;
             }
@@ -299,8 +316,10 @@ void ArtworkProvider::finishWaiting(const QUrl &url, const QByteArray &bytes, co
                 QSaveFile out(file);
                 if (out.open(QIODevice::WriteOnly) && out.write(bytes) == bytes.size())
                     out.commit();
+#ifdef OPENRAVE_IPTV
                 if (quiet)
                     reportColor(name, file, image);
+#endif
             }
             static_cast<ArtResponse *>(w.response)->finish(image, image.isNull() && !quiet ? (ok ? QStringLiteral("not an image") : error) : QString());
         }

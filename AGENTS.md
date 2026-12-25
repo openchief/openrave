@@ -24,13 +24,15 @@ Every optional part is a build feature, off unless asked for (`make build` build
 test` turns on all). A new optional part, torrents included, gets a feature from its first commit:
 
 1. `src/app/Features.h`: a `BuildFeatures` constant and a property on the QML `Features` singleton.
-2. `CMakeLists.txt`: an `OPENRAVE_<NAME>` option, and the name in `OPENRAVE_FEATURES`.
+2. `CMakeLists.txt`: an `OPENRAVE_<NAME>` option, the name in `OPENRAVE_FEATURES`, and its C++, QML and icons in its
+   own `if(OPENRAVE_<NAME>)` lists; `tests/feature_builds.py`: its types in `OWNER`.
 3. `Makefile`: the name in `KNOWN_FEATURES`.
 4. `scripts/choose_features.py`: its description (and `EXPERIMENTAL` if it is); `scripts/setup.py`: what it needs.
 5. The feature tables in `README.md` and `docs/build.md`.
 
-Code for a feature is left out of builds without it, not just hidden: check `Features.*` in QML and
-`BuildFeatures::*` in C++, and keep Bare packages out of the app when no feature needs them.
+Code for a feature is left out of builds without it, not just hidden: shared C++ reaches it behind
+`#ifdef OPENRAVE_<NAME>`, and shared QML never names its types, only loads its files by name when `Features.*` says so
+(a guarded one-line use of its singleton is fine). Keep Bare packages out of the app when no feature needs them.
 
 ## Names and wording
 

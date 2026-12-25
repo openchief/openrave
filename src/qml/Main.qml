@@ -34,7 +34,8 @@ ApplicationWindow {
     property bool roomOpen: false
     // The library is the main view. The player is full size while showPlayer; otherwise, once a video is open, it
     // keeps playing in a small window over the library (until closed; the theatre button brings it back).
-    property string section: "discover"
+    property string section: Features.movies ? "discover" : Features.iptv ? "iptv" : Features.available ? "available" : "favorites"
+    property string search: "" // the header's search (LibraryHeader.qml), for the section's page
     // The header's category, per section ({ movies: "28", iptv: "news" }): a section keeps its own for this run.
     property var categories: ({})
     function setCategory(id) { const c = Object.assign({}, categories); c[section] = id; categories = c }
@@ -44,12 +45,35 @@ ApplicationWindow {
     // Without the library (Features) the player is the main view.
     readonly property string playerMode: (showPlayer || !Features.library) && !showSettings ? "full" : playerView.loaded && !miniClosed ? "mini" : "hidden"
     readonly property bool headerInDock: mobile && roomOpen // the stage is hidden then
+    readonly property real headerWidth: header.width
+    // Each optional part's objects, null in a build without it: the library (LibraryView.qml), the room's bridge
+    // (RoomDock.qml), the trailer player (TrailerPlayer.qml, with movies).
+    readonly property var library: libraryLoader.item
+    readonly property var p2p: roomDock.item?.bridge ?? null
+    property var trailer: null // made once, at start (below)
+    Component.onCompleted: if (Features.movies)
+        trailer = Qt.createComponent("player/TrailerPlayer.qml").createObject(window, { objectName: "trailer", parent: window.contentItem })
+    readonly property bool hasTmdbKey: settings.tmdbKey !== ""
+    // A film plays that the library's background trailers shouldn't compete with (TitlePage.mainBusy).
+    readonly property bool mainBusy: p2p?.state === "inRoom"
+                                     || (playerView.film.loaded && !playerView.film.paused && playerView.film.fileSize === 0)
+    function playChannel(channelId, stream) { // an IPTV channel, from the library
+        playerView.playChannel(channelId, stream)
+        showSettings = false
+        showPlayer = true
+    }
+    function playFile(file) { // a file on this computer, from the library (Available's recordings)
+        playerView.playFile(file)
+        showSettings = false
+        showPlayer = true
+    }
+    function playTrailer(videoId, title, player) { trailer?.play(videoId, title, player) }
 
     function openSection(key) {
         showPlayer = false
         showSettings = false
-        searchField.clear()
-        if (section === key) library.reset() // back to the section's own page, e.g. from a title page
+        search = ""
+        if (section === key) library?.reset() // back to the section's own page, e.g. from a title page
         else section = key
     }
     // Phones, and desktop windows too narrow for a side dock: the room takes the full width.
@@ -63,7 +87,7 @@ ApplicationWindow {
     }
     Shortcut {
         sequence: "Esc"
-        enabled: !trailer.visible // the trailer closes itself on Esc
+        enabled: !(window.trailer?.visible ?? false) // the trailer closes itself on Esc
         onActivated: window.back()
     }
 
@@ -74,7 +98,7 @@ ApplicationWindow {
         if (window.mobile && window.roomOpen) { window.roomOpen = false; return true }
         if (window.showSettings) { window.showSettings = false; return true }
         if (window.showPlayer) { window.showPlayer = false; return true }
-        if (library.back()) return true
+        if (library?.back()) return true
         if (window.roomOpen) { window.roomOpen = false; return true }
         return false
     }
@@ -82,7 +106,7 @@ ApplicationWindow {
 
     // Keyboard users land in the room when it opens, and back on its button when it closes.
     // (Over the full player, its keys come back to it instead: Space, arrows.)
-    onRoomOpenChanged: roomOpen ? Qt.callLater(roomPanel.focusInput)
+    onRoomOpenChanged: roomOpen ? Qt.callLater(() => roomDock.item?.focusInput())
                                 : playerMode === "full" ? playerView.forceActiveFocus() : roomButton.forceActiveFocus()
     // Keys go where the eyes are: the full player takes them when it opens (Space, arrows), and the library's page
     // (e.g. the IPTV screen's tiles) gets them back when it closes.
@@ -91,12 +115,12 @@ ApplicationWindow {
     Timer { // the library's pages hold their pictures while hidden: after a while of watching, let them go
         interval: 120000
         running: window.playerMode === "full" && Features.library
-        onTriggered: library.unload()
+        onTriggered: library?.unload()
     }
     onPlayerModeChanged: {
-        if (playerMode !== "full") library.reload()
+        if (playerMode !== "full") library?.reload()
         if (playerMode === "full") playerView.forceActiveFocus()
-        else if (lastPlayerMode === "full" && !showSettings && !roomOpen) Qt.callLater(library.focusPage)
+        else if (lastPlayerMode === "full" && !showSettings && !roomOpen && library) Qt.callLater(library.focusPage)
         lastPlayerMode = playerMode
     }
 
@@ -133,7 +157,7 @@ ApplicationWindow {
     onHooksAllowedChanged: settings.setValue("hooks", hooksAllowed)
     property bool liveCushion: false // live TV 10 s behind the edge, for streams that stall; off until turned on
     onLiveCushionChanged: settings.setValue("liveCushion", liveCushion)
-    Binding { target: TmdbClient; property: "token"; value: settings.tmdbKey }
+    Binding { target: Features.movies ? TmdbClient : null; property: "token"; value: settings.tmdbKey }
 
     color: Theme.page
     font.family: Theme.fontFamily
@@ -151,30 +175,6 @@ ApplicationWindow {
         placeholderText: Theme.textTertiary
         toolTipBase: Theme.control
         toolTipText: Theme.textPrimary
-    }
-
-    P2PBridge {
-        id: p2p
-        username: settings.username
-        // Requests wait in the room panel (p2p.requests); with the panel closed, a short note says so.
-        onJoinRequest: (id, label) => { if (!window.roomOpen) toast.show(qsTr("%1 wants to join. Open the room to answer.").arg(label), false) }
-        // kind: "me" (right bubble), "peer" (left bubble) or "system" (dim centered notice)
-        onChatReceived: (from, text) => chatModel.append({ kind: "peer", who: from, body: text })
-        onPeerJoined: (label) => chatModel.append({ kind: "system", who: "", body: qsTr("%1 connected").arg(label) })
-        onPeerLeft: (label) => chatModel.append({ kind: "system", who: "", body: qsTr("%1 disconnected").arg(label) })
-        // Errors show in the room panel. With it closed, a toast: the panel never opens by itself, since another
-        // member can cause an error, and opening it would move the keys someone is typing into the chat.
-        onErrorOccurred: (message) => {
-            roomPanel.error = message
-            if (!window.roomOpen) toast.show(message)
-        }
-        onStateChanged: if (state === "idle") chatModel.clear() // left the room
-    }
-
-    ListModel {
-        id: chatModel
-        readonly property int limit: 500 // oldest lines go, so a long or flooded room can't grow without end
-        onCountChanged: if (count > limit) Qt.callLater(() => { if (count > limit) remove(0, count - limit) })
     }
 
     // The stage (library, Settings, player) on the left; the room docks on the right (drag the line to resize). The
@@ -203,33 +203,12 @@ ApplicationWindow {
                 SplitView.fillWidth: visible
                 SplitView.minimumWidth: 240
 
-                LibraryView {
-                    id: library
-                    objectName: "library" // DevHooks: OPENRAVE_TITLE
+                // The library (LibraryView.qml), in builds with it.
+                Loader {
+                    id: libraryLoader
                     anchors.fill: parent
                     visible: Features.library && window.playerMode !== "full" && !window.showSettings
-                    section: window.section
-                    searchText: searchField.text
-                    category: window.categories[window.section] ?? ""
-                    hasKey: Features.library && settings.tmdbKey !== ""
-                    sidePadding: 2 * window.margin
-                    topInset: window.headerHeight
-                    onOpenSettings: window.showSettings = true
-                    onPlayTrailer: (videoId, title, player) => trailer.play(videoId, title, player)
-                    onPlayChannel: (channelId, stream) => {
-                        playerView.playChannel(channelId, stream)
-                        window.showSettings = false
-                        window.showPlayer = true
-                    }
-                    onPlayFile: (file) => {
-                        playerView.playFile(file)
-                        window.showSettings = false
-                        window.showPlayer = true
-                    }
-                    backgroundTrailers: window.backgroundTrailers
-                    webVideo: window.webVideo
-                    mainBusy: p2p.state === "inRoom"
-                              || (playerView.film.loaded && !playerView.film.paused && playerView.film.fileSize === 0)
+                    Component.onCompleted: if (Features.library) setSource("library/LibraryView.qml", { app: window })
                 }
 
                 SettingsPage {
@@ -237,7 +216,7 @@ ApplicationWindow {
                     active: window.showSettings
                     anchors { fill: parent; topMargin: overlaySlot.height + 24; leftMargin: 2 * window.margin; rightMargin: 2 * window.margin }
                     username: settings.username
-                    hasTmdbKey: settings.tmdbKey !== ""
+                    hasTmdbKey: window.hasTmdbKey
                     onSaved: (name, key) => {
                         settings.username = name
                         if (key !== "") settings.tmdbKey = key
@@ -278,7 +257,7 @@ ApplicationWindow {
                         anchors.fill: parent
                         mini: !playerFrame.full
                         shown: window.playerMode !== "hidden"
-                        bridge: p2p
+                        bridge: window.p2p
                         webVideo: window.webVideo
                         liveCushion: window.liveCushion
                         fullscreen: window.fullscreen
@@ -360,7 +339,7 @@ ApplicationWindow {
                     Rectangle {
                         anchors.fill: parent
                         color: Theme.page
-                        opacity: window.playerMode !== "full" && (window.showSettings || !library.overHero) ? 0.96 : 0
+                        opacity: window.playerMode !== "full" && (window.showSettings || !(library?.overHero ?? false)) ? 0.96 : 0
                         Behavior on opacity { NumberAnimation { duration: Theme.duration } }
                     }
                 }
@@ -377,15 +356,20 @@ ApplicationWindow {
 
                 Item { id: dockSlot; Layout.fillWidth: true; Layout.preferredHeight: window.headerInDock ? window.headerHeight : window.margin }
                 Rectangle { visible: window.headerInDock; Layout.fillWidth: true; Layout.preferredHeight: 1; Layout.leftMargin: window.margin; Layout.rightMargin: window.margin; color: Theme.divider }
-                RoomPanel {
-                    id: roomPanel
+                // The room (RoomDock.qml), in builds with rooms.
+                Loader {
+                    id: roomDock
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     Layout.rightMargin: window.margin
                     Layout.bottomMargin: window.margin
-                    bridge: p2p
-                    messages: chatModel
-                    sidePadding: window.margin
+                    Component.onCompleted: if (Features.rooms) setSource("room/RoomDock.qml", { sidePadding: window.margin })
+                    Binding { target: roomDock.item; property: "username"; value: settings.username; when: roomDock.item !== null }
+                    Binding { target: roomDock.item; property: "open"; value: window.roomOpen; when: roomDock.item !== null }
+                    Connections {
+                        target: roomDock.item
+                        function onNotice(message, isError) { toast.show(message, isError) }
+                    }
                 }
             }
         }
@@ -413,215 +397,20 @@ ApplicationWindow {
                 }
             }
 
-            // The library's sections, those in this build (not while the player is full size: just its own buttons).
-            Row {
-                visible: Features.library && !window.headerInDock && window.playerMode !== "full"
-                Layout.leftMargin: 12
-                spacing: 4
-                Repeater {
-                    model: [["discover", qsTr("Discover")], ["movies", qsTr("Movies")], ["series", qsTr("Series")],
-                            ["iptv", qsTr("IPTV")]]
-                           .filter(s => Features[s[0]] ?? true) // iptv is a build feature
-                           .concat(Extensions.list.filter((e) => e.enabled && e.error === "" && e.ui.section !== "")
-                                                  .map((e) => ["ext:" + e.id, e.ui.sectionTitle])) // UI extensions' tabs
-                    delegate: AbstractButton {
-                        id: tab
-                        required property var modelData
-                        // Still this section while searching IPTV: there the search narrows the list in place.
-                        readonly property bool current: window.section === modelData[0] && window.playerMode !== "full"
-                                                        && !window.showSettings && (searchField.text.trim() === "" || modelData[0] === "iptv")
-                        text: modelData[1]
-                        hoverEnabled: true
-                        topPadding: 8
-                        bottomPadding: 8
-                        leftPadding: 14
-                        rightPadding: 14
-                        Accessible.role: Accessible.PageTab
-                        Accessible.selected: current
-                        background: Rectangle {
-                            radius: Theme.radiusButton
-                            color: tab.current ? Theme.control : tab.hovered ? Qt.rgba(1, 1, 1, 0.08) : "transparent"
-                            Behavior on color { ColorAnimation { duration: Theme.duration } }
-                        }
-                        contentItem: Label {
-                            text: tab.text
-                            color: tab.current || tab.hovered ? Theme.textPrimary : Theme.gray300
-                            font.weight: Font.DemiBold
-                        }
-                        onClicked: window.openSection(modelData[0])
-                    }
-                }
+            // The library's tabs, search and buttons (LibraryHeader.qml), in builds with the library.
+            Loader {
+                id: libraryHeader
+                active: Features.library
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Component.onCompleted: if (active) setSource("library/LibraryHeader.qml", { app: window })
             }
-
-            Item { Layout.fillWidth: true }
+            Item { visible: !Features.library; Layout.fillWidth: true }
 
             Label {
-                visible: p2p.state === "inRoom"
-                text: qsTr("%n peer(s) connected", "", p2p.peerCount)
+                visible: window.p2p?.state === "inRoom"
+                text: qsTr("%n peer(s) connected", "", window.p2p?.peerCount ?? 0)
                 color: Theme.gray300
-            }
-
-            // The category, on sections that have them (LibraryView.categoryChoices): genres on Movies and Series, iptv-org's
-            // categories on IPTV. A pill showing the choice; the menu lists them all.
-            AbstractButton {
-                id: categoryButton
-                readonly property var choices: library.categoryChoices
-                readonly property string current: window.categories[window.section] ?? ""
-                visible: Features.library && !window.headerInDock && window.playerMode !== "full" && choices.length > 0
-                hoverEnabled: true
-                leftPadding: 14
-                rightPadding: 10
-                topPadding: 8
-                bottomPadding: 8
-                text: choices.find((c) => c.id === current)?.name ?? qsTr("All categories")
-                Accessible.name: qsTr("Category: %1").arg(text)
-                background: Rectangle {
-                    radius: height / 2
-                    // Mostly see-through (78%) even when a category is picked: the header stays light over the hero.
-                    color: categoryButton.current !== "" ? Qt.rgba(Theme.control.r, Theme.control.g, Theme.control.b, 0.22)
-                         : categoryButton.hovered || categoryMenu.visible ? Qt.rgba(1, 1, 1, 0.08) : "transparent"
-                    border.width: 1
-                    border.color: Theme.divider
-                }
-                contentItem: RowLayout {
-                    spacing: 6
-                    Label {
-                        text: categoryButton.text
-                        textFormat: Text.PlainText
-                        color: categoryButton.current !== "" || categoryButton.hovered ? Theme.textPrimary : Theme.gray300
-                        font.weight: Font.DemiBold
-                        elide: Text.ElideRight
-                        Layout.maximumWidth: 180
-                    }
-                    IconImage {
-                        source: "../assets/icons/caret-right.svg"
-                        sourceSize: Qt.size(14, 14)
-                        rotation: 90
-                        color: Theme.gray300
-                    }
-                }
-                onClicked: categoryMenu.visible ? categoryMenu.close() : categoryMenu.open()
-
-                Popup {
-                    id: categoryMenu
-                    y: parent.height + 8
-                    x: parent.width - width
-                    width: 240
-                    height: Math.min(list.contentHeight + 12, window.height * 0.6)
-                    padding: 6
-                    background: Rectangle { color: Theme.surface; radius: Theme.radiusTile; border.width: 1; border.color: Theme.divider }
-                    contentItem: ListView {
-                        id: list
-                        clip: true
-                        boundsBehavior: Flickable.StopAtBounds
-                        ScrollBar.vertical: ScrollBar {}
-                        model: [{ id: "", name: qsTr("All categories") }].concat(categoryButton.choices)
-                        delegate: ItemDelegate {
-                            id: choice
-                            required property var modelData
-                            width: ListView.view.width
-                            leftPadding: 12
-                            rightPadding: 12
-                            contentItem: RowLayout {
-                                spacing: 10
-                                IconImage {
-                                    source: "../assets/icons/check.svg"
-                                    sourceSize: Qt.size(16, 16)
-                                    color: Theme.accent
-                                    opacity: choice.modelData.id === categoryButton.current ? 1 : 0
-                                }
-                                Label {
-                                    Layout.fillWidth: true
-                                    text: choice.modelData.name
-                                    textFormat: Text.PlainText
-                                    color: Theme.textPrimary
-                                    elide: Text.ElideRight
-                                }
-                            }
-                            background: Rectangle { radius: Theme.radiusButton; color: choice.hovered ? Theme.controlHover : "transparent" }
-                            onClicked: {
-                                window.setCategory(choice.modelData.id)
-                                window.showPlayer = false
-                                window.showSettings = false
-                                categoryMenu.close()
-                            }
-                        }
-                    }
-                }
-            }
-
-            UnderlineField {
-                id: searchField
-                objectName: "searchField" // DevHooks: OPENRAVE_STEPS click=searchField, type=...
-                visible: Features.library && !window.headerInDock && window.playerMode !== "full"
-                // Typing stays here; ↓ or Enter goes down to the page (e.g. the IPTV results, to move with the arrows).
-                Keys.onDownPressed: library.focusPage()
-                Keys.onReturnPressed: library.focusPage()
-                Keys.onEnterPressed: library.focusPage()
-                // Grows with the window (240 to 420 px); the layout still squeezes it toward the minimum when space runs out.
-                Layout.preferredWidth: Math.max(240, Math.min(420, header.width * 0.3))
-                Layout.minimumWidth: 120
-                Layout.fillWidth: false
-                leftPadding: 28
-                placeholderText: window.section === "movies" ? qsTr("Search movies")
-                               : window.section === "series" ? qsTr("Search series")
-                               : window.section === "iptv" ? qsTr("Search channels or countries")
-                               : qsTr("Search movies and series")
-                Accessible.name: qsTr("Search")
-                onTextEdited: { window.showPlayer = false; window.showSettings = false }
-                IconImage {
-                    anchors.verticalCenter: parent.verticalCenter
-                    source: "../assets/icons/magnifying-glass.svg" // Phosphor "magnifying-glass"
-                    sourceSize: Qt.size(18, 18)
-                    color: Theme.gray300
-                }
-            }
-
-            IconButton { // Favourites: what's been starred (FavoritesPage)
-                objectName: "favoritesButton" // DevHooks: OPENRAVE_STEPS click=favoritesButton
-                visible: Features.library
-                large: true
-                icon.source: checked ? "../assets/icons/star-fill.svg" : "../assets/icons/star.svg" // Phosphor "star"
-                Accessible.name: qsTr("Favourites")
-                ToolTip.visible: hovered
-                ToolTip.text: qsTr("Favourites")
-                checkable: true
-                checked: window.section === "favorites" && window.playerMode !== "full" && !window.showSettings
-                onClicked: window.openSection("favorites")
-            }
-
-            // Available, Requests and the download client: icons beside Favourites, each a build feature.
-            Repeater {
-                model: [["available", qsTr("Available"), "warehouse"], ["requests", qsTr("Requests"), "list-plus"],
-                        ["downloads", qsTr("Download client"), "arrows-down-up"]].filter((s) => Features[s[0]])
-                delegate: IconButton {
-                    required property var modelData
-                    objectName: modelData[0] + "Button" // DevHooks: click=availableButton, requestsButton, downloadsButton
-                    large: true
-                    icon.source: "../assets/icons/" + modelData[2] + ".svg" // Phosphor
-                    Accessible.name: modelData[1]
-                    ToolTip.visible: hovered
-                    ToolTip.text: modelData[1]
-                    checkable: true
-                    checked: window.section === modelData[0] && window.playerMode !== "full" && !window.showSettings
-                    onClicked: window.openSection(modelData[0])
-                }
-            }
-
-            IconButton {
-                visible: Features.library // without it the player is always the main view
-                large: true
-                icon.source: "../assets/icons/monitor-play.svg" // Phosphor "monitor-play": the theatre
-                Accessible.name: qsTr("Player")
-                ToolTip.visible: hovered
-                ToolTip.text: window.playerMode === "full" ? qsTr("Back to the library") : qsTr("Player")
-                checkable: true
-                checked: window.playerMode === "full"
-                onClicked: {
-                    window.showSettings = false
-                    window.miniClosed = false
-                    window.showPlayer = window.playerMode !== "full"
-                }
             }
 
             IconButton {
@@ -646,14 +435,15 @@ ApplicationWindow {
                 visible: Features.rooms
                 large: true
                 icon.source: "../assets/icons/door.svg" // Phosphor "door" (regular)
-                Accessible.name: p2p.requests.length > 0 ? qsTr("Room, %n waiting to join", "", p2p.requests.length) : qsTr("Room")
+                readonly property int waiting: window.p2p?.requests.length ?? 0
+                Accessible.name: waiting > 0 ? qsTr("Room, %n waiting to join", "", waiting) : qsTr("Room")
                 ToolTip.visible: hovered
                 ToolTip.text: qsTr("Room (%1)").arg(roomShortcut.nativeText)
                 checkable: true
                 checked: window.roomOpen
                 onClicked: window.roomOpen = !window.roomOpen
                 Rectangle { // join requests waiting for an answer
-                    visible: p2p.requests.length > 0
+                    visible: roomButton.waiting > 0
                     anchors { top: parent.top; right: parent.right }
                     width: Math.max(18, requestCount.implicitWidth + 8)
                     height: 18
@@ -663,7 +453,7 @@ ApplicationWindow {
                     Label {
                         id: requestCount
                         anchors.centerIn: parent
-                        text: p2p.requests.length
+                        text: roomButton.waiting
                         color: Theme.onAccent
                         font.pixelSize: Theme.fontSmall
                         font.weight: Font.DemiBold
@@ -673,15 +463,14 @@ ApplicationWindow {
         }
     }
 
-    // A trailer plays in its own player, outside the room. The film keeps going (in a room it's the room's clock),
-    // muted for us alone while the trailer is up.
-    TrailerPlayer {
-        id: trailer
-        objectName: "trailer" // DevHooks: OPENRAVE_TRAILER
-        webVideo: window.webVideo
-        property bool filmWasMuted: false
-        onAboutToShow: { filmWasMuted = playerView.film.muted; playerView.film.muted = true }
-        onClosed: playerView.film.muted = filmWasMuted
+    // A trailer plays in its own player (window.trailer), outside the room. The film keeps going (in a room it's the
+    // room's clock), muted for us alone while the trailer is up.
+    Binding { target: window.trailer; property: "webVideo"; value: window.webVideo; when: window.trailer !== null }
+    property bool filmWasMuted: false
+    Connections {
+        target: window.trailer
+        function onAboutToShow() { window.filmWasMuted = playerView.film.muted; playerView.film.muted = true }
+        function onClosed() { playerView.film.muted = window.filmWasMuted }
     }
 
     // Short-lived message at the bottom, for errors when the room panel can't be shown.

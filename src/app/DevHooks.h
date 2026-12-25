@@ -13,10 +13,10 @@
 //                               the file, and allow every join request
 // OPENRAVE_JOIN=<codefile>      wait for the file, then join the room in it
 // OPENRAVE_SCRIPT=<steps>       e.g. "2:play,15:pause,20:seek=100,30:rate=1.5,32:aspect=4:3,45:quit": seconds after the first peer
-//                               connects (or after start, outside a room); steps go through SyncController like clicks
+//                               connects (or after start, outside a room); steps go through PlayerControl like clicks
 //                               (also video=<link>, channel=<id>#<stream>, quality=, crop=, sync); prints "media" lines
 // OPENRAVE_OPEN_VIDEO=<link>    open a web video link in the room's player (MpvPlayer::loadVideo), like OPENRAVE_OPEN
-// OPENRAVE_OPEN_LINK=<link>     open a link the way the link field does (SyncController::openVideo)
+// OPENRAVE_OPEN_LINK=<link>     open a link the way the link field does (PlayerControl::openVideo)
 // OPENRAVE_SECTION=<name>       start on that nav section (discover, movies, series, iptv, favorites, available, requests,
 //                               downloads)
 // OPENRAVE_CATEGORY=<id>        and pick that category there (a TMDB genre id, or an iptv-org category like news)
@@ -34,12 +34,18 @@
 // code, and the resolver also takes the local test server's links.
 
 #include "AppHome.h"
-#include "Favorites.h"
 #include "Features.h"
-#include "IptvClient.h"
 #include "MpvPlayer.h"
+#include "PlayerControl.h"
+#ifdef OPENRAVE_LIBRARY
+#include "Favorites.h"
+#endif
+#ifdef OPENRAVE_IPTV
+#include "IptvClient.h"
+#endif
+#ifdef OPENRAVE_ROOMS
 #include "P2PBridge.h"
-#include "SyncController.h"
+#endif
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -102,11 +108,23 @@ inline void act(QObject *root, const QString &what, const Reply &reply)
 {
     auto *window = qobject_cast<QQuickWindow *>(root);
     auto *player = root->findChild<MpvPlayer *>();
-    auto *sync = root->findChild<SyncController *>();
+    auto *sync = root->findChild<PlayerControl *>(); // a SyncController in builds with rooms
     QObject *view = root->findChild<QObject *>(QStringLiteral("playerView"));
     const QString name = what.section(QLatin1Char('='), 0, 0).trimmed();
     const QString arg = what.section(QLatin1Char('='), 1);
     const auto mode = [root] { return root->property("playerMode").toString(); };
+
+    // Commands for a part this build doesn't have: say so, rather than "unknown".
+    static const QHash<QString, bool> inBuild{
+        {QStringLiteral("section"), BuildFeatures::Library}, {QStringLiteral("search"), BuildFeatures::Library},
+        {QStringLiteral("category"), BuildFeatures::Library}, {QStringLiteral("favorite"), BuildFeatures::Library},
+        {QStringLiteral("favorites"), BuildFeatures::Library}, {QStringLiteral("title"), BuildFeatures::Movies},
+        {QStringLiteral("trailer"), BuildFeatures::Movies}, {QStringLiteral("channel"), BuildFeatures::Iptv},
+        {QStringLiteral("channels"), BuildFeatures::Iptv}, {QStringLiteral("country"), BuildFeatures::Iptv},
+        {QStringLiteral("showall"), BuildFeatures::Iptv}, {QStringLiteral("room"), BuildFeatures::Rooms},
+        {QStringLiteral("peers"), BuildFeatures::Rooms}};
+    if (!inBuild.value(name, true))
+        return reply(false, QStringLiteral("%1: not in this build").arg(name));
 
     // Settings are the user's: while they're open, nothing that types, clicks or changes things (switches included).
     static const QStringList readOnly{QStringLiteral("state"), QStringLiteral("tracks"), QStringLiteral("favorites"),
@@ -133,11 +151,15 @@ inline void act(QObject *root, const QString &what, const Reply &reply)
                                            {"liveBack", player->liveBack()}, {"liveAhead", player->liveAhead()},
                                            {"recording", player->recording()},
                                            {"error", player->error()}});
+#ifdef OPENRAVE_ROOMS
         if (auto *p2p = root->findChild<P2PBridge *>())
             s.insert("room", QJsonObject{{"state", p2p->state()}, {"code", p2p->code()}, {"host", p2p->isHost()}, {"peers", p2p->peerCount()}, {"open", p2p->property("invitesOpen").toBool()},
                                          {"requests", QJsonArray::fromVariantList(p2p->requests())}});
+#endif
+#ifdef OPENRAVE_IPTV
         if (QObject *iptv = root->findChild<QObject *>(QStringLiteral("iptvScreen")))
             s.insert("iptv", QJsonObject{{"country", IptvClient::instance()->country()}, {"showAll", iptv->property("showAll").toBool()}});
+#endif
         reply(true, QString::fromUtf8(QJsonDocument(s).toJson(QJsonDocument::Compact)));
     } else if (name == QLatin1String("click")) { // the mouse over an item (hover first), then a click at a hand's pace
         QQuickItem *item = findItem(root, window, arg);
@@ -220,6 +242,7 @@ inline void act(QObject *root, const QString &what, const Reply &reply)
             return reply(false, QStringLiteral("title %1: give movie/<id> or tv/<id>").arg(arg));
         QMetaObject::invokeMethod(library, "openTitle", QVariant(arg.section('/', 0, 0)), QVariant(arg.section('/', 1).toInt()));
         reply(true, QStringLiteral("title %1").arg(arg));
+#ifdef OPENRAVE_IPTV
     } else if (name == QLatin1String("channel") && view) { // an IPTV channel's default stream, once the list is in
         IptvClient::instance()->load();
         auto *poll = new QTimer(root);
@@ -235,6 +258,7 @@ inline void act(QObject *root, const QString &what, const Reply &reply)
             reply(true, QStringLiteral("channel %1 (opening)").arg(arg));
         });
         poll->start(200);
+#endif
     } else if (name == QLatin1String("stream") && view && player) { // switch the open channel's stream, as its menu does
         QMetaObject::invokeMethod(view, "playChannel", QVariant(player->channelId()), QVariant(arg.toInt()));
         reply(true, QStringLiteral("stream %1").arg(arg));
@@ -336,6 +360,7 @@ inline void act(QObject *root, const QString &what, const Reply &reply)
             return reply(false, QStringLiteral("trailer: no title page open"));
         QMetaObject::invokeMethod(page, "watchTrailer");
         reply(true, QStringLiteral("trailer"));
+#ifdef OPENRAVE_LIBRARY
     } else if (name == QLatin1String("favorite")) { // star or unstar: movie/<id>, tv/<id>, channel/<id>; alone: what's showing
         auto *favorites = qmlEngine(root) ? qmlEngine(root)->singletonInstance<Favorites *>("OpenRave", "Favorites") : nullptr;
         if (!favorites)
@@ -352,9 +377,12 @@ inline void act(QObject *root, const QString &what, const Reply &reply)
         if (kind.isEmpty() || id.isEmpty())
             return reply(false, QStringLiteral("favorite: give movie/<id>, tv/<id> or channel/<id>, or open one"));
         QVariantMap info; // what the Favourites page shows of it, as the star buttons save it
+#ifdef OPENRAVE_IPTV
         if (kind == QLatin1String("channel"))
             info = IptvClient::instance()->channel(id);
-        else if (page && page->property("tmdbId").toInt() == id.toInt())
+        else
+#endif
+        if (page && page->property("tmdbId").toInt() == id.toInt())
             info = page->property("details").toMap();
         favorites->toggle(kind, id, info);
         reply(true, QStringLiteral("favorite %1/%2 %3").arg(kind, id, favorites->has(kind, id) ? QStringLiteral("added") : QStringLiteral("removed")));
@@ -363,6 +391,8 @@ inline void act(QObject *root, const QString &what, const Reply &reply)
         if (!favorites)
             return reply(false, QStringLiteral("favorites: not in this build"));
         reply(true, QString::fromUtf8(QJsonDocument(QJsonArray::fromVariantList(favorites->items())).toJson(QJsonDocument::Compact)));
+#endif
+#ifdef OPENRAVE_IPTV
     } else if (name == QLatin1String("channels")) { // IPTV channels anywhere whose name has this text (at most 50)
         IptvClient::instance()->load(); // once per run; an empty answer must mean none, not "not loaded yet"
         if (IptvClient::instance()->status() != QLatin1String("ready"))
@@ -378,9 +408,11 @@ inline void act(QObject *root, const QString &what, const Reply &reply)
             return reply(false, QStringLiteral("showall: open the IPTV tab first"));
         iptv->setProperty("showAll", arg != QLatin1String("off"));
         reply(true, QStringLiteral("showall %1").arg(iptv->property("showAll").toBool()));
+#endif
+#ifdef OPENRAVE_ROOMS
     } else if (name == QLatin1String("room") || name == QLatin1String("peers")) {
         auto *p2p = root->findChild<P2PBridge *>();
-        if (!p2p || !BuildFeatures::Rooms)
+        if (!p2p)
             return reply(false, QStringLiteral("%1: no rooms in this build").arg(name));
         if (name == QLatin1String("peers")) // who's in the room: [{ id, name, ... }]
             return reply(true, QString::fromUtf8(QJsonDocument(QJsonArray::fromVariantList(p2p->peers())).toJson(QJsonDocument::Compact)));
@@ -401,6 +433,7 @@ inline void act(QObject *root, const QString &what, const Reply &reply)
         else if (verb == QLatin1String("panel")) root->setProperty("roomOpen", rest != QLatin1String("off"));
         else return reply(false, QStringLiteral("room=%1: create[:host|all|free], join:<code>, leave, chat:<text>, approve:<id>, deny:<id>, kick:<id>, host:<id>, end, newcode, close, sync, panel:on|off").arg(verb));
         reply(true, QStringLiteral("room %1 (state: %2)").arg(verb, p2p->state()));
+#endif
     } else {
         reply(false, QStringLiteral("unknown command \"%1\". Reading: state, tracks, favorites, channels=<text>, peers, live, shot=<png>. "
                                     "Input: key=, click=, drag=, type=. Playing: open=, file=, channel=, stream=, play, pause, toggle, "
@@ -505,10 +538,14 @@ inline void run(QQmlApplicationEngine &engine)
         return;
     QObject *root = roots.first();
     auto *player = root->findChild<MpvPlayer *>();
-    auto *sync = root->findChild<SyncController *>();
-    auto *p2p = root->findChild<P2PBridge *>();
-    if (!player || !sync || !p2p)
+    auto *sync = root->findChild<PlayerControl *>();
+    if (!player || !sync)
         return;
+#ifdef OPENRAVE_ROOMS
+    auto *p2p = root->findChild<P2PBridge *>();
+    if (!p2p)
+        return;
+#endif
     const auto env = [](const char *name) { return qEnvironmentVariable(name); };
     listen(root);
 
@@ -543,6 +580,7 @@ inline void run(QQmlApplicationEngine &engine)
             });
     }
 
+#ifdef OPENRAVE_IPTV
     if (const QString channel = env("OPENRAVE_PLAY_CHANNEL"); !channel.isEmpty()) {
         // Once the channel list is in (and OPENRAVE_PLAY_CHANNEL_MS has passed): its default stream, as Enter would.
         const int after = env("OPENRAVE_PLAY_CHANNEL_MS").isEmpty() ? 1000 : env("OPENRAVE_PLAY_CHANNEL_MS").toInt();
@@ -560,6 +598,7 @@ inline void run(QQmlApplicationEngine &engine)
             poll->start(200);
         });
     }
+#endif
 
     if (const QString after = env("OPENRAVE_WATCH_TRAILER"); !after.isEmpty()) {
         QTimer::singleShot(after.toInt() * 1000, root, [root] {
@@ -588,6 +627,7 @@ inline void run(QQmlApplicationEngine &engine)
             QTimer::singleShot(1500, sync, [sync] { sync->play(); });
     }
 
+#ifdef OPENRAVE_ROOMS
     if (!createFile.isEmpty()) {
         const QString media = env("OPENRAVE_MEDIA");
         QTimer::singleShot(500, p2p, [p2p, media] { p2p->create(true, media.isEmpty() ? QStringLiteral("host") : media); });
@@ -610,6 +650,7 @@ inline void run(QQmlApplicationEngine &engine)
         });
         poll->start(200);
     }
+#endif
 
     if (!script.isEmpty()) {
         auto start = [script, sync] {
@@ -640,6 +681,7 @@ inline void run(QQmlApplicationEngine &engine)
                 std::fprintf(stderr, "media %lld %s %d\n", QDateTime::currentMSecsSinceEpoch(),
                              qPrintable(sync->player()->channelId()), sync->player()->channelStream());
         });
+#ifdef OPENRAVE_ROOMS
         if (inRoom) { // from the first peer on, so the steps happen with someone watching
             auto *started = new QObject(p2p);
             QObject::connect(p2p, &P2PBridge::peersChanged, started, [p2p, started, start] {
@@ -648,7 +690,9 @@ inline void run(QQmlApplicationEngine &engine)
                 start();
                 delete started; // disconnects this
             });
-        } else {
+        } else
+#endif
+        {
             start();
         }
     }

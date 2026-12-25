@@ -4,8 +4,8 @@
 #include <QtQml/qqmlregistration.h>
 
 // What this build includes, chosen at build time: make build FEATURES="rooms web-video library ..." (Makefile,
-// CMakeLists.txt). Off features are hidden in the UI and refused in C++; rooms and web videos also leave their scripts
-// and the Bare runtime out of the app.
+// CMakeLists.txt). An off feature's code isn't in the app at all: CMakeLists.txt leaves out its C++ and QML files, and
+// what's shared checks these (BuildFeatures in C++, the Features singleton in QML) where it reaches into one.
 namespace BuildFeatures {
 #ifdef OPENRAVE_ROOMS
 constexpr bool Rooms = true;
@@ -21,6 +21,11 @@ constexpr bool WebVideo = false;
 constexpr bool Library = true;
 #else
 constexpr bool Library = false;
+#endif
+#ifdef OPENRAVE_MOVIES
+constexpr bool Movies = true;
+#else
+constexpr bool Movies = false;
 #endif
 #ifdef OPENRAVE_IPTV
 constexpr bool Iptv = true;
@@ -63,6 +68,7 @@ class Features : public QObject
     Q_PROPERTY(bool rooms READ rooms CONSTANT)
     Q_PROPERTY(bool webVideo READ webVideo CONSTANT)
     Q_PROPERTY(bool library READ library CONSTANT)
+    Q_PROPERTY(bool movies READ movies CONSTANT) // TMDB's Discover, Movies and Series, and title pages
     Q_PROPERTY(bool iptv READ iptv CONSTANT)
     Q_PROPERTY(bool available READ available CONSTANT)
     Q_PROPERTY(bool requests READ requests CONSTANT)
@@ -75,7 +81,8 @@ public:
     bool rooms() const { return BuildFeatures::Rooms; }
     bool webVideo() const { return BuildFeatures::WebVideo; }
     bool library() const { return BuildFeatures::Library; }
-    bool iptv() const { return BuildFeatures::Library && BuildFeatures::Iptv; } // sections of the library
+    bool movies() const { return BuildFeatures::Library && BuildFeatures::Movies; } // sections of the library
+    bool iptv() const { return BuildFeatures::Library && BuildFeatures::Iptv; }
     bool available() const { return BuildFeatures::Library && BuildFeatures::Available; }
     bool requests() const { return BuildFeatures::Library && BuildFeatures::Requests; }
     bool downloads() const { return BuildFeatures::Library && BuildFeatures::Downloads; }

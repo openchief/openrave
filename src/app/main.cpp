@@ -1,7 +1,9 @@
 #include "AppHome.h"
-#include "ArtworkProvider.h"
 #include "CacheTrim.h"
 #include "Features.h"
+#ifdef OPENRAVE_LIBRARY
+#include "ArtworkProvider.h"
+#endif
 #ifdef OPENRAVE_HOOKS
 #include "DevHooks.h"
 #endif
@@ -46,8 +48,9 @@ int main(int argc, char *argv[])
     QThreadPool::globalInstance()->start([home = AppHome::path()] { CacheTrim::run(home); }); // old cache files go
 
     QQmlApplicationEngine engine;
-    if (BuildFeatures::Library)
-        engine.addImageProvider(QStringLiteral("art"), new ArtworkProvider); // TMDB artwork, cached on disk; the engine owns it
+#ifdef OPENRAVE_LIBRARY
+    engine.addImageProvider(QStringLiteral("art"), new ArtworkProvider); // TMDB artwork and IPTV logos, cached on disk; the engine owns it
+#endif
     engine.setInitialProperties({{QStringLiteral("configFile"), QUrl::fromLocalFile(AppHome::configFile())}});
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed,
                      &app, [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);

@@ -61,17 +61,18 @@ What you leave out isn't in the app at all.
 - **Room dock:** on the right on desktop (resizable), next to the video, full screen on mobile. Toggle with the door
   button or <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>B</kbd>.
 
-### Media library (`library`, with `iptv`, `available`, `requests`, `downloads`)
+### Media library (`library`, with `movies`, `iptv`, `available`, `requests`, `downloads`)
 
-- Browse movies and series with information and artwork from [TMDB](https://www.themoviedb.org) (bring your own API
+- The library is a screen of sections, each a feature of its own: you get the tabs and icons of the ones you build,
+  and nothing of the others. Without `library` the app opens straight to the player.
+- **Movies and series** (`movies`): browse with information and artwork from [TMDB](https://www.themoviedb.org) (bring your own API
   key, in Settings): a trending hero, rows to scroll, title pages with cast, seasons and episodes, and a film's whole
-  collection. Without it the app opens straight to the player and never contacts TMDB.
+  collection. A build without it never contacts TMDB.
 - **Favourites:** star a movie or series on its page, or a channel (the ☆ on its tile, <kbd>F</kbd>, or the ☆ in the
   player's bar while it plays); the ☆ in the header opens them, with a hero of the latest and rows of Movies, Series
   and Channels. A starred channel gets the backdrop of a TMDB series with exactly its name, if there is one, else its
-  logo's colour. Kept on this computer, so the page also opens offline and without a TMDB key.
-- IPTV, Available and Requests are sections of their own, each its own feature. Available, Requests and the download
-  client are icons on the right of the header, next to Favourites.
+  logo's colour (with `movies`). Kept on this computer, so the page also opens offline and without a TMDB key.
+- Available, Requests and the download client are icons on the right of the header, next to Favourites.
 
 ### Live TV (`iptv`, a library section)
 
@@ -116,15 +117,17 @@ to install what's missing with your package manager (Homebrew, apt, dnf or pacma
 explains anything it can't install for you, installs the features' Bare packages, and builds a package in `dist/`.
 **[docs/build.md](docs/build.md)** has the details for Linux, macOS and Windows.
 With plain CMake, turn each on with its option, e.g. `-DOPENRAVE_ROOMS=ON`. Every feature is left out unless you ask
-for it: with none, the app is just the player. Rooms, web videos and extensions run on the Bare runtime; a build
-without them has no Bare inside. See [docs/build.md](docs/build.md#build-features) for the full list.
+for it, code and all: a build has the C++, QML and icons of the features you chose and none of the others, so with
+none the app is just the player. Rooms, web videos and extensions run on the Bare runtime; a build without them has no
+Bare inside. See [docs/build.md](docs/build.md#build-features) for the full list.
 
 | Feature | Adds |
 |---|---|
 | `rooms` | Watching together, peer to peer |
 | `web-video` | Video links and trailers |
-| `library` | The TMDB media library |
-| `iptv`, `available`, `requests` | Those library sections |
+| `library` | The library screen: search and Favourites, for the sections below |
+| `movies` | Movies and series from TMDB: Discover, Movies, Series and title pages (needs `library`) |
+| `iptv`, `available`, `requests` | Those library sections (need `library`) |
 | `downloads` | The download client (for now its page only; torrents come later) |
 | `extensions` | Extensions from `~/.openrave/extensions` |
 | `hooks` | **Experimental**, things can break. For testing and automation: tests and agents control the running app over a local socket (the `openrave:hooks` skill, [docs/build.md](docs/build.md#controlling-the-app-hooks)). Not for everyday builds |
@@ -214,8 +217,8 @@ checks (only with `iptv`), `extensions/` for your extensions and
 | Path | What |
 |---|---|
 | `src/app/` | `main.cpp`, `AppHome` (data folder), `Features` (build features), `BareRuntime` (finding Bare), `DevHooks` (test hooks) |
-| `src/player/` | `MpvPlayer` (libmpv in QML, web-video lookups), `VideoLink` (video IDs from links) |
-| `src/room/` | `P2PBridge` (runs the P2P core), `SyncController` + `Drift` (watching in step), `NodeKey` (identity file), `PeerName` (cleans names from peers) |
+| `src/player/` | `MpvPlayer` (libmpv in QML, web-video lookups), `PlayerControl` (play, pause, seek as the buttons use them), `VideoLink` (video IDs from links) |
+| `src/room/` | `P2PBridge` (runs the P2P core), `SyncController` + `Drift` (a `PlayerControl` that keeps the room in step), `NodeKey` (identity file), `PeerName` (cleans names from peers) |
 | `src/library/` | `TmdbClient` (TMDB requests, cached), `ArtworkProvider` (artwork and logo cache), `IptvClient` and `IptvData` (the channel list, stream checks, tile colours), `Favorites` (starred titles and channels) |
 | `src/extensions/` | `Extensions` (the folder, switches, sources), `ExtensionManifest` (reading and checking `extension.json`) |
 | `src/qml/` | UI: `Main.qml` and `Theme.qml`, then `components/` (buttons, fields, dialogs), `player/`, `room/`, `library/`, `iptv/` (the TV screen), `settings/`, `extensions/` |
@@ -225,7 +228,7 @@ checks (only with `iptv`), `extensions/` for your extensions and
 | `docs/` | `build.md`: building on Linux, macOS and Windows |
 | `AGENTS.md` | The rules for developing OpenRave, for people and agents (`CLAUDE.md` points to it) |
 | `skills/`, `.claude-plugin/` | A Claude Code plugin: the `openrave:hooks` skill controls a running app (a build with `hooks`). Install with `/plugin install openrave --marketplace openchief/openrave` |
-| `tests/` | C++ unit tests (including extension manifests), the feature menu's test, `watch_party.sh` (two app instances watching together), and `fake_resolve.mjs` (its stand-in for web-video lookups) |
+| `tests/` | C++ unit tests (including extension manifests), the feature menu's test, `feature_builds.py` (each feature set holds only its own parts), `watch_party.sh` (two app instances watching together), and `fake_resolve.mjs` (its stand-in for web-video lookups) |
 | `scripts/` | `choose_features.py` (the feature menu of `make build`), and macOS packaging: removing Qt add-ons that can't load, signing |
 | `idea.md` | Design, protocol and roadmap |
 

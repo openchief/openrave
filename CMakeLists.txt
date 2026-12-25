@@ -26,7 +26,8 @@ qt_standard_project_setup(REQUIRES 6.8)
 # and the Bare runtime once, in bare/; with both off, none of them go into the app.
 option(OPENRAVE_ROOMS "Rooms: watch together, peer to peer (ships the Bare runtime and the room core)" OFF)
 option(OPENRAVE_WEB_VIDEO "Web videos: video links and trailers (ships the Bare runtime and the resolver)" OFF)
-option(OPENRAVE_LIBRARY "Media library: TMDB movies and series; off, the app opens to the player" OFF)
+option(OPENRAVE_LIBRARY "The library: a browsing screen with search and Favourites, for the sections below; off, the app opens to the player" OFF)
+option(OPENRAVE_MOVIES "The library's movies and series from TMDB: Discover, Movies, Series and title pages" OFF)
 option(OPENRAVE_IPTV "The library's IPTV section" OFF)
 option(OPENRAVE_AVAILABLE "The library's Available section" OFF)
 option(OPENRAVE_REQUESTS "The library's Requests section" OFF)
@@ -35,7 +36,12 @@ option(OPENRAVE_EXTENSIONS "Extensions from <OpenRave home>/extensions, each tur
 # Testing and automation only (src/app/DevHooks.h): a local socket and environment variables that drive the app, and
 # Bare code taken from the environment. Off unless asked for, so no other build runs what the environment points at.
 option(OPENRAVE_HOOKS "Hooks: control the app from tests and agents (a local socket with a token, OPENRAVE_* variables)" OFF)
-set(OPENRAVE_FEATURES ROOMS WEB_VIDEO LIBRARY IPTV AVAILABLE REQUESTS DOWNLOADS EXTENSIONS HOOKS)
+set(OPENRAVE_FEATURES ROOMS WEB_VIDEO LIBRARY MOVIES IPTV AVAILABLE REQUESTS DOWNLOADS EXTENSIONS HOOKS)
+foreach(section IN ITEMS MOVIES IPTV AVAILABLE REQUESTS DOWNLOADS) # each a section of the library
+    if(OPENRAVE_${section} AND NOT OPENRAVE_LIBRARY)
+        message(FATAL_ERROR "OPENRAVE_${section} is a section of the library: turn on OPENRAVE_LIBRARY too")
+    endif()
+endforeach()
 
 # src/ is grouped by area; headers include each other by name, so every area is on the include path.
 set(OPENRAVE_SRC_DIRS src/app src/player src/room src/library src/extensions)
@@ -44,61 +50,65 @@ qt_add_executable(openrave src/app/main.cpp)
 
 set_source_files_properties(src/qml/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 
+# Each feature brings its own C++, QML and icons; one that's off has none of them in the app (Features.h).
+set(app_qml src/qml/Main.qml src/qml/Theme.qml src/qml/settings/SettingsPage.qml
+    src/qml/player/PlayerView.qml src/qml/player/OpenVideoForm.qml
+    src/qml/components/IconButton.qml src/qml/components/FlatButton.qml src/qml/components/UnderlineField.qml
+    src/qml/components/ThemedDialog.qml src/qml/components/BarButton.qml src/qml/components/SeekBar.qml
+    src/qml/components/VolumeBar.qml src/qml/components/LoadingLogo.qml src/qml/components/SettingSwitch.qml)
+set(app_sources src/app/Features.h src/app/AppHome.h src/app/BareRuntime.h src/app/CacheTrim.h src/player/VideoLink.h
+    src/player/MpvPlayer.h src/player/MpvPlayer.cpp src/player/PlayerControl.h src/player/PlayerControl.cpp
+    src/player/RecordingTrim.h src/player/RecordingTrim.cpp)
+set(app_icons door gear check record record-fill play pause folder-open arrow-counter-clockwise rewind fast-forward
+    frame-corners crop subtitles translate speaker-high speaker-x corners-out corners-in x caret-right caret-up
+    chat-circle-text star star-fill magnifying-glass monitor-play warehouse list-plus arrows-down-up)
+set(app_images src/assets/images/logo.svg)
+if(OPENRAVE_ROOMS)
+    list(APPEND app_qml src/qml/room/RoomDock.qml src/qml/room/RoomPanel.qml)
+    list(APPEND app_sources src/room/P2PBridge.h src/room/P2PBridge.cpp src/room/SyncController.h
+        src/room/SyncController.cpp src/room/Drift.h src/room/NodeKey.h src/room/PeerName.h)
+    list(APPEND app_icons copy user-switch user-circle-minus dots-three-vertical)
+endif()
+if(OPENRAVE_LIBRARY)
+    list(APPEND app_qml src/qml/library/LibraryView.qml src/qml/library/LibraryHeader.qml
+        src/qml/library/FavoritesPage.qml src/qml/library/HeroCarousel.qml src/qml/library/MediaRow.qml
+        src/qml/library/MediaCard.qml src/qml/components/RoundImage.qml src/qml/components/NavArrow.qml
+        src/qml/components/EmptyState.qml)
+    list(APPEND app_sources src/library/ArtworkProvider.h src/library/ArtworkProvider.cpp src/library/PublicHost.h
+        src/library/FavoritesData.h src/library/Favorites.h src/library/Favorites.cpp)
+    list(APPEND app_icons arrow-left caret-left info trend-up)
+endif()
+if(OPENRAVE_MOVIES)
+    list(APPEND app_qml src/qml/library/MoviesPages.qml src/qml/library/BrowsePage.qml src/qml/library/TitlePage.qml
+        src/qml/library/SearchPage.qml src/qml/library/TmdbAttribution.qml src/qml/player/TrailerPlayer.qml)
+    list(APPEND app_sources src/library/TmdbClient.h src/library/TmdbClient.cpp)
+    list(APPEND app_images src/assets/images/tmdb-logo.svg)
+endif()
+if(OPENRAVE_IPTV)
+    list(APPEND app_qml src/qml/iptv/IptvPages.qml src/qml/iptv/IptvScreen.qml src/qml/iptv/ChannelTile.qml
+        src/qml/iptv/StreamPicker.qml)
+    list(APPEND app_sources src/library/IptvData.h src/library/IptvClient.h src/library/IptvClient.cpp)
+endif()
+if(OPENRAVE_AVAILABLE)
+    list(APPEND app_qml src/qml/library/AvailablePage.qml)
+    list(APPEND app_sources src/library/Recordings.h src/library/Recordings.cpp)
+    list(APPEND app_icons trash)
+endif()
+if(OPENRAVE_EXTENSIONS)
+    list(APPEND app_qml src/qml/extensions/ExtensionLoader.qml)
+    list(APPEND app_sources src/extensions/ExtensionManifest.h src/extensions/Extensions.h src/extensions/Extensions.cpp)
+endif()
+if(OPENRAVE_HOOKS)
+    list(APPEND app_sources src/app/DevHooks.h)
+endif()
+list(TRANSFORM app_icons PREPEND src/assets/icons/)
+list(TRANSFORM app_icons APPEND .svg)
+
 qt_add_qml_module(openrave
     URI OpenRave
-    QML_FILES
-        src/qml/Main.qml
-        src/qml/Theme.qml
-        src/qml/components/IconButton.qml
-        src/qml/components/FlatButton.qml
-        src/qml/components/UnderlineField.qml
-        src/qml/components/ThemedDialog.qml
-        src/qml/settings/SettingsPage.qml
-        src/qml/room/RoomPanel.qml
-        src/qml/player/PlayerView.qml
-        src/qml/library/LibraryView.qml
-        src/qml/library/BrowsePage.qml
-        src/qml/library/TitlePage.qml
-        src/qml/library/SearchPage.qml
-        src/qml/library/HeroCarousel.qml
-        src/qml/library/MediaRow.qml
-        src/qml/library/MediaCard.qml
-        src/qml/library/FavoritesPage.qml
-        src/qml/library/AvailablePage.qml
-        src/qml/components/RoundImage.qml
-        src/qml/components/EmptyState.qml
-        src/qml/library/TmdbAttribution.qml
-        src/qml/components/BarButton.qml
-        src/qml/components/SeekBar.qml
-        src/qml/components/VolumeBar.qml
-        src/qml/components/LoadingLogo.qml
-        src/qml/player/OpenVideoForm.qml
-        src/qml/components/NavArrow.qml
-        src/qml/components/SettingSwitch.qml
-        src/qml/player/TrailerPlayer.qml
-        src/qml/extensions/ExtensionLoader.qml
-        src/qml/iptv/IptvScreen.qml
-        src/qml/iptv/ChannelTile.qml
-        src/qml/iptv/StreamPicker.qml
-    SOURCES src/app/Features.h src/room/P2PBridge.h src/room/P2PBridge.cpp src/app/AppHome.h src/room/NodeKey.h src/app/BareRuntime.h src/player/VideoLink.h
-        src/player/MpvPlayer.h src/player/MpvPlayer.cpp src/player/RecordingTrim.h src/player/RecordingTrim.cpp src/room/SyncController.h src/room/SyncController.cpp src/room/Drift.h src/app/DevHooks.h
-        src/library/TmdbClient.h src/library/TmdbClient.cpp src/library/ArtworkProvider.h src/library/ArtworkProvider.cpp
-        src/library/IptvData.h src/library/IptvClient.h src/library/IptvClient.cpp
-        src/library/FavoritesData.h src/library/Favorites.h src/library/Favorites.cpp
-        src/library/Recordings.h src/library/Recordings.cpp
-        src/extensions/ExtensionManifest.h src/extensions/Extensions.h src/extensions/Extensions.cpp
-    RESOURCES src/assets/icons/door.svg src/assets/icons/gear.svg src/assets/icons/copy.svg src/assets/icons/check.svg
-        src/assets/icons/user-switch.svg src/assets/icons/user-circle-minus.svg src/assets/icons/dots-three-vertical.svg src/assets/images/logo.svg src/assets/images/tmdb-logo.svg
-        src/assets/icons/chat-circle-text.svg
-        src/assets/icons/warehouse.svg src/assets/icons/list-plus.svg src/assets/icons/arrows-down-up.svg
-        src/assets/icons/record.svg src/assets/icons/record-fill.svg src/assets/icons/trash.svg
-        src/assets/icons/play.svg src/assets/icons/pause.svg src/assets/icons/folder-open.svg
-        src/assets/icons/arrow-counter-clockwise.svg src/assets/icons/rewind.svg src/assets/icons/fast-forward.svg src/assets/icons/frame-corners.svg src/assets/icons/crop.svg src/assets/icons/subtitles.svg
-        src/assets/icons/translate.svg src/assets/icons/speaker-high.svg src/assets/icons/speaker-x.svg
-        src/assets/icons/corners-out.svg src/assets/icons/corners-in.svg
-        src/assets/icons/trend-up.svg src/assets/icons/info.svg src/assets/icons/magnifying-glass.svg src/assets/icons/monitor-play.svg
-        src/assets/icons/x.svg src/assets/icons/caret-left.svg src/assets/icons/caret-right.svg src/assets/icons/caret-up.svg src/assets/icons/arrow-left.svg
-        src/assets/icons/star-fill.svg src/assets/icons/star.svg
+    QML_FILES ${app_qml}
+    SOURCES ${app_sources}
+    RESOURCES ${app_icons} ${app_images}
 )
 
 # Be Vietnam Pro (SIL OFL 1.1), the UI font; registered at startup in main.cpp.
@@ -327,5 +337,10 @@ if(NOT ANDROID AND NOT IOS)
     if(Python3_Interpreter_FOUND)
         add_test(NAME choose_features COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tests/choose_features_test.py)
         add_test(NAME setup COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tests/setup_test.py) # scripts/setup.py's rules
+        # A few feature sets built side by side (kept in feature-builds/, so later runs are quick): each holds only its
+        # own parts, and starts with no QML errors.
+        add_test(NAME feature_builds COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tests/feature_builds.py
+            ${CMAKE_SOURCE_DIR} ${CMAKE_BINARY_DIR}/feature-builds -G ${CMAKE_GENERATOR} -DQt6_DIR=${Qt6_DIR})
+        set_tests_properties(feature_builds PROPERTIES TIMEOUT 3600)
     endif()
 endif()
