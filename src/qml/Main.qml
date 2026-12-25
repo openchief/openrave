@@ -141,6 +141,9 @@ ApplicationWindow {
             window.hooksAllowed = window.setting("hooks", true)
             window.liveCushion = window.setting("liveCushion", false)
             window.keepHeaderOpen = window.setting("keepHeaderOpen", false)
+            window.pauseScreen = window.setting("pauseScreen", true)
+            const delay = Number(settings.value("pauseScreenDelay", 7)) // the ini file holds it as text
+            window.pauseScreenDelay = [5, 7, 10, 20].includes(delay) ? delay : 7
         }
     }
     // On/off settings, kept outside Settings' own properties: its ini file holds them as the text "true"/"false",
@@ -170,6 +173,10 @@ ApplicationWindow {
     onLiveCushionChanged: settings.setValue("liveCushion", liveCushion)
     property bool keepHeaderOpen: false // the header's drawer stays open after picking one of its icons (LibraryHeader)
     onKeepHeaderOpenChanged: settings.setValue("keepHeaderOpen", keepHeaderOpen)
+    property bool pauseScreen: true // the full player shows what's playing once paused and left alone (PauseScreen.qml)
+    onPauseScreenChanged: settings.setValue("pauseScreen", pauseScreen)
+    property int pauseScreenDelay: 7 // seconds paused and idle before it shows: 5, 7, 10 or 20
+    onPauseScreenDelayChanged: settings.setValue("pauseScreenDelay", pauseScreenDelay)
     Binding { target: Features.movies ? TmdbClient : null; property: "token"; value: window.tmdbKey }
 
     color: Theme.page
@@ -244,6 +251,10 @@ ApplicationWindow {
                     onWebVideoToggled: (on) => window.webVideo = on
                     keepHeaderOpen: window.keepHeaderOpen
                     onKeepHeaderOpenToggled: (on) => window.keepHeaderOpen = on
+                    pauseScreen: window.pauseScreen
+                    onPauseScreenToggled: (on) => window.pauseScreen = on
+                    pauseScreenDelay: window.pauseScreenDelay
+                    onPauseScreenDelayPicked: (seconds) => window.pauseScreenDelay = seconds
                     liveCushion: window.liveCushion
                     onLiveCushionToggled: (on) => window.liveCushion = on
                     onClosed: window.showSettings = false
@@ -275,6 +286,8 @@ ApplicationWindow {
                         bridge: window.p2p
                         webVideo: window.webVideo
                         liveCushion: window.liveCushion
+                        pauseScreen: window.pauseScreen
+                        pauseScreenDelay: window.pauseScreenDelay
                         fullscreen: window.fullscreen
                         roomOpen: window.roomOpen
                         onToggleFullscreen: window.fullscreen = !window.fullscreen

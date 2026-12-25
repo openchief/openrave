@@ -419,6 +419,10 @@ files, and keep a watchlist and room requests. It shows what exists and what you
 - **Available:** every title you've linked to a file (missing files show as Missing): the hero, then rows of Movies
   and Series; then the player's recordings.
 - **Requests:** your **watchlist** (on this machine only) and the room's **requests** (see below).
+- **Pause screen:** the full player, paused and left alone for a while (7 s by default; Settings → Playback), hides
+  its controls and shows what's playing on a left-side fade, like a hero card: title logo, facts and description
+  from TMDB for a linked title (an episode's own), a channel's logo and country, else the title. The first move,
+  click or key only dismisses it. Each viewer's own, in a room too; library builds only (PauseScreen.qml).
 - **Player:** playing a title opens the full player. Browsing while it plays shrinks it to a small floating window inside
   the app; one click goes back. Closing that window keeps playback going, and a **theatre** button at the top right
   returns to the player.

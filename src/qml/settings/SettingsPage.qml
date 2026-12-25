@@ -5,7 +5,7 @@ import OpenRave
 
 // Settings, in tabs (each only when the build has something for it): Profile (the username peers see as
 // "name (a1b2c3)"), Library (the TMDB key, write-only: never shown back), Playback (web videos, background trailers,
-// the live TV cushion: switches apply at once), Interface (the header's drawer), Extensions, Advanced (hooks). Back and Save stay below every tab.
+// the live TV cushion, the pause screen: switches apply at once), Interface (the header's drawer), Extensions, Advanced (hooks). Back and Save stay below every tab.
 ColumnLayout {
     id: page
     property string username
@@ -22,6 +22,10 @@ ColumnLayout {
     signal hooksAllowedToggled(bool on)
     property bool keepHeaderOpen: false
     signal keepHeaderOpenToggled(bool on)
+    property bool pauseScreen: true
+    signal pauseScreenToggled(bool on)
+    property int pauseScreenDelay: 7
+    signal pauseScreenDelayPicked(int seconds)
     signal closed()
 
     spacing: 24
@@ -170,6 +174,60 @@ ColumnLayout {
                     color: Theme.textTertiary
                     font.pixelSize: Theme.fontSmall
                     wrapMode: Text.Wrap
+                }
+
+                ColumnLayout { // the pause screen comes with the library (PauseScreen.qml)
+                    visible: Features.library
+                    Layout.fillWidth: true
+                    Layout.topMargin: 16
+                    spacing: 8
+
+                    SettingSwitch {
+                        objectName: "pauseScreenSwitch"
+                        Layout.fillWidth: true
+                        text: qsTr("Pause screen")
+                        checked: page.pauseScreen
+                        onToggled: page.pauseScreenToggled(checked)
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: qsTr("When the full player stays paused and you don't touch anything, it shows what's playing: its title, details and description. Any move or key hides it.")
+                        color: Theme.textTertiary
+                        font.pixelSize: Theme.fontSmall
+                        wrapMode: Text.Wrap
+                    }
+                    RowLayout {
+                        opacity: page.pauseScreen ? 1 : 0.4
+                        enabled: page.pauseScreen
+                        spacing: 4
+                        Label { text: qsTr("Show after"); color: Theme.textSecondary; Layout.rightMargin: 8 }
+                        Repeater {
+                            model: [5, 7, 10, 20]
+                            delegate: AbstractButton {
+                                id: delayChoice
+                                required property int modelData
+                                readonly property bool current: page.pauseScreenDelay === modelData
+                                text: qsTr("%1 s").arg(modelData)
+                                hoverEnabled: true
+                                topPadding: 6
+                                bottomPadding: 6
+                                leftPadding: 12
+                                rightPadding: 12
+                                Accessible.role: Accessible.RadioButton
+                                Accessible.checked: current
+                                background: Rectangle {
+                                    radius: Theme.radiusButton
+                                    color: delayChoice.current ? Theme.control : delayChoice.hovered ? Qt.rgba(1, 1, 1, 0.08) : "transparent"
+                                }
+                                contentItem: Label {
+                                    text: delayChoice.text
+                                    color: delayChoice.current || delayChoice.hovered ? Theme.textPrimary : Theme.gray300
+                                    font.weight: Font.DemiBold
+                                }
+                                onClicked: page.pauseScreenDelayPicked(modelData)
+                            }
+                        }
+                    }
                 }
 
                 ColumnLayout {

@@ -210,6 +210,23 @@ void MediaLinks::played(int tmdbId, int season, int episode)
         bump();
 }
 
+QVariantMap MediaLinks::linkedTitle(const QString &path) const
+{
+    QVariantMap link = linkOf(path);
+    if (link.isEmpty())
+        return {};
+    QSqlQuery q(db());
+    q.prepare(QStringLiteral("SELECT info FROM titles WHERE media_type = ? AND tmdb_id = ?"));
+    q.addBindValue(link.value(QStringLiteral("kind")));
+    q.addBindValue(link.value(QStringLiteral("id")));
+    if (q.exec() && q.next()) { // checked again, as titles() does
+        const QString kind = link.value(QStringLiteral("kind")).toString(), id = link.value(QStringLiteral("id")).toString();
+        const QVariantMap saved = QJsonDocument::fromJson(q.value(0).toByteArray()).object().toVariantMap();
+        link.insert(QStringLiteral("info"), FavoritesData::entry(kind, id, saved, saved.value(QStringLiteral("added")).toLongLong()));
+    }
+    return link;
+}
+
 QVariantMap MediaLinks::linkOf(const QString &path)
 {
     QSqlQuery q(db());

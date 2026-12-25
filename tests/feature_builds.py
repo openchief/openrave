@@ -28,7 +28,7 @@ SETS = {
 # Types that belong to one part: in a build with it, and in no other.
 OWNER = {
     "P2PBridge": "rooms", "SyncController": "rooms", "RoomDock": "rooms", "RoomPanel": "rooms",
-    "LibraryView": "library", "LibraryHeader": "library", "FavoritesPage": "library", "Favorites": "library",
+    "LibraryView": "library", "LibraryHeader": "library", "FavoritesPage": "library", "Favorites": "library", "PauseScreen": "library",
     "TmdbClient": "movies", "MoviesPages": "movies", "BrowsePage": "movies", "TitlePage": "movies", "TrailerPlayer": "movies",
     "IptvClient": "iptv", "IptvPages": "iptv", "IptvScreen": "iptv", "ChannelTile": "iptv",
     "Recordings": "available", "AvailablePage": "available", "MediaLinks": "available", "LinkMenu": "available",

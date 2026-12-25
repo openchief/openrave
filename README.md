@@ -81,6 +81,10 @@ What you leave out isn't in the app at all.
   player's bar while it plays); the ☆ behind the header's < arrow opens them, with a hero of the latest and rows of Movies, Series
   and Channels. A starred channel gets the backdrop of a TMDB series with exactly its name, if there is one, else its
   logo's colour (with `movies`). Kept on this computer, so the page also opens offline and without a TMDB key.
+- **Pause screen:** when the full player stays paused and you leave it alone for 7 seconds, the picture fades dark on
+  the left and what's playing shows there, like a hero card: a linked movie or series its title logo, year, rating,
+  length, score and description (an episode its own name and description), a channel its logo and country, anything
+  else its title. Any move or key only hides it. **Settings → Playback** turns it off or sets the wait (5 to 20 s).
 - **The header** keeps the tabs, the category, search and Settings in view. The rest (Favourites, Available, Requests,
   the download client, the player and the room) waits behind the **<** arrow beside Settings: it slides out to the
   left, search and the category step aside meanwhile, and **>** (or <kbd>Esc</kbd>) folds it. Picking one folds it

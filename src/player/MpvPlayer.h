@@ -23,6 +23,7 @@ class MpvPlayer : public QQuickFramebufferObject
     QML_ELEMENT
     Q_PROPERTY(bool loaded READ loaded NOTIFY loadedChanged) // a file is open and playable
     Q_PROPERTY(QString fileName READ fileName NOTIFY loadedChanged)
+    Q_PROPERTY(QString filePath READ filePath NOTIFY loadedChanged) // a file on this computer; "" for a stream
     Q_PROPERTY(qint64 fileSize READ fileSize NOTIFY loadedChanged)
     Q_PROPERTY(QString videoId READ videoId NOTIFY loadedChanged) // the web video open (loadVideo); empty for a file
     Q_PROPERTY(bool opening READ opening NOTIFY openingChanged) // loadVideo: from the lookup until it plays or fails

@@ -32,6 +32,8 @@ public:
     // The episode last played of a series, to play again: { season, episode }, or {} if none yet.
     Q_INVOKABLE QVariantMap lastPlayed(int tmdbId) const;
     Q_INVOKABLE void played(int tmdbId, int season, int episode);
+    // What a file is linked to, for the pause screen: linkOf(path) plus info, what was saved of the title; or {}.
+    Q_INVOKABLE QVariantMap linkedTitle(const QString &path) const;
 
     // For rooms (SyncController): what a file is linked to { kind, id, season, episode, hash }, or {}; and our own
     // file with that title, episode, size and hash, or "".

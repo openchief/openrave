@@ -16,6 +16,9 @@ FocusScope {
     property bool roomOpen: false
     property bool shown: true // false while the window hides the player (it stays loaded, at opacity 0)
     property bool mini: false // a small window over the library: just the picture, the window handles the clicks
+    // Settings: the pause screen (PauseScreen.qml, library builds) and how long paused-and-idle before it shows.
+    property bool pauseScreen: true
+    property int pauseScreenDelay: 7
     readonly property alias loaded: player.loaded
     readonly property alias film: player // for the window: muting the film under a trailer
     signal toggleFullscreen()
@@ -56,8 +59,22 @@ FocusScope {
     }
     function size(bytes) { return (bytes / 1073741824).toFixed(2) + " GB" }
     function wake() {
+        pauseShown = false
         controlsShown = true
         hideTimer.restart()
+        if (pauseEligible) pauseTimer.restart() // counts again from now
+    }
+    // The pause screen: full size, paused, nothing open over the video, and nobody touching anything for the delay.
+    readonly property bool pauseEligible: Features.library && pauseScreen && !mini && shown && player.loaded && player.paused
+                                          && !player.opening && popupsOpen === 0 && !openDialog.visible && !errorDialog.visible
+    property bool pauseShown: false
+    // Started and stopped here, not bound: wake() restarts it, and that would undo a binding on running.
+    onPauseEligibleChanged: { pauseShown = false; pauseEligible ? pauseTimer.restart() : pauseTimer.stop() }
+    onPauseShownChanged: if (pauseShown) controlsShown = false // a clean picture: just the card
+    Timer {
+        id: pauseTimer
+        interval: Math.max(1, view.pauseScreenDelay) * 1000
+        onTriggered: if (view.pauseEligible) view.pauseShown = true
     }
     function togglePlay() { sync.playing ? sync.pause() : sync.play() }
     // An IPTV channel (IptvScreen): for the room when we may (SyncController.openChannel), then played the way the play
@@ -230,6 +247,7 @@ FocusScope {
     }
 
     Keys.onPressed: (event) => {
+        if (view.pauseShown) { view.wake(); event.accepted = true; return } // the first key only dismisses the pause screen
         if (!player.loaded) return
         switch (event.key) {
         case Qt.Key_Space: case Qt.Key_K: view.togglePlay(); break
@@ -370,6 +388,12 @@ FocusScope {
                 }
             }
         }
+    }
+
+    // The pause screen (PauseScreen.qml), in builds with the library.
+    Loader {
+        anchors.fill: parent
+        Component.onCompleted: if (Features.library) setSource("PauseScreen.qml", { view: view, player: player })
     }
 
     // Controls over the bottom of the video, on a fade so they read on any picture.

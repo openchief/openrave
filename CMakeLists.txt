@@ -73,7 +73,7 @@ if(OPENRAVE_LIBRARY)
     list(APPEND app_qml src/qml/library/LibraryView.qml src/qml/library/LibraryHeader.qml
         src/qml/library/FavoritesPage.qml src/qml/library/HeroCarousel.qml src/qml/library/MediaRow.qml
         src/qml/library/MediaCard.qml src/qml/components/RoundImage.qml src/qml/components/NavArrow.qml
-        src/qml/components/EmptyState.qml)
+        src/qml/components/EmptyState.qml src/qml/player/PauseScreen.qml)
     list(APPEND app_sources src/library/ArtworkProvider.h src/library/ArtworkProvider.cpp src/library/PublicHost.h
         src/library/FavoritesData.h src/library/Favorites.h src/library/Favorites.cpp src/library/LibraryDb.h
         src/library/LibraryDb.cpp)
