@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the Flatpak inside the openrave-flatpak container (`make docker-flatpak`): the source is at /src (read-only),
+# Builds the Flatpak inside the openrave-flatpak container (`make flatpak`): the source is at /src (read-only),
 # the bundle goes to /out, and built modules are kept in /cache between runs. FEATURES as in make build; OWNER is
 # uid:gid to give the bundle to.
 set -e

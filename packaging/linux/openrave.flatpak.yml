@@ -1,4 +1,4 @@
-# OpenRave's Flatpak, built by `make docker-flatpak` (packaging/linux/flatpak-build.sh), which fills in @FEATURES@.
+# OpenRave's Flatpak, built by `make flatpak` (packaging/linux/flatpak-build.sh), which fills in @FEATURES@.
 # Qt comes from KDE's runtime; libmpv and what it needs beyond the runtime (libass, libplacebo) are built here.
 id: io.github.openchief.OpenRave
 runtime: org.kde.Platform

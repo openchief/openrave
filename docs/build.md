@@ -182,7 +182,7 @@ this.
 ## With Docker
 
 Docker builds the Linux and Windows apps in a container, with every tool and library they need inside, so nothing
-else goes on your machine, on any system Docker runs on. Leave out `FEATURES` and each `make docker-...` shows the same
+else goes on your machine, on any system Docker runs on. Leave out `FEATURES` and each of `make linux`, `make flatpak` and `make windows` shows the same
 feature menu as `make build`, before anything starts building. A Mac app can't be built this way (Apple's tools run only on
 macOS): see [macOS](#macos).
 
@@ -190,7 +190,7 @@ macOS): see [macOS](#macos).
 without installing anything.
 
 ```sh
-make docker-linux FEATURES="rooms web-video library movies iptv"
+make linux FEATURES="rooms web-video library movies iptv"
 chmod +x dist/OpenRave-*.AppImage && dist/OpenRave-*.AppImage
 ```
 
@@ -204,7 +204,7 @@ fetches from Flathub when you install it. It runs sandboxed, with your home fold
 its own `~/.openrave` (in `~/.var/app/io.github.openchief.OpenRave/`).
 
 ```sh
-make docker-flatpak FEATURES="rooms web-video library movies iptv"
+make flatpak FEATURES="rooms web-video library movies iptv"
 flatpak install --user dist/openrave-*.flatpak && flatpak run io.github.openchief.OpenRave
 ```
 
@@ -215,7 +215,7 @@ beyond the runtime (libass, libplacebo) the first time, and keeps them in the Do
 **Windows** leaves a zip in `dist/`: unzip it anywhere and run `OpenRave\openrave.exe` (Windows 10 or 11, x86_64).
 
 ```sh
-make docker-windows FEATURES="rooms web-video library movies iptv"
+make windows FEATURES="rooms web-video library movies iptv"
 ```
 
 It's cross-built: the compiler is [llvm-mingw](https://github.com/mstorsjo/llvm-mingw), and Qt, libmpv and FFmpeg are

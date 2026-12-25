@@ -3,6 +3,9 @@
 #   make build    a fully packaged app for this machine, optimised for its CPU (in dist/). One command does it all:
 #                 asks which optional parts to include (or FEATURES="rooms web-video library ..." skips the menu),
 #                 checks what they need, offers to install what's missing, installs the Bare packages, and builds
+#   make linux    a Linux AppImage, built in Docker (nothing else to install); also asks which parts to include
+#   make flatpak  a Linux Flatpak bundle, built in Docker
+#   make windows  a Windows zip, cross-built in Docker
 #   make test     a quick dev build (hooks on, not packaged, every feature unless FEATURES says otherwise)
 #   make mobile   coming soon
 #   make clean
@@ -61,7 +64,7 @@ TEST_FEATURES := $(if $(filter undefined,$(origin FEATURES)),$(KNOWN_FEATURES),$
 
 .PHONY: help build test mobile clean
 help:
-	@sed -n '3,7p' Makefile | sed 's/^# *//'
+	@sed -n '3,10p' Makefile | sed 's/^# *//'
 
 # No FEATURES given: ask with the menu, then run make $(1) again with the answer (before any building starts, Docker
 # included). FEATURES given (even empty) or no terminal: build with that.
@@ -116,10 +119,10 @@ package-windows:
 
 # Linux in a container (packaging/linux/Dockerfile): needs only Docker, and leaves an AppImage in dist/. Built for
 # this machine's architecture; on Apple Silicon, ARCH=amd64 builds for x86_64 PCs (slow: emulated).
-.PHONY: docker-linux
-docker-linux:
+.PHONY: linux
+linux:
 ifeq ($(origin FEATURES),undefined)
-	+@$(call ask_features,docker-linux)
+	+@$(call ask_features,linux)
 else
 	docker build -f packaging/linux/Dockerfile --build-arg FEATURES="$(FEATURES)" $(if $(filter amd64 arm64,$(ARCH)),--platform linux/$(ARCH)) --output $(DIST) .
 	@echo "Built $$(ls -t $(DIST)/*.AppImage | head -1)"
@@ -127,10 +130,10 @@ endif
 
 # Linux as a Flatpak, built in a container (packaging/linux/): needs only Docker, leaves a .flatpak bundle in dist/.
 # Flatpak builds in a sandbox of its own, so the container runs --privileged; built modules stay in a Docker volume.
-.PHONY: docker-flatpak
-docker-flatpak:
+.PHONY: flatpak
+flatpak:
 ifeq ($(origin FEATURES),undefined)
-	+@$(call ask_features,docker-flatpak)
+	+@$(call ask_features,flatpak)
 else
 	docker build -f packaging/linux/flatpak.Dockerfile -t openrave-flatpak packaging/linux
 	mkdir -p $(DIST)
@@ -139,10 +142,10 @@ else
 endif
 
 # Windows x86_64, cross-built in a container (packaging/windows/Dockerfile): needs only Docker, leaves a zip in dist/.
-.PHONY: docker-windows feature-flags
-docker-windows:
+.PHONY: windows feature-flags
+windows:
 ifeq ($(origin FEATURES),undefined)
-	+@$(call ask_features,docker-windows)
+	+@$(call ask_features,windows)
 else
 	docker build -f packaging/windows/Dockerfile --build-arg FEATURES="$(FEATURES)" --output $(DIST) .
 	@echo "Built $$(ls -t $(DIST)/*windows*.zip | head -1)"

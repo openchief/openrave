@@ -1,4 +1,4 @@
-# The container that builds OpenRave's Flatpak (`make docker-flatpak`, packaging/linux/openrave.flatpak.yml). Flatpak
+# The container that builds OpenRave's Flatpak (`make flatpak`, packaging/linux/openrave.flatpak.yml). Flatpak
 # builds in its own sandbox, so this runs with --privileged; it starts as root and gives what it makes to the caller.
 FROM debian:trixie
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \

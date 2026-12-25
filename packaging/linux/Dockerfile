@@ -1,4 +1,4 @@
-# OpenRave for Linux, built in a container: `make docker-linux FEATURES="..."` (docs/build.md). Leaves an AppImage,
+# OpenRave for Linux, built in a container: `make linux FEATURES="..."` (docs/build.md). Leaves an AppImage,
 # one file that runs without installing anything, in dist/. Built for the machine's own architecture (x86_64 or
 # aarch64); the AppImage needs glibc 2.41 or newer (Debian 13, Ubuntu 25.04, Fedora 42 and later).
 FROM debian:trixie AS build

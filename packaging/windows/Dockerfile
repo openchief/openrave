@@ -1,4 +1,4 @@
-# OpenRave for Windows (x86_64), cross-built in a Linux container: `make docker-windows FEATURES="..."`
+# OpenRave for Windows (x86_64), cross-built in a Linux container: `make windows FEATURES="..."`
 # (docs/build.md). Leaves a zip in dist/: a folder with openrave.exe and everything it needs, for Windows 10 and 11.
 # The compiler is llvm-mingw; the Windows libraries (Qt, libmpv, FFmpeg) are MSYS2's clang64 builds, which match it;
 # Qt's build tools (moc, rcc, qmlcachegen) run here, from a Linux Qt of the same version.
