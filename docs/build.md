@@ -160,7 +160,7 @@ Commands (`name` or `name=value`), everything the app does except Settings:
 |---|---|
 | Reading | `state` (section, focus, player with its video size, e.g. `704x396`, room, IPTV), `tracks`, `favorites`, `channels=<text>`, `peers`, `live`, `shot=<file.png>` |
 | Input | `key=` (Left Right Up Down Enter Space Tab I F M Escape), `click=<objectName>`, `drag=<objectName>`, `type=<text>` |
-| Playing | `open=<link>`, `file=<path>`, `channel=<iptv-org id>`, `stream=<n>`, `play`, `pause`, `toggle`, `seek=<s>`, `skip=<±s>` (not on live TV), `golive`, `rate=`, `volume=<0-100>`, `mute[=on\|off]`, `audio=<id>`, `sub=<id>`, `subfile=<path>`, `quality=<height>`, `aspect=`, `crop=`, `fill=on\|off`, `fullscreen[=on\|off]`, `player`, `stop` |
+| Playing | `open=<link>`, `file=<path>`, `channel=<iptv-org id>`, `stream=<n>`, `play`, `pause`, `toggle`, `seek=<s>`, `skip=<±s>` (not on live TV), `golive`, `rate=`, `volume=<0-100>`, `mute[=on\|off]`, `audio=<id>`, `sub=<id>`, `subfile=<path>`, `quality=<height>`, `aspect=`, `crop=`, `fill=on\|off`, `fullscreen[=on\|off]`, `size=<w>x<h>`, `player`, `stop` |
 | Library | `section=<tab>`, `search=<text>`, `category=<id>`, `title=movie/<id>` or `tv/<id>`, `trailer`, `favorite` (what's showing) or `favorite=movie/<id>`, `tv/<id>`, `channel/<id>`, `back`, `country=<code>`, `showall=on\|off` |
 | Rooms | `room=create[:host\|all\|free]`, `room=join:<code>`, `room=leave`, `room=chat:<text>`, `room=approve:<id>`, `room=deny:<id>`, `room=kick:<id>`, `room=host:<id>`, `room=end`, `room=newcode`, `room=close`, `room=sync`, `room=panel:on\|off` |
 | App | `quit` |

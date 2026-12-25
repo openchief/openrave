@@ -61,13 +61,13 @@ set(app_sources src/app/Features.h src/app/AppHome.h src/app/BareRuntime.h src/a
     src/player/RecordingTrim.h src/player/RecordingTrim.cpp)
 set(app_icons door gear check record record-fill play pause folder-open arrow-counter-clockwise rewind fast-forward
     frame-corners crop subtitles translate speaker-high speaker-x corners-out corners-in x caret-right caret-up
-    chat-circle-text star star-fill magnifying-glass monitor-play warehouse list-plus arrows-down-up)
+    chat-circle-text star star-fill magnifying-glass monitor-play warehouse list-plus arrows-down-up dots-three-vertical)
 set(app_images src/assets/images/logo.svg)
 if(OPENRAVE_ROOMS)
     list(APPEND app_qml src/qml/room/RoomDock.qml src/qml/room/RoomPanel.qml)
     list(APPEND app_sources src/room/P2PBridge.h src/room/P2PBridge.cpp src/room/SyncController.h
         src/room/SyncController.cpp src/room/Drift.h src/room/NodeKey.h src/room/PeerName.h)
-    list(APPEND app_icons copy user-switch user-circle-minus dots-three-vertical)
+    list(APPEND app_icons copy user-switch user-circle-minus)
 endif()
 if(OPENRAVE_LIBRARY)
     list(APPEND app_qml src/qml/library/LibraryView.qml src/qml/library/LibraryHeader.qml

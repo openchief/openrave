@@ -396,6 +396,10 @@ files, and keep a watchlist and room requests. It shows what exists and what you
 - **Sections are build features:** `movies` brings Discover, Movies, Series and title pages; `iptv`, `available`,
   `requests` and `downloads` their own; the `library` feature is the screen they share (header, search, Favourites).
   A build shows the sections it has and opens on the first of them (Discover, else IPTV, else Available).
+- **Narrow header** (the room open, a small screen): it gives way step by step rather than running under the room:
+  the tabs become one menu, then Favourites, the other sections and the player button go into a ⋯ menu, then the
+  category, then search becomes a button. The stage keeps 480 px (the room narrows first), and below 780 px the room
+  takes the whole window.
 - **Top bar:** Discover, Movies, Series, Available, Requests as tabs; a search field that searches everything; the
   player, Settings and room buttons. It's see-through over a page's hero and turns solid as the page scrolls.
 - **Discover:** a full-width hero that cycles through this week's trending titles (backdrop, the title's logo, "#N in

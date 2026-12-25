@@ -76,8 +76,9 @@ ApplicationWindow {
         if (section === key) library?.reset() // back to the section's own page, e.g. from a title page
         else section = key
     }
-    // Phones, and desktop windows too narrow for a side dock: the room takes the full width.
-    readonly property bool mobile: Qt.platform.os === "android" || Qt.platform.os === "ios" || width < 700
+    // Phones, and desktop windows too narrow for a side dock: the room takes the full width. 780: the stage's minimum
+    // (480, so its header fits) and the dock's (280) side by side, plus room to drag.
+    readonly property bool mobile: Qt.platform.os === "android" || Qt.platform.os === "ios" || width < 780
 
     Shortcut {
         id: roomShortcut
@@ -201,7 +202,7 @@ ApplicationWindow {
                 color: Theme.page
                 clip: true // horizontal rows (cast, media rows) would otherwise draw over the room dock
                 SplitView.fillWidth: visible
-                SplitView.minimumWidth: 240
+                SplitView.minimumWidth: 480 // the header's narrowest (LibraryHeader's level 4): the dock gives way first
 
                 // The library (LibraryView.qml), in builds with it.
                 Loader {
@@ -402,13 +403,15 @@ ApplicationWindow {
                 id: libraryHeader
                 active: Features.library
                 Layout.fillWidth: true
+                Layout.preferredWidth: 0 // just what's left: the header inside chooses what fits there (its level)
+                Layout.minimumWidth: 0
                 Layout.fillHeight: true
                 Component.onCompleted: if (active) setSource("library/LibraryHeader.qml", { app: window })
             }
             Item { visible: !Features.library; Layout.fillWidth: true }
 
             Label {
-                visible: window.p2p?.state === "inRoom"
+                visible: window.p2p?.state === "inRoom" && header.width >= 1200 // the room panel lists them too
                 text: qsTr("%n peer(s) connected", "", window.p2p?.peerCount ?? 0)
                 color: Theme.gray300
             }

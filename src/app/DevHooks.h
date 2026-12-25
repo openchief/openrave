@@ -341,6 +341,13 @@ inline void act(QObject *root, const QString &what, const Reply &reply)
     } else if (name == QLatin1String("fullscreen")) { // on, off, or toggle with nothing
         root->setProperty("fullscreen", arg.isEmpty() ? !root->property("fullscreen").toBool() : arg == QLatin1String("on"));
         reply(true, QStringLiteral("fullscreen %1").arg(root->property("fullscreen").toBool()));
+    } else if (name == QLatin1String("size") && window) { // the window's size, e.g. 1024x640 (no longer maximised)
+        const int w = arg.section(QLatin1Char('x'), 0, 0).toInt(), h = arg.section(QLatin1Char('x'), 1).toInt();
+        if (w < 200 || h < 200)
+            return reply(false, QStringLiteral("size: give <width>x<height>, e.g. 1024x640"));
+        window->showNormal();
+        window->resize(w, h);
+        reply(true, QStringLiteral("size %1x%2 at %3,%4").arg(window->width()).arg(window->height()).arg(window->x()).arg(window->y()));
     } else if (name == QLatin1String("back")) { // as Esc: out of full screen, the player, a title page...
         QMetaObject::invokeMethod(root, "back");
         reply(true, QStringLiteral("back (player: %1, section: %2)").arg(mode(), root->property("section").toString()));
@@ -438,7 +445,7 @@ inline void act(QObject *root, const QString &what, const Reply &reply)
         reply(false, QStringLiteral("unknown command \"%1\". Reading: state, tracks, favorites, channels=<text>, peers, live, shot=<png>. "
                                     "Input: key=, click=, drag=, type=. Playing: open=, file=, channel=, stream=, play, pause, toggle, "
                                     "seek=, skip=, rate=, volume=, mute, audio=, sub=, subfile=, quality=, aspect=, crop=, fill=, golive, "
-                                    "stop, fullscreen, player. Library: section=, search=, category=, title=, trailer, favorite[=kind/id], "
+                                    "stop, fullscreen, size=WxH, player. Library: section=, search=, category=, title=, trailer, favorite[=kind/id], "
                                     "back, country=, showall=. Rooms: room=... Also quit").arg(name));
     }
 }
