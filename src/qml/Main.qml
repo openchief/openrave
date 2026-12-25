@@ -92,9 +92,10 @@ ApplicationWindow {
         onActivated: window.back()
     }
 
-    // Esc / Android Back: leave full screen, close the full-width room, Settings, the full player, a title page; only
-    // then may Back leave the app.
+    // Esc / Android Back: close the trailer, leave full screen, close the full-width room, Settings, the full player, a
+    // title page; only then may Back leave the app.
     function back() {
+        if (window.trailer?.visible) { window.trailer.close(); return true } // before the page it borrowed a player from
         if (window.fullscreen) { window.fullscreen = false; return true }
         if (libraryHeader.item?.open) { libraryHeader.item.open = false; return true } // the header's drawer
         if (window.mobile && window.roomOpen) { window.roomOpen = false; return true }
