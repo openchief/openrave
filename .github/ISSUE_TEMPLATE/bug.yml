@@ -1,0 +1,39 @@
+name: Bug report
+description: Something doesn't work as it should.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what happened, and what you expected instead.
+      placeholder: |
+        1. Opened a file
+        2. Pressed record
+        3. The REC badge never showed
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options: [macOS, Linux, Windows]
+    validations:
+      required: true
+  - type: dropdown
+    id: build
+    attributes:
+      label: How you built it
+      options: [make build, make linux (AppImage), make flatpak, make windows, other (say below)]
+    validations:
+      required: true
+  - type: input
+    id: features
+    attributes:
+      label: Features you built with
+      placeholder: rooms library movies iptv
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: Screenshots, the app's output in the terminal, the system's version.
