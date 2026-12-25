@@ -2,7 +2,7 @@
 
 Rules for anyone, person or agent, changing this repository. OpenRave is a Qt 6 / QML video player built on libmpv,
 with optional parts chosen at build time: P2P rooms (a Bare package in `p2p/`), web videos (`resolver/`), a TMDB
-library with IPTV and favourites, extensions, and hooks. The README has the project layout; `docs/build.md` has the
+library with IPTV and favourites, extensions, and hooks. `docs/development.md` has the project layout; `docs/build.md` has the
 build; `idea.md` has the design notes.
 
 ## Workflow
@@ -28,7 +28,7 @@ test` turns on all). A new optional part, torrents included, gets a feature from
    own `if(OPENRAVE_<NAME>)` lists; `tests/feature_builds.py`: its types in `OWNER`.
 3. `Makefile`: the name in `KNOWN_FEATURES`.
 4. `scripts/choose_features.py`: its description (and `EXPERIMENTAL` if it is); `scripts/setup.py`: what it needs.
-5. The feature tables in `README.md` and `docs/build.md`.
+5. The feature tables in `README.md` and `docs/build.md`, and its section in `docs/features.md`.
 
 Code for a feature is left out of builds without it, not just hidden: shared C++ reaches it behind
 `#ifdef OPENRAVE_<NAME>`, and shared QML never names its types, only loads its files by name when `Features.*` says so
@@ -94,5 +94,6 @@ Check every change the way a user would see it, not just that it compiles:
 
 ## Docs
 
-When behaviour changes, update the README (what users get), `docs/build.md` (building and the hooks commands),
-`idea.md` (design notes), and `skills/hooks/SKILL.md` if hooks change.
+When behaviour changes, update the README (what users get, in a line), `docs/features.md` (what each part does, in
+detail), `docs/build.md` (building and the hooks commands), `idea.md` (design notes), and `skills/hooks/SKILL.md` if
+hooks change.
