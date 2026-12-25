@@ -117,6 +117,10 @@ public:
                 m_link->ctx = m_ctx;
             }
         }
+        // A resize makes a new FBO, often at the old one's address: forget the old one, so render() draws the current
+        // frame into this one at once (else it stayed dark until mpv's next frame: a flash per resize, and for good
+        // while paused).
+        m_drawnInto = nullptr;
         return QQuickFramebufferObject::Renderer::createFramebufferObject(size);
     }
 
