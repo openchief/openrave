@@ -55,8 +55,8 @@ ApplicationWindow {
         trailer = Qt.createComponent("player/TrailerPlayer.qml").createObject(window, { objectName: "trailer", parent: window.contentItem })
     readonly property bool hasTmdbKey: settings.tmdbKey !== ""
     // A film plays that the library's background trailers shouldn't compete with (TitlePage.mainBusy).
-    readonly property bool mainBusy: p2p?.state === "inRoom"
-                                     || (playerView.film.loaded && !playerView.film.paused && playerView.film.fileSize === 0)
+    // A local file counts too: a linked film playing in the small player shouldn't have its trailer rolling over it.
+    readonly property bool mainBusy: p2p?.state === "inRoom" || (playerView.film.loaded && !playerView.film.paused)
     function playChannel(channelId, stream) { // an IPTV channel, from the library
         playerView.playChannel(channelId, stream)
         showSettings = false

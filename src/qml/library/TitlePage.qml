@@ -33,7 +33,7 @@ Flickable {
     property string error: ""
     property bool backgroundMuted: true // the background trailer's sound, off until asked for
     property bool backgroundTrailers: true // Settings: play trailers behind the backdrop at all
-    property bool mainBusy: false // a room, or a stream playing in the main player: no background trailer meanwhile
+    property bool mainBusy: false // a room, or anything playing in the main player: no background trailer meanwhile
     property bool webVideo: false // Settings: web videos at all; off, no trailer is offered or played
     property bool trailerOpened: false // Watch trailer was pressed: no background trailer until the page shows anew
     property bool scrolledAway: false // scrolled down the page: the same, the trailer fading back to the backdrop
@@ -159,8 +159,8 @@ Flickable {
             Item {
                 id: backdropTrailer // not "background": that would name MpvPlayer's own property inside the player below
                 anchors.fill: parent
-                // Not while a room or a stream plays in the main player: it would take their bandwidth (a member who
-                // buffers pauses the whole room).
+                // Not while a room or anything plays in the main player: a stream would lose bandwidth (a member who
+                // buffers pauses the whole room), and a film would have a second video competing with it.
                 readonly property bool wanted: page.visible && page.backgroundTrailers && !page.trailerOpened && page.trailer !== ""
                                                && !page.mainBusy
                 property bool due: false // the backdrop has had its 5 s
