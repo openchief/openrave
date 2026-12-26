@@ -50,7 +50,7 @@ NOTARY_PROFILE ?=
 #   movies     the library's movies and series from TMDB: Discover, Movies, Series and title pages (need library)
 #   iptv, available, requests   the library's sections of those names (need library)
 #   downloads  the library's download client: torrents, built in or through qBittorrent (need library)
-#   voa        find movies and series on your own indexers (Prowlarr) and download them (need movies, downloads)
+#   voa        find movies and series on your own indexers (Prowlarr) and download them (need movies, downloads, available)
 #   extensions mpv scripts and video sources from ~/.openrave/extensions, each turned on in Settings (ships Bare)
 # rooms (p2p/) and web-video (resolver/) run on the Bare runtime; with neither, the app has no Bare inside.
 # make build asks with a checkbox menu (scripts/choose_features.py) when FEATURES isn't given and it runs in a

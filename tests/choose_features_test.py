@@ -14,8 +14,8 @@ assert toggle(set(), "iptv") == {"iptv", "library"}  # a section brings its libr
 assert toggle(set(), "movies") == {"movies", "library"}  # movies is a section too
 assert toggle({"library", "iptv", "requests", "rooms"}, "library") == {"rooms"}  # and leaves with it
 assert toggle({"library", "iptv"}, "iptv") == {"library"}  # dropping a section keeps the library
-assert toggle(set(), "voa") == {"voa", "movies", "downloads", "library"}  # what it needs, and their library
-assert toggle({"voa", "movies", "downloads", "library"}, "downloads") == {"movies", "library"}  # needs it: goes
-assert toggle({"voa", "movies", "downloads", "library", "rooms"}, "library") == {"rooms"}  # all of it, indirectly
+assert toggle(set(), "voa") == {"voa", "movies", "downloads", "available", "library"}  # what it needs, and their library
+assert toggle({"voa", "movies", "downloads", "available", "library"}, "downloads") == {"movies", "available", "library"}  # needs it: goes
+assert toggle({"voa", "movies", "downloads", "available", "library", "rooms"}, "library") == {"rooms"}  # all of it, indirectly
 assert ordered(FEATURES, {"requests", "rooms", "library"}) == ["rooms", "library", "requests"]
 print("choose_features: ok")

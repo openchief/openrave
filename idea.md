@@ -642,7 +642,7 @@ Built in stages, each checked before the next:
 2. ✅ **Indexers and search:** the user's own Prowlarr, as Torznab feeds (Jackett speaks the same, later), and Newznab
    for Usenet. A parser reads release names (title, year, season and episode, quality, source, codec, group, anime
    absolute numbers, air dates). Manual search on a movie or episode, ranked, then grab.
-3. **Import:** rename into Movies/ and Series/ folders (hardlink, else copy, so seeding goes on), link to the title
+3. ✅ **Import:** rename into Movies/ and Series/ folders (hardlink, else copy, so seeding goes on), link to the title
    (MediaLinks), split season packs; scan and match an existing library.
 4. **Automation:** monitored titles, RSS checks, quality profiles and custom formats, upgrades to a cutoff, new seasons.
    Runs while the app is open (tray), not as a service. Anime numbering from TMDB's episode groups.
@@ -654,6 +654,14 @@ parses and matches results (`ReleaseParser`, aliases from TMDB's alternative tit
 quality, PROPER, seeders) and grabs: a magnet (Torznab attr, guid, or built from the info hash) or the .torrent from
 Prowlarr's download link, which is rebuilt on the configured Prowlarr and read with redirects off (Prowlarr answers
 magnets with a 301). Prowlarr's links carry its API key: never logged, shown or sent anywhere.
+
+Stage 3 (`VoaImport.h`, `Indexers`): a grab is remembered in `library.db` (`voa_grabs`) with every ID its torrent may
+be listed under (from the magnet's btih/btmh, or the .torrent's info SHA-1 and truncated SHA-256), so it's found in the
+client's list whichever ID the client uses. When it's complete, its files are read on a worker thread, placed with
+`link()` / `CreateHardLinkW` or copied, and linked through `MediaLinks` back on the GUI thread. Names are made safe
+(`VoaImport::safeName`): nothing from a release or TMDB can climb out of the library folder. The scan reads folder
+names with `ReleaseParser`; matching to TMDB is the page's, and only "sure" matches (same normalized title, year
+within one) can be added together.
 
 OpenRave ships no indexers and suggests none: like Radarr and Sonarr, it searches only what the user connects, and
 what they download is on them. Rooms aren't part of it in v1 (they already match linked files by hash).

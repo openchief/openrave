@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Dialogs
 import QtQuick.Layouts
 import OpenRave
 
@@ -42,6 +43,44 @@ ColumnLayout {
             textFormat: Text.PlainText
         }
     }
+    Label { text: qsTr("Library folders"); color: Theme.textSecondary; Layout.topMargin: 16 }
+    Repeater {
+        model: [["movie", qsTr("Movies")], ["tv", qsTr("Series")]]
+        delegate: RowLayout {
+            required property var modelData
+            Layout.fillWidth: true
+            spacing: 12
+            Label { text: modelData[1]; color: Theme.textPrimary; Layout.preferredWidth: 70 }
+            Label {
+                Layout.fillWidth: true
+                readonly property string folder: modelData[0] === "movie" ? Indexers.moviesFolder : Indexers.seriesFolder
+                text: folder !== "" ? folder : qsTr("Not set: downloads stay where they are")
+                textFormat: Text.PlainText
+                elide: Text.ElideMiddle
+                color: folder !== "" ? Theme.textPrimary : Theme.textTertiary
+            }
+            FlatButton {
+                objectName: "voaFolder:" + modelData[0]
+                text: qsTr("Choose…")
+                onClicked: { folderDialog.kind = modelData[0]; folderDialog.open() }
+            }
+        }
+    }
+    Label {
+        Layout.fillWidth: true
+        text: qsTr("Finished downloads go here, named like Movies/Title (Year)/Title (Year) WEBDL-1080p.mkv, and linked to their title so Play works. A hardlink where the disk allows, so seeding goes on with no extra space; a copy where it doesn't.")
+        color: Theme.textTertiary
+        font.pixelSize: Theme.fontSmall
+        wrapMode: Text.Wrap
+    }
+    FolderDialog {
+        id: folderDialog
+        property string kind: "movie"
+        title: kind === "movie" ? qsTr("Choose your Movies folder") : qsTr("Choose your Series folder")
+        onAccepted: Indexers.setFolder(kind, selectedFolder)
+    }
+
+    Label { text: qsTr("Indexers"); color: Theme.textSecondary; Layout.topMargin: 16; visible: Indexers.list.length > 0 }
     Repeater {
         model: Indexers.list
         delegate: Label {

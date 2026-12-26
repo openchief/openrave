@@ -1,7 +1,9 @@
 #pragma once
 
+#include <QCryptographicHash>
 #include <QRegularExpression>
 #include <QString>
+#include <QStringList>
 #include <QUrlQuery>
 #include <QVariantMap>
 
@@ -31,6 +33,69 @@ inline bool isTorrentId(const QString &id)
 {
     static const QRegularExpression hex(QStringLiteral("^[0-9a-f]{40}$"));
     return hex.match(id).hasMatch();
+}
+
+// The IDs a torrent may be listed under (its v1 info hash, or its v2 hash cut to 20 bytes, in hex), from a magnet: so
+// what VOA grabbed can be found again in the client's list, whichever one the client uses.
+inline QStringList idsOfMagnet(const QString &magnet)
+{
+    QStringList ids;
+    static const QRegularExpression btih(QStringLiteral("urn:btih:([0-9a-fA-F]{40})")), btmh(QStringLiteral("urn:btmh:1220([0-9a-fA-F]{40})"));
+    if (const auto m = btih.match(magnet); m.hasMatch())
+        ids.append(m.captured(1).toLower());
+    if (const auto m = btmh.match(magnet); m.hasMatch())
+        ids.append(m.captured(1).toLower());
+    return ids;
+}
+
+namespace detail {
+// The end of the bencoded value at pos, or -1 if it's broken (or nested too deep).
+inline qsizetype skipBencode(const QByteArray &b, qsizetype pos, int depth = 0)
+{
+    if (pos >= b.size() || depth > 64)
+        return -1;
+    const char c = b[pos];
+    if (c == 'i') {
+        const qsizetype e = b.indexOf('e', pos);
+        return e < 0 ? -1 : e + 1;
+    }
+    if (c == 'l' || c == 'd') {
+        ++pos;
+        while (pos < b.size() && b[pos] != 'e')
+            if ((pos = skipBencode(b, pos, depth + 1)) < 0)
+                return -1;
+        return pos < b.size() ? pos + 1 : -1;
+    }
+    const qsizetype colon = b.indexOf(':', pos);
+    bool ok = false;
+    const qint64 n = colon > pos && colon - pos < 12 ? b.mid(pos, colon - pos).toLongLong(&ok) : -1;
+    return ok && n >= 0 && colon + 1 + n <= b.size() ? colon + 1 + n : -1;
+}
+} // namespace detail
+
+// The same from a .torrent file: SHA-1 (v1) and SHA-256 cut to 20 bytes (v2) of its bencoded "info" part.
+inline QStringList idsOfTorrent(const QByteArray &torrent)
+{
+    if (!torrent.startsWith('d'))
+        return {};
+    for (qsizetype pos = 1; pos < torrent.size() && torrent[pos] != 'e';) {
+        const qsizetype keyEnd = detail::skipBencode(torrent, pos);
+        if (keyEnd < 0)
+            return {};
+        const bool info = torrent.mid(pos, keyEnd - pos) == "4:info";
+        const qsizetype valueEnd = detail::skipBencode(torrent, keyEnd);
+        if (valueEnd < 0)
+            return {};
+        if (info) {
+            if (torrent[keyEnd] != 'd') // a torrent's info is a dictionary
+                return {};
+            const QByteArray span = torrent.mid(keyEnd, valueEnd - keyEnd);
+            return {QString::fromLatin1(QCryptographicHash::hash(span, QCryptographicHash::Sha1).toHex()),
+                    QString::fromLatin1(QCryptographicHash::hash(span, QCryptographicHash::Sha256).left(20).toHex())};
+        }
+        pos = valueEnd;
+    }
+    return {};
 }
 
 // Seeding is done once either limit is reached; a limit of 0 or less is none.

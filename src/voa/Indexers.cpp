@@ -4,21 +4,66 @@
 #include "Downloads.h"
 #include "FavoritesData.h"
 #include "LibraryDb.h"
+#include "MediaLinks.h"
+#include "VoaImport.h"
 #include "ReleaseParser.h"
 
 #include <QCryptographicHash>
+#include <QDirIterator>
+#include <QThreadPool>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkReply>
 #include <QQmlEngine>
 #include <QSettings>
+#include <QSqlError>
 #include <QSqlQuery>
 #include <QUrlQuery>
+#ifdef Q_OS_WIN
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
 
 namespace {
 constexpr int Timeout = 90000; // an indexer behind FlareSolverr can take most of a minute
 constexpr qint64 MaxAnswer = 16 * 1024 * 1024;
+
+constexpr int MaxFiles = 5000; // a download's files, or a library folder's: a scan stops here
+
+// A file into the library: a hardlink where the disk allows (no extra space, and the torrent keeps seeding), else a
+// copy. One already there with the same size counts as done. "" when it's in place, else why not.
+QString place(const QString &from, const QString &to)
+{
+    const QFileInfo target(to);
+    if (target.exists())
+        return target.size() == QFileInfo(from).size() ? QString() : QStringLiteral("%1 is already there, another file").arg(to);
+    if (!QDir().mkpath(target.absolutePath()))
+        return QStringLiteral("can't make the folder %1").arg(target.absolutePath());
+#ifdef Q_OS_WIN
+    if (CreateHardLinkW(reinterpret_cast<const wchar_t *>(QDir::toNativeSeparators(to).utf16()),
+                        reinterpret_cast<const wchar_t *>(QDir::toNativeSeparators(from).utf16()), nullptr))
+        return {};
+#else
+    if (::link(QFile::encodeName(from).constData(), QFile::encodeName(to).constData()) == 0)
+        return {};
+#endif
+    return QFile::copy(from, to) ? QString() : QStringLiteral("can't copy %1 to %2").arg(from, to);
+}
+
+QList<VoaImport::File> filesIn(const QString &path)
+{
+    QList<VoaImport::File> out;
+    const QFileInfo top(path);
+    if (top.isFile())
+        return {{top.absoluteFilePath(), top.size()}};
+    for (QDirIterator it(path, QDir::Files, QDirIterator::Subdirectories); it.hasNext() && out.size() < MaxFiles;) {
+        it.next();
+        out.append({it.filePath(), it.fileInfo().size()});
+    }
+    return out;
+}
 
 QString keyOf(const TorznabData::Release &r)
 {
@@ -34,9 +79,14 @@ Indexers::Indexers(QObject *parent)
     QSettings s(AppHome::configFile(), QSettings::IniFormat);
     m_base = QUrl(s.value("voa/prowlarrUrl").toString());
     m_key = s.value("voa/prowlarrKey").toString();
+    m_moviesFolder = s.value("voa/moviesFolder").toString();
+    m_seriesFolder = s.value("voa/seriesFolder").toString();
     if (configured())
         QMetaObject::invokeMethod(this, &Indexers::refresh, Qt::QueuedConnection);
+    QMetaObject::invokeMethod(this, &Indexers::watchDownloads, Qt::QueuedConnection); // imports left from last time
     QSqlQuery q(LibraryDb::db());
+    q.exec(QStringLiteral("CREATE TABLE IF NOT EXISTS voa_grabs (id INTEGER PRIMARY KEY, ids TEXT NOT NULL, grab TEXT NOT NULL,"
+                          " state TEXT NOT NULL, message TEXT NOT NULL DEFAULT '', files TEXT NOT NULL DEFAULT '', added INTEGER NOT NULL)"));
     q.exec(QStringLiteral("CREATE TABLE IF NOT EXISTS voa_titles (kind TEXT NOT NULL, id TEXT NOT NULL, added INTEGER NOT NULL,"
                           " info TEXT NOT NULL, PRIMARY KEY (kind, id))"));
     if (q.exec(QStringLiteral("SELECT info FROM voa_titles ORDER BY added DESC")))
@@ -366,30 +416,45 @@ void Indexers::rank()
     emit resultsChanged();
 }
 
-QString Indexers::grab(const QString &key)
+QString Indexers::grab(const QString &key, const QVariantMap &context)
 {
+    m_context = context;
     const auto it = m_releases.constFind(key);
     if (it == m_releases.cend())
         return tr("That result is gone: search again.");
     const TorznabData::Release r = it->first;
+    // What the import will need: the title as asked for, and the page's episode names.
+    QVariantMap info;
+    const QString kind = m_wanted.movie ? QStringLiteral("movie") : QStringLiteral("tv");
+    for (const QVariant &t : std::as_const(m_titles))
+        if (t.toMap().value("kind") == kind && t.toMap().value("id") == QString::number(m_wanted.tmdbId))
+            info = t.toMap();
+    if (info.isEmpty())
+        info = {{m_wanted.movie ? "title" : "name", m_wanted.title}};
+    const int year = m_wanted.year > 0 ? m_wanted.year : context.value("year").toInt(); // a series' comes from the page
+    const QString quality = ReleaseParser::qualityName(ReleaseParser::parse(r.title));
+    const QVariantMap grab{{"kind", kind}, {"tmdbId", m_wanted.tmdbId}, {"title", m_wanted.title}, {"year", year},
+                           {"season", m_wanted.season}, {"episode", m_wanted.episode}, {"release", r.title},
+                           {"quality", quality == QLatin1String("Unknown") ? QString() : quality}, // no "Unknown" in names
+                           {"episodeNames", context.value("episodeNames").toMap()}, {"info", info}};
     if (r.nzb)
         return tr("Usenet downloads come in a later version: pick a torrent for now.");
     if (const QString magnet = TorznabData::magnetFor(r); !magnet.isEmpty()) {
-        sendToClient(r.title, magnet, {});
+        sendToClient(r.title, magnet, {}, grab);
         return {};
     }
     const QUrl url = TorznabData::downloadUrl(m_base, r.link);
     if (!url.isValid())
         return tr("This result has no link OpenRave can use.");
     QNetworkReply *reply = get(url, false);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, title = r.title] {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, title = r.title, grab] {
         reply->deleteLater();
         const QString location = reply->header(QNetworkRequest::LocationHeader).toUrl().toString(QUrl::FullyEncoded);
         const QByteArray body = reply->read(DownloadsData::MaxTorrentFile + 1);
         if (DownloadsData::isMagnet(location)) // Prowlarr sends a magnet as a redirect
-            sendToClient(title, location, {});
+            sendToClient(title, location, {}, grab);
         else if (reply->error() == QNetworkReply::NoError && body.startsWith('d') && body.size() <= DownloadsData::MaxTorrentFile)
-            sendToClient(title, {}, body);
+            sendToClient(title, {}, body, grab);
         else
             emit grabbed(title, tr("Prowlarr couldn't get this torrent: %1").arg(reply->error() != QNetworkReply::NoError
                                                                                 ? reply->errorString() : tr("not a torrent")));
@@ -397,12 +462,209 @@ QString Indexers::grab(const QString &key)
     return {};
 }
 
-void Indexers::sendToClient(const QString &title, const QString &magnet, const QByteArray &torrent)
+void Indexers::sendToClient(const QString &title, const QString &magnet, const QByteArray &torrent, const QVariantMap &grab)
 {
     auto *downloads = qmlEngine(this) ? qmlEngine(this)->singletonInstance<Downloads *>("OpenRave", "Downloads") : nullptr;
     if (!downloads) {
         emit grabbed(title, tr("The download client isn't there."));
         return;
     }
-    emit grabbed(title, magnet.isEmpty() ? downloads->addTorrentData(torrent) : downloads->add(magnet));
+    const QString error = magnet.isEmpty() ? downloads->addTorrentData(torrent) : downloads->add(magnet);
+    const QStringList ids = magnet.isEmpty() ? DownloadsData::idsOfTorrent(torrent) : DownloadsData::idsOfMagnet(magnet);
+    if (error.isEmpty() && !ids.isEmpty()) { // remembered, to import it once it's downloaded
+        QSqlQuery q(LibraryDb::db());
+        q.prepare(QStringLiteral("INSERT INTO voa_grabs (ids, grab, state, added) VALUES (?, ?, 'downloading', ?)"));
+        q.addBindValue(ids.join(QLatin1Char(',')));
+        q.addBindValue(QString::fromUtf8(QJsonDocument(QJsonObject::fromVariantMap(grab)).toJson(QJsonDocument::Compact)));
+        q.addBindValue(QDateTime::currentMSecsSinceEpoch());
+        if (!q.exec())
+            qWarning("voa: couldn't remember the grab");
+        emit importsChanged();
+        watchDownloads();
+    }
+    emit grabbed(title, error);
+}
+
+QVariantList Indexers::imports() const
+{
+    QVariantList out;
+    QSqlQuery q(LibraryDb::db());
+    if (!q.exec(QStringLiteral("SELECT grab, state, message, files FROM voa_grabs ORDER BY added DESC LIMIT 50")))
+        return out;
+    while (q.next()) {
+        const QVariantMap g = QJsonDocument::fromJson(q.value(0).toByteArray()).object().toVariantMap();
+        out.append(QVariantMap{{"release", g.value("release")}, {"title", g.value("title")}, {"kind", g.value("kind")},
+                               {"season", g.value("season")}, {"episode", g.value("episode")}, {"state", q.value(1)},
+                               {"message", q.value(2)}, {"files", q.value(3).toString().split(QLatin1Char('\n'), Qt::SkipEmptyParts)}});
+    }
+    return out;
+}
+
+void Indexers::setFolder(const QString &kind, const QUrl &folder)
+{
+    const QString path = folder.isLocalFile() ? folder.toLocalFile() : folder.toString();
+    if (path.isEmpty() || !QDir::isAbsolutePath(path) || !(kind == QLatin1String("movie") || kind == QLatin1String("tv")))
+        return;
+    (kind == QLatin1String("movie") ? m_moviesFolder : m_seriesFolder) = QDir::cleanPath(path);
+    QSettings s(AppHome::configFile(), QSettings::IniFormat);
+    s.setValue(kind == QLatin1String("movie") ? "voa/moviesFolder" : "voa/seriesFolder", QDir::cleanPath(path));
+    emit setupChanged();
+    checkDownloads(); // waiting for a folder: now there is one
+}
+
+void Indexers::watchDownloads()
+{
+    auto *downloads = qmlEngine(this) ? qmlEngine(this)->singletonInstance<Downloads *>("OpenRave", "Downloads") : nullptr;
+    if (m_watching || !downloads)
+        return;
+    m_watching = true;
+    connect(downloads, &Downloads::changed, this, &Indexers::checkDownloads);
+    checkDownloads();
+}
+
+void Indexers::checkDownloads()
+{
+    auto *downloads = qmlEngine(this) ? qmlEngine(this)->singletonInstance<Downloads *>("OpenRave", "Downloads") : nullptr;
+    if (!downloads)
+        return;
+    const QVariantList items = downloads->items();
+    QSqlQuery q(LibraryDb::db());
+    if (!q.exec(QStringLiteral("SELECT id, ids, grab FROM voa_grabs WHERE state = 'downloading'")))
+        return;
+    QList<std::tuple<qint64, QVariantMap, QString>> ready;
+    while (q.next()) {
+        const QStringList ids = q.value(1).toString().split(QLatin1Char(','));
+        for (const QVariant &v : items) {
+            const QVariantMap t = v.toMap();
+            if (ids.contains(t.value("id").toString()) && t.value("progress").toDouble() >= 1 && !t.value("path").toString().isEmpty())
+                ready.append({q.value(0).toLongLong(), QJsonDocument::fromJson(q.value(2).toByteArray()).object().toVariantMap(),
+                              t.value("path").toString()});
+        }
+    }
+    for (const auto &[id, grab, path] : ready)
+        import(id, grab, path);
+}
+
+void Indexers::setGrabState(qint64 grabId, const QString &state, const QString &message, const QStringList &files)
+{
+    QSqlQuery q(LibraryDb::db());
+    q.prepare(QStringLiteral("UPDATE voa_grabs SET state = ?, message = ?, files = ? WHERE id = ?"));
+    q.addBindValue(state);
+    q.addBindValue(message.isEmpty() ? QStringLiteral("") : message); // a null QString is NULL to SQLite: not allowed here
+    q.addBindValue(files.isEmpty() ? QStringLiteral("") : files.join(QLatin1Char('\n')));
+    q.addBindValue(grabId);
+    if (!q.exec())
+        qWarning("voa: couldn't save an import's state: %s", qPrintable(q.lastError().text()));
+    emit importsChanged();
+}
+
+void Indexers::import(qint64 grabId, const QVariantMap &grab, const QString &path)
+{
+    const bool movie = grab.value("kind") == QLatin1String("movie");
+    const QString root = movie ? m_moviesFolder : m_seriesFolder;
+    if (root.isEmpty()) // kept waiting: it's imported once the folder is set
+        return setGrabState(grabId, QStringLiteral("downloading"),
+                            movie ? tr("Downloaded. Set the Movies folder in Settings → VOA to import it.")
+                                  : tr("Downloaded. Set the Series folder in Settings → VOA to import it."));
+    if (!QFileInfo::exists(path))
+        return setGrabState(grabId, QStringLiteral("failed"), tr("The files aren't on this computer (%1).").arg(path));
+    setGrabState(grabId, QStringLiteral("importing"), {});
+    QPointer<Indexers> self(this);
+    QThreadPool::globalInstance()->start([self, grabId, grab, path, root, movie] { // copying can take minutes
+        const QList<VoaImport::File> files = filesIn(path);
+        const QString title = grab.value("title").toString(), quality = grab.value("quality").toString();
+        const int year = grab.value("year").toInt();
+        QStringList placed, errors;
+        QVariantList links; // [{ path, season, episode }] for MediaLinks
+        auto put = [&](const QString &from, const QString &to, int season, int episode) {
+            if (const QString error = place(from, to); !error.isEmpty())
+                return errors.append(error);
+            placed.append(to);
+            links.append(QVariantMap{{"path", to}, {"season", season}, {"episode", episode}});
+            const QString stem = to.left(to.size() - VoaImport::extension(to).size());
+            for (const auto &[sub, end] : VoaImport::subtitlesFor(from, files)) // subtitles come along, renamed the same
+                if (place(sub, stem + end).isEmpty())
+                    placed.append(stem + end);
+        };
+        if (movie) {
+            const QString video = VoaImport::movieVideo(files);
+            if (!video.isEmpty())
+                put(video, VoaImport::movieFile(root, title, year, quality, VoaImport::extension(video)), -1, -1);
+        } else {
+            const QVariantMap names = grab.value("episodeNames").toMap();
+            for (const VoaImport::Placed &p : VoaImport::episodeVideos(files, grab.value("season").toInt(), grab.value("episode").toInt()))
+                put(p.path, VoaImport::episodeFile(root, title, year, p.season, p.episodes,
+                                                   names.value(QString::number(p.episodes.first())).toString(), quality,
+                                                   VoaImport::extension(p.path)), p.season, p.episodes.first());
+        }
+        QString error = errors.join(QStringLiteral("; "));
+        if (placed.isEmpty() && error.isEmpty())
+            error = movie ? QStringLiteral("No video in the download.") : QStringLiteral("No episodes in the download could be told apart.");
+        QMetaObject::invokeMethod(self, [self, grabId, grab, placed, links, error] {
+            if (self)
+                self->finishImport(grabId, grab, placed, links, error);
+        }, Qt::QueuedConnection);
+    });
+}
+
+void Indexers::finishImport(qint64 grabId, const QVariantMap &grab, const QStringList &files, const QVariantList &links, const QString &error)
+{
+    // Linked to its title, so its page plays it (Available, idea.md §7b).
+    if (auto *media = qmlEngine(this) ? qmlEngine(this)->singletonInstance<MediaLinks *>("OpenRave", "MediaLinks") : nullptr)
+        for (const QVariant &v : links) {
+            const QVariantMap l = v.toMap();
+            media->link(grab.value("kind").toString(), grab.value("tmdbId").toInt(), QUrl::fromLocalFile(l.value("path").toString()),
+                        grab.value("info").toMap(), l.value("season").toInt(), l.value("episode").toInt());
+        }
+    setGrabState(grabId, files.isEmpty() ? QStringLiteral("failed") : QStringLiteral("imported"), error, files);
+}
+
+QVariantList Indexers::scan(const QString &kind) const
+{
+    const bool movie = kind == QLatin1String("movie");
+    const QString root = movie ? m_moviesFolder : m_seriesFolder;
+    QVariantList out;
+    if (root.isEmpty())
+        return out;
+    for (const QFileInfo &entry : QDir(root).entryInfoList(QDir::Dirs | QDir::Files | QDir::NoDotAndDotDot, QDir::Name)) {
+        if (out.size() >= 1000)
+            break;
+        const QList<VoaImport::File> files = filesIn(entry.absoluteFilePath());
+        QVariantList found;
+        if (movie) {
+            if (const QString video = VoaImport::movieVideo(files); !video.isEmpty())
+                found.append(QVariantMap{{"path", video}, {"season", -1}, {"episode", -1}});
+        } else {
+            for (const VoaImport::File &f : files)
+                if (MediaLinksData::isVideo(f.path) && !VoaImport::isSample(f))
+                    if (const auto [season, episode] = MediaLinksData::episodeOf(QFileInfo(f.path).fileName()); season >= 0)
+                        found.append(QVariantMap{{"path", f.path}, {"season", season}, {"episode", episode}});
+        }
+        if (found.isEmpty())
+            continue;
+        const ReleaseParser::Parsed p = ReleaseParser::parse(entry.isDir() ? entry.fileName() : entry.completeBaseName());
+        out.append(QVariantMap{{"path", entry.absoluteFilePath()}, {"title", p.title}, {"year", p.year}, {"files", found}});
+    }
+    return out;
+}
+
+int Indexers::linkExisting(const QString &kind, const QString &id, const QVariantMap &info, const QVariantList &files)
+{
+    auto *media = qmlEngine(this) ? qmlEngine(this)->singletonInstance<MediaLinks *>("OpenRave", "MediaLinks") : nullptr;
+    if (!media || !(kind == QLatin1String("movie") || kind == QLatin1String("tv")))
+        return 0;
+    add(kind, id, info);
+    int linked = 0;
+    for (const QVariant &v : files) {
+        const QVariantMap f = v.toMap();
+        if (media->link(kind, id.toInt(), QUrl::fromLocalFile(f.value("path").toString()), info, f.value("season", -1).toInt(),
+                        f.value("episode", -1).toInt()).isEmpty())
+            ++linked;
+    }
+    return linked;
+}
+
+bool Indexers::sameTitle(const QString &a, const QString &b) const
+{
+    return !a.isEmpty() && ReleaseParser::normalize(a) == ReleaseParser::normalize(b);
 }

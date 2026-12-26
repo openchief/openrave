@@ -19,7 +19,7 @@ DESCRIPTIONS = {
     "available": "The library's Available section",
     "requests": "The library's Requests section",
     "downloads": "The library's download client: torrents, built in or through your qBittorrent",
-    "voa": "VOA: find movies and series on your own indexers (Prowlarr) and download them (needs movies, downloads)",
+    "voa": "VOA: find movies and series on your own indexers (Prowlarr) and download them into your library (needs movies, downloads, available)",
     "extensions": "Add-ons from ~/.openrave/extensions (mpv scripts, video sources; adds the Bare runtime)",
     "hooks": "Testing and automation: lets tests and agents control the app (a local socket; the openrave:hooks skill)",
 }
@@ -38,7 +38,7 @@ def warning(chosen):
     return "\n".join(WARNINGS[f] for f in sorted(chosen & EXPERIMENTAL))
 # What a feature needs: a section its library; VOA the titles (movies) and the client (downloads).
 PARENT = {"movies": ["library"], "iptv": ["library"], "available": ["library"], "requests": ["library"],
-          "downloads": ["library"], "voa": ["movies", "downloads"]}
+          "downloads": ["library"], "voa": ["movies", "downloads", "available"]}
 
 
 def toggle(chosen, name):

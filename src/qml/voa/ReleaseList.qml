@@ -10,6 +10,7 @@ ColumnLayout {
     spacing: 8
     property bool showAll: false
     property string message: ""
+    property var context: ({}) // what a file name needs from the page (Indexers.grab)
     readonly property var shown: Indexers.results.filter((r) => list.showAll || r.matches)
     readonly property int hidden: Indexers.results.length - Indexers.results.filter((r) => r.matches).length
 
@@ -118,7 +119,7 @@ ColumnLayout {
                     ToolTip.visible: hovered && !enabled
                     ToolTip.text: qsTr("Usenet downloads come later")
                     onClicked: { // its "Sent to Downloads" comes through grabbed, possibly before this returns
-                        const error = Indexers.grab(row.modelData.key)
+                        const error = Indexers.grab(row.modelData.key, list.context)
                         if (error !== "") list.message = error
                     }
                 }

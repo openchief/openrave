@@ -50,8 +50,8 @@ foreach(section IN ITEMS MOVIES IPTV AVAILABLE REQUESTS DOWNLOADS) # each a sect
     endif()
 endforeach()
 
-if(OPENRAVE_VOA AND NOT (OPENRAVE_MOVIES AND OPENRAVE_DOWNLOADS))
-    message(FATAL_ERROR "OPENRAVE_VOA works on TMDB's titles and hands releases to the download client: turn on OPENRAVE_MOVIES and OPENRAVE_DOWNLOADS too")
+if(OPENRAVE_VOA AND NOT (OPENRAVE_MOVIES AND OPENRAVE_DOWNLOADS AND OPENRAVE_AVAILABLE))
+    message(FATAL_ERROR "OPENRAVE_VOA works on TMDB's titles, hands releases to the download client and links what it imports to titles: turn on OPENRAVE_MOVIES, OPENRAVE_DOWNLOADS and OPENRAVE_AVAILABLE too")
 endif()
 
 # src/ is grouped by area; headers include each other by name, so every area is on the include path.
@@ -136,7 +136,7 @@ if(OPENRAVE_DOWNLOADS)
 endif()
 if(OPENRAVE_VOA)
     list(APPEND app_qml src/qml/voa/VoaPage.qml src/qml/voa/VoaSettings.qml src/qml/voa/ReleaseList.qml)
-    list(APPEND app_sources src/voa/ReleaseParser.h src/voa/TorznabData.h src/voa/Indexers.h src/voa/Indexers.cpp)
+    list(APPEND app_sources src/voa/ReleaseParser.h src/voa/TorznabData.h src/voa/VoaImport.h src/voa/Indexers.h src/voa/Indexers.cpp)
     list(APPEND app_icons magnifying-glass film-strip television-simple)
 endif()
 if(OPENRAVE_EXTENSIONS)
@@ -438,6 +438,11 @@ if(NOT ANDROID AND NOT IOS)
         if(OPENRAVE_DOWNLOADS AND OPENRAVE_HOOKS)
             add_test(NAME downloads_local COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tests/downloads_local.py $<TARGET_FILE:openrave>)
             set_tests_properties(downloads_local PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 240)
+        endif()
+        # VOA end to end: a pretend Prowlarr, a local seeder, import into the library (skipped without libtorrent's bindings).
+        if(OPENRAVE_VOA AND OPENRAVE_HOOKS)
+            add_test(NAME voa_local COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tests/voa_local.py $<TARGET_FILE:openrave>)
+            set_tests_properties(voa_local PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
         endif()
         # A few feature sets built side by side (kept in feature-builds/, so later runs are quick): each holds only its
         # own parts, and starts with no QML errors.

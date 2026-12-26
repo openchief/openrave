@@ -1,6 +1,7 @@
 // Checks VOA's pure parts: reading release names (ReleaseParser.h) and Torznab answers (TorznabData.h). Run with ctest.
 #include "ReleaseParser.h"
 #include "TorznabData.h"
+#include "VoaImport.h"
 
 #include <cstdio>
 
@@ -120,6 +121,12 @@ int main()
     p = parse("The Expanse S01E09E10 BDRip 1080p Ita Eng x265-NAHOM");
     expect(p.episodes, L({9, 10}), "two episodes, after other numbers");
 
+    expectText(parse("Big Buck Bunny BDRip XviD MEDiC").title, "Big Buck Bunny", "no year: the title stops at the quality words");
+    expectText(parse("Big Buck Bunny 4K UHD HFR 60fps DTS HD MA WEBRip 2160p X265").title, "Big Buck Bunny", "no year, 4K first");
+    expectText(parse("Big Buck Bunny 1080p 30fps").title, "Big Buck Bunny", "no year, resolution first");
+    expect(movieMismatch(parse("Big Buck Bunny BDRip XviD MEDiC"), "Big Buck Bunny", 2008).isEmpty(), true, "and then it matches");
+    expect(movieMismatch(parse("Big Buck Bunny trailer"), "Big Buck Bunny", 2008).isEmpty(), false, "a trailer still doesn't");
+
     expectText(normalize("The Lord of the Rings: The Return of the King"), normalize("The Lord Of The Rings The Return Of The King"),
                "normalized titles");
     expectText(normalize("Amélie"), normalize("Amelie"), "accents");
@@ -175,6 +182,30 @@ int main()
                "http://thinkcentre-2:30696/3/download?apikey=KEY&link=abc&file=Dune", "download link on our Prowlarr");
     expect(downloadUrl(base, "http://evil.example/3/steal?x=1").isValid(), false, "only Prowlarr's download path");
     expect(downloadUrl(base, "file:///etc/passwd").isValid(), false, "no file links");
+
+    // Import: names and files
+    using namespace VoaImport;
+    expectText(movieFile("/lib/Movies", "Dune", 2021, "WEBDL-1080p", ".mkv"), "/lib/Movies/Dune (2021)/Dune (2021) WEBDL-1080p.mkv", "movie file");
+    expectText(movieFile("/lib/Movies", "Mission: Impossible", 1996, "", ".mp4"), "/lib/Movies/Mission - Impossible (1996)/Mission - Impossible (1996).mp4",
+               "a colon in a title");
+    expectText(movieFile("/lib/Movies", "../../etc/passwd", 0, "", ".mkv"), "/lib/Movies/etcpasswd/etcpasswd.mkv", "nothing climbs out");
+    expectText(episodeFile("/lib/Series", "The Expanse", 2015, 1, {3}, "Remember the Cant", "Bluray-1080p", ".mkv"),
+               "/lib/Series/The Expanse (2015)/Season 01/The Expanse (2015) - S01E03 - Remember the Cant Bluray-1080p.mkv", "episode file");
+    expectText(episodeFile("/lib/Series", "Show", 0, 2, {5, 6}, "", "", ".mkv"), "/lib/Series/Show/Season 02/Show - S02E05-E06.mkv", "two episodes");
+    const QList<VoaImport::File> movieFiles{{"/d/Film.2020.1080p/Film.2020.1080p.mkv", 4000000000}, {"/d/Film.2020.1080p/Sample/film-sample.mkv", 30000000},
+                                            {"/d/Film.2020.1080p/Film.2020.1080p.en.srt", 50000}, {"/d/Film.2020.1080p/Subs/Spanish.srt", 40000},
+                                            {"/d/Film.2020.1080p/RARBG.txt", 30}};
+    expectText(movieVideo(movieFiles), "/d/Film.2020.1080p/Film.2020.1080p.mkv", "the film, not its sample");
+    const auto subs = subtitlesFor("/d/Film.2020.1080p/Film.2020.1080p.mkv", movieFiles);
+    expect(subs.size(), qsizetype(2), "two subtitles");
+    expectText(subs.value(0).second, ".en.srt", "a language kept");
+    expectText(subs.value(1).second, ".Spanish.srt", "one from Subs");
+    const QList<VoaImport::File> pack{{"/d/Show.S01/Show.S01E01.1080p.mkv", 2000000000}, {"/d/Show.S01/Show.S01E02.1080p.mkv", 2000000000},
+                                      {"/d/Show.S01/Show.S01E02.sample.mkv", 10000000}};
+    const auto placed = episodeVideos(pack, 1, -1);
+    expect(placed.size() == 2 && placed[0].episodes == L{1} && placed[1].episodes == L{2} && placed[1].season == 1, true, "a pack split into episodes");
+    const auto single = episodeVideos({{"/d/x/episode.mkv", 900000000}}, 3, 7);
+    expect(single.size() == 1 && single[0].season == 3 && single[0].episodes == L{7}, true, "one unnamed file is the episode grabbed");
 
     if (failures == 0)
         std::printf("voa: all passed\n");

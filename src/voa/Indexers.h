@@ -33,6 +33,12 @@ class Indexers : public QObject
     Q_PROPERTY(QStringList failures READ failures NOTIFY resultsChanged) // "Name: why", for those that failed
     // VOA's own movies and series, newest first (library.db): [{ kind: "movie" | "tv", id, added, ...FavoritesData::entry }]
     Q_PROPERTY(QVariantList titles READ titles NOTIFY titlesChanged)
+    // Where imports go (config.ini [voa] moviesFolder, seriesFolder); "" until set, and nothing's imported then.
+    Q_PROPERTY(QString moviesFolder READ moviesFolder NOTIFY setupChanged)
+    Q_PROPERTY(QString seriesFolder READ seriesFolder NOTIFY setupChanged)
+    // What was grabbed and how its import went, newest first: [{ release, title, kind, season, episode, state:
+    // "downloading" | "importing" | "imported" | "failed", message, files: [paths in the library] }]
+    Q_PROPERTY(QVariantList imports READ imports NOTIFY importsChanged)
 
 public:
     explicit Indexers(QObject *parent = nullptr);
@@ -45,6 +51,16 @@ public:
     int pending() const { return m_pending; }
     QStringList failures() const { return m_failures; }
     QVariantList titles() const { return m_titles; }
+    QString moviesFolder() const { return m_moviesFolder; }
+    QString seriesFolder() const { return m_seriesFolder; }
+    QVariantList imports() const;
+    Q_INVOKABLE void setFolder(const QString &kind, const QUrl &folder); // kind "movie" or "tv"
+    // An existing library: what's in the Movies (kind "movie") or Series folder, by folder: [{ path, title, year,
+    // files: [{ path, season, episode }] }], for the page to match to TMDB.
+    Q_INVOKABLE QVariantList scan(const QString &kind) const;
+    // Link a scanned folder's files to a TMDB title where they are (nothing moves), and add it to VOA's list.
+    Q_INVOKABLE int linkExisting(const QString &kind, const QString &id, const QVariantMap &info, const QVariantList &files);
+    Q_INVOKABLE bool sameTitle(const QString &a, const QString &b) const; // ReleaseParser::normalize
     // Bind through titles: Indexers.titles.length >= 0 && Indexers.has(...)
     Q_INVOKABLE bool has(const QString &kind, const QString &id) const;
     Q_INVOKABLE void add(const QString &kind, const QString &id, const QVariantMap &info);
@@ -60,13 +76,15 @@ public:
                                    const QStringList &aliases = {});
     Q_INVOKABLE void cancel();
     // Send a result (its key) to the download client. "" when it's on its way, else why not.
-    Q_INVOKABLE QString grab(const QString &key);
+    // context: what the page knows that a file name needs, for a series { year, episodeNames: { "<episode>": "<name>" } }.
+    Q_INVOKABLE QString grab(const QString &key, const QVariantMap &context = {});
 
 signals:
     void setupChanged();
     void listChanged();
     void resultsChanged();
     void titlesChanged();
+    void importsChanged();
     void grabbed(const QString &title, const QString &error); // after grab(): error "" when the client took it
 
 private:
@@ -89,7 +107,12 @@ private:
     QUrl searchUrl(const Indexer &indexer, const Wanted &wanted) const;
     void take(const Indexer &indexer, const QByteArray &xml);
     void rank();
-    void sendToClient(const QString &title, const QString &magnet, const QByteArray &torrent);
+    void sendToClient(const QString &title, const QString &magnet, const QByteArray &torrent, const QVariantMap &grab);
+    void watchDownloads();
+    void checkDownloads();
+    void import(qint64 grabId, const QVariantMap &grab, const QString &path);
+    void finishImport(qint64 grabId, const QVariantMap &grab, const QStringList &files, const QVariantList &links, const QString &error);
+    void setGrabState(qint64 grabId, const QString &state, const QString &message, const QStringList &files = {});
 
     QNetworkAccessManager m_net;
     QUrl m_base;
@@ -103,4 +126,7 @@ private:
     int m_pending = 0;
     QStringList m_failures;
     QVariantList m_titles;
+    QString m_moviesFolder, m_seriesFolder;
+    QVariantMap m_context; // the page's, for the grab on its way
+    bool m_watching = false;
 };

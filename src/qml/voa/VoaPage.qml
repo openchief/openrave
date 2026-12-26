@@ -16,6 +16,45 @@ Item {
     property var details: null // its TMDB details (seasons, external IDs)
     property int season: 1
     property var found: [] // TMDB's answers to the add field
+    property var episodeNames: ({}) // the chosen season's, by number, for file names
+    property var scanned: [] // a library folder scan, matched to TMDB: [{ entry, match, sure }]
+    property bool scanning: false
+    onSeasonChanged: loadSeason()
+    function loadSeason() {
+        episodeNames = ({})
+        if (kind !== "tv" || !selected) return
+        const t = selected, s = season
+        TmdbClient.get("tv/" + t.id + "/season/" + s, {}, 24, (data) => {
+            if (page.selected?.id !== t.id || page.season !== s) return
+            const names = {}
+            for (const e of data?.episodes ?? []) names[String(e.episode_number)] = e.name
+            page.episodeNames = names
+        })
+    }
+    // An existing library: each folder matched to TMDB's first answer; sure when the title and year agree.
+    function scan() {
+        scanning = true
+        const k = kind, entries = Indexers.scan(k), rows = []
+        if (entries.length === 0) { scanned = []; return }
+        let left = entries.length
+        entries.forEach((entry, i) => {
+            const query = k === "movie" ? { query: entry.title, year: entry.year || undefined } : { query: entry.title, first_air_date_year: entry.year || undefined }
+            TmdbClient.get(k === "movie" ? "search/movie" : "search/tv", query, 24, (data) => {
+                const match = data?.results?.[0] ?? null
+                const year = match ? Number(page.year(match)) : 0
+                rows[i] = { entry: entry, match: match, added: false,
+                            sure: !!match && Indexers.sameTitle(page.nameOf(match), entry.title) && (!entry.year || Math.abs(year - entry.year) <= 1) }
+                if (--left === 0 && page.kind === k) page.scanned = rows
+            })
+        })
+    }
+    function addScanned(i) {
+        const r = scanned[i]
+        Indexers.linkExisting(kind, String(r.match.id), r.match, r.entry.files)
+        const copy = scanned.slice()
+        copy[i] = Object.assign({}, r, { added: true })
+        scanned = copy
+    }
 
     function year(t) { return (t.release_date || t.first_air_date || "").slice(0, 4) }
     function nameOf(t) { return t.title || t.name || "" }
@@ -27,6 +66,7 @@ Item {
                 page.details = data
                 const seasons = (data?.seasons ?? []).filter((s) => s.season_number > 0)
                 page.season = seasons.length > 0 ? seasons[0].season_number : 1
+                page.loadSeason()
             }
         })
     }
@@ -69,8 +109,16 @@ Item {
                     objectName: "voaTab:" + modelData[0]
                     text: modelData[1]
                     accent: page.kind === modelData[0]
-                    onClicked: { page.kind = modelData[0]; page.selected = null; page.found = []; addField.text = "" }
+                    onClicked: { page.kind = modelData[0]; page.selected = null; page.found = []; addField.text = ""; page.scanning = false }
                 }
+            }
+            Item { Layout.fillWidth: true }
+            FlatButton {
+                objectName: "voaScan"
+                readonly property string folder: page.kind === "movie" ? Indexers.moviesFolder : Indexers.seriesFolder
+                visible: folder !== ""
+                text: page.kind === "movie" ? qsTr("Find movies in my folder") : qsTr("Find series in my folder")
+                onClicked: { page.selected = null; page.scan() }
             }
         }
 
@@ -160,6 +208,29 @@ Item {
                         onClicked: page.select(modelData)
                     }
                 }
+                Label { // what was grabbed, and its import
+                    visible: Indexers.imports.length > 0
+                    text: qsTr("Activity")
+                    color: Theme.textSecondary
+                    font.weight: Font.DemiBold
+                    Layout.topMargin: 8
+                }
+                Repeater {
+                    model: Indexers.imports.slice(0, 6)
+                    delegate: Label {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        objectName: "voaImport:" + modelData.state
+                        text: modelData.release + "\n" + ({ downloading: qsTr("Downloading"), importing: qsTr("Importing…"),
+                                                            imported: qsTr("In your library"), failed: qsTr("Not imported") })[modelData.state]
+                              + (modelData.message ? ": " + modelData.message : "")
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                        maximumLineCount: 2
+                        color: modelData.state === "failed" ? Theme.danger : modelData.state === "imported" ? Theme.accent : Theme.textTertiary
+                        font.pixelSize: Theme.fontSmall
+                    }
+                }
                 Label {
                     Layout.fillWidth: true
                     visible: titles.count === 0 && page.found.length === 0
@@ -236,9 +307,92 @@ Item {
                 ReleaseList {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
+                    context: ({ episodeNames: page.episodeNames, year: page.selected ? Number(page.year(page.selected)) || 0 : 0 })
                 }
             }
-            Item { visible: page.selected === null; Layout.fillWidth: true }
+            // A scan of the library folder: what was found, matched to TMDB; sure matches can be added together
+            ColumnLayout {
+                visible: page.selected === null && page.scanning
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                spacing: 8
+                RowLayout {
+                    Layout.fillWidth: true
+                    Label {
+                        Layout.fillWidth: true
+                        text: page.scanned.length === 0 ? qsTr("Looking…") : qsTr("Found %1 in your folder").arg(page.scanned.length)
+                        color: Theme.textPrimary
+                        font.pixelSize: Theme.fontTitle
+                        font.weight: Font.DemiBold
+                    }
+                    FlatButton {
+                        objectName: "voaAddSure"
+                        text: qsTr("Add the %1 sure matches").arg(page.scanned.filter((r) => r.sure && !r.added).length)
+                        accent: true
+                        visible: page.scanned.some((r) => r.sure && !r.added)
+                        onClicked: page.scanned.forEach((r, i) => { if (r.sure && !r.added) page.addScanned(i) })
+                    }
+                    FlatButton { text: qsTr("Close"); onClicked: page.scanning = false }
+                }
+                Label {
+                    Layout.fillWidth: true
+                    text: qsTr("Matched by name and year on TMDB. Check the ones marked “not sure” before adding them; files stay where they are.")
+                    color: Theme.textTertiary
+                    font.pixelSize: Theme.fontSmall
+                    wrapMode: Text.Wrap
+                }
+                ListView {
+                    id: scanList
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    spacing: 6
+                    model: page.scanned.length
+                    ScrollBar.vertical: ScrollBar {}
+                    delegate: Rectangle {
+                        id: scanRow
+                        required property int index
+                        readonly property var r: page.scanned[index] ?? ({ entry: {}, match: null })
+                        width: scanList.width
+                        height: 56
+                        radius: Theme.radiusTile
+                        color: Theme.surface
+                        RowLayout {
+                            anchors { fill: parent; leftMargin: 14; rightMargin: 10 }
+                            spacing: 12
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 2
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: scanRow.r.entry.path ? scanRow.r.entry.path.split("/").pop() : ""
+                                    textFormat: Text.PlainText
+                                    elide: Text.ElideMiddle
+                                    color: Theme.textPrimary
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: !scanRow.r.match ? qsTr("No match on TMDB")
+                                        : "→ " + page.nameOf(scanRow.r.match) + (page.year(scanRow.r.match) ? " (" + page.year(scanRow.r.match) + ")" : "")
+                                          + (scanRow.r.sure ? "" : "  ·  " + qsTr("not sure"))
+                                          + "  ·  " + qsTr("%n file(s)", "", scanRow.r.entry.files?.length ?? 0)
+                                    textFormat: Text.PlainText
+                                    elide: Text.ElideRight
+                                    color: scanRow.r.sure ? Theme.textTertiary : Theme.danger
+                                    font.pixelSize: Theme.fontSmall
+                                }
+                            }
+                            FlatButton {
+                                objectName: "voaAddScanned:" + scanRow.index
+                                text: scanRow.r.added ? qsTr("Added") : qsTr("Add")
+                                enabled: !!scanRow.r.match && !scanRow.r.added
+                                onClicked: page.addScanned(scanRow.index)
+                            }
+                        }
+                    }
+                }
+            }
+            Item { visible: page.selected === null && !page.scanning; Layout.fillWidth: true }
         }
     }
 }

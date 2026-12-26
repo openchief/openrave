@@ -275,8 +275,11 @@ inline Parsed parse(const QString &name)
             return p;
         }
     }
-    static const QRegularExpression rest = re("[-_. ](?:S\\d|\\d{3,4}p|\\[)");
-    p.title = detail::words(stripped.section(rest, 0, 0)); // no year: its name, as far as can be told
+    // No year: its name is what comes before the first quality, source or codec word ("Film BDRip XviD-GRP").
+    static const QRegularExpression rest = re(
+        "[-_. ](?:S\\d|\\d{3,4}p\\b|[\\[(]|(?:bd|br|dvd|web|hd|tv)-?rip\\b|blu-?ray\\b|web-?dl\\b|hdtv\\b|x-?vid\\b|divx\\b|"
+        "[xh]\\.?26[45]\\b|hevc\\b|avc\\b|4k\\b|uhd\\b|hdr\\b|remux\\b|\\d{2,3}fps\\b|multi\\b|proper\\b|repack\\b)");
+    p.title = detail::words(stripped.section(rest, 0, 0));
     return p;
 }
 

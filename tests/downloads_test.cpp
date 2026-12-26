@@ -60,6 +60,17 @@ int main()
     expectText(qbtState("queuedDL"), "queued", "queued");
     expectText(qbtState("missingFiles"), "error", "missingFiles");
 
+    // A torrent's IDs, to find what VOA grabbed in the client's list
+    expect(idsOfMagnet("magnet:?xt=urn:btih:" + v1.toUpper() + "&xt=urn:btmh:1220" + QString(64, 'a'))
+               == QStringList({v1, QString(40, 'a')}), true, "a hybrid magnet's two IDs");
+    // A tiny .torrent: its v1 ID is the SHA-1 of its info part exactly as bencoded; libtorrent gives this one as
+    // 8b9a99a67adada6819e64edb2a9858872e91aa59.
+    const QByteArray torrent = "d8:announce10:http://x/a4:infod6:lengthi5e4:name5:a.txt12:piece lengthi16384e6:pieces20:"
+                               + QByteArray(20, 'p') + "ee";
+    const QStringList ids = idsOfTorrent(torrent);
+    expect(ids.size() == 2 && ids[0] == "8b9a99a67adada6819e64edb2a9858872e91aa59", true, "a .torrent's v1 ID, as libtorrent has it");
+    expect(idsOfTorrent("d4:infoi1e").isEmpty() && idsOfTorrent("not bencode").isEmpty(), true, "broken .torrent files give none");
+
     // Options, as config.ini gives them (text) and as Settings sets them
     Options o = fromMap({});
     expect(o.downloadLimit == 0 && o.seeding && o.ratioLimit == 1 && o.seedDays == 7 && o.listenPort == 6881, true, "defaults");

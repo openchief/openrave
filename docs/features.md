@@ -148,8 +148,19 @@ film-strip button behind the header's **<** arrow). It's being built in stages (
   read with rules from Radarr and Sonarr.
 - **Grab** sends a torrent to the download client (`downloads`): its magnet, or the .torrent fetched through Prowlarr.
   Usenet results show, but downloading them comes later.
-- Not yet: monitoring and automatic grabs, quality profiles, renaming and importing into your library, Usenet
-  downloads, and anime numbered straight through (those results are shown as not matching, with why).
+- **Import.** Set a Movies and a Series folder in **Settings → VOA**. When something VOA grabbed has downloaded, it
+  goes there, named as Radarr and Sonarr name things: `Movies/Title (Year)/Title (Year) WEBDL-1080p.mkv`,
+  `Series/Title (Year)/Season 01/Title (Year) - S01E02 - Episode Name WEBDL-1080p.mkv`. A season pack is split into
+  its episodes; samples stay behind; subtitles come along, renamed the same. Each file is a hardlink of the download
+  where the disk allows, so it keeps seeding with no extra space, and a copy where it doesn't. It's linked to its
+  title, so Play on its page plays it. **Activity**, on the VOA page, shows what was grabbed and how its import went.
+  Without the folder set, a finished download waits and is imported once it is.
+- **An existing library.** **Find movies in my folder** (or series) reads the folder, matches each entry to TMDB by
+  name and year, and lists them: sure matches can be added together, the rest one by one after a look. Added ones
+  join VOA's list and are linked where they are; nothing moves.
+- Not yet: monitoring and automatic grabs, quality profiles, Usenet downloads, and anime numbered straight through
+  (those results are shown as not matching, with why). With qBittorrent on another computer, imports need its
+  download folder to be reachable here under the same path.
 - What you search for and download is up to you and the law where you live. Prowlarr's links carry its API key, so
   OpenRave never shows, logs or shares them; the key is kept in `config.ini`, like the TMDB key.
 
@@ -256,7 +267,7 @@ build it only for testing. The commands are in [build.md](build.md#controlling-t
 ## Where data is stored
 
 Everything OpenRave saves lives in `~/.openrave` (override with `OPENRAVE_HOME`), readable only by you:
-`config.ini` for settings (and which extensions are on), `library.db` for your favourites, linked files and VOA's list (only with
+`config.ini` for settings (and which extensions are on), `library.db` for your favourites, linked files, and VOA's list and its grabs (only with
 `library`; an older `favorites.json` is read into it once), `downloads/` for the built-in torrent client's state (each torrent's resume data, and the session; only with
 `downloads`; the files themselves go to the download folder), `node_priv_key.json` for your identity (keep it private;
 deleting it makes you a new person to every room; only with rooms), `metadata/` for TMDB artwork, `video/` for recent

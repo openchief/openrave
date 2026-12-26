@@ -99,7 +99,7 @@ public:
     bool available() const { return BuildFeatures::Library && BuildFeatures::Available; }
     bool requests() const { return BuildFeatures::Library && BuildFeatures::Requests; }
     bool downloads() const { return BuildFeatures::Library && BuildFeatures::Downloads; }
-    bool voa() const { return BuildFeatures::Library && BuildFeatures::Movies && BuildFeatures::Downloads && BuildFeatures::Voa; }
+    bool voa() const { return BuildFeatures::Library && BuildFeatures::Movies && BuildFeatures::Downloads && BuildFeatures::Available && BuildFeatures::Voa; }
     bool extensions() const { return BuildFeatures::Extensions; }
     bool hooks() const { return BuildFeatures::Hooks; }
 };

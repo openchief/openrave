@@ -141,13 +141,14 @@ inline void act(QObject *root, const QString &what, const Reply &reply)
         {QStringLiteral("peers"), BuildFeatures::Rooms}, {QStringLiteral("link"), BuildFeatures::Movies && BuildFeatures::Available},
         {QStringLiteral("links"), BuildFeatures::Available}, {QStringLiteral("cast"), BuildFeatures::Cast},
         {QStringLiteral("torrent"), BuildFeatures::Downloads}, {QStringLiteral("torrents"), BuildFeatures::Downloads},
-        {QStringLiteral("voa"), BuildFeatures::Voa}, {QStringLiteral("releases"), BuildFeatures::Voa}, {QStringLiteral("indexers"), BuildFeatures::Voa}};
+        {QStringLiteral("voa"), BuildFeatures::Voa}, {QStringLiteral("releases"), BuildFeatures::Voa}, {QStringLiteral("indexers"), BuildFeatures::Voa},
+        {QStringLiteral("imports"), BuildFeatures::Voa}};
     if (!inBuild.value(name, true))
         return reply(false, QStringLiteral("%1: not in this build").arg(name));
 
     // Settings are the user's: while they're open, nothing that types, clicks or changes things (switches included).
     static const QStringList readOnly{QStringLiteral("state"), QStringLiteral("tracks"), QStringLiteral("favorites"), QStringLiteral("links"),
-                                      QStringLiteral("channels"), QStringLiteral("peers"), QStringLiteral("shot"), QStringLiteral("live"), QStringLiteral("torrents"), QStringLiteral("releases"), QStringLiteral("indexers"),
+                                      QStringLiteral("channels"), QStringLiteral("peers"), QStringLiteral("shot"), QStringLiteral("live"), QStringLiteral("torrents"), QStringLiteral("releases"), QStringLiteral("indexers"), QStringLiteral("imports"),
                                       QStringLiteral("quit")};
     if (root->property("showSettings").toBool() && !readOnly.contains(name))
         return reply(false, QStringLiteral("%1: Settings are open, and they're only for the user; close them first").arg(name));
@@ -445,7 +446,8 @@ inline void act(QObject *root, const QString &what, const Reply &reply)
         reply(error.isEmpty(), error.isEmpty() ? QStringLiteral("link %1/%2").arg(kind).arg(id) : QStringLiteral("link: ") + error);
 #endif
 #ifdef OPENRAVE_VOA
-    } else if (name == QLatin1String("voa") || name == QLatin1String("releases") || name == QLatin1String("indexers")) {
+    } else if (name == QLatin1String("voa") || name == QLatin1String("releases") || name == QLatin1String("indexers")
+               || name == QLatin1String("imports")) {
         auto *voa = qmlEngine(root) ? qmlEngine(root)->singletonInstance<Indexers *>("OpenRave", "Indexers") : nullptr;
         if (!voa)
             return reply(false, QStringLiteral("%1: not in this build").arg(name));
@@ -454,6 +456,8 @@ inline void act(QObject *root, const QString &what, const Reply &reply)
                 {"configured", voa->configured()}, {"problem", voa->problem()},
                 {"list", QJsonArray::fromVariantList(voa->list())},
                 {"titles", QJsonArray::fromVariantList(voa->titles())}}).toJson(QJsonDocument::Compact)));
+        if (name == QLatin1String("imports")) // what was grabbed and how its import went, newest first
+            return reply(true, QString::fromUtf8(QJsonDocument(QJsonArray::fromVariantList(voa->imports())).toJson(QJsonDocument::Compact)));
         if (name == QLatin1String("releases")) // the last search: still waiting on, failed, and the releases best first
             return reply(true, QString::fromUtf8(QJsonDocument(QJsonObject{
                 {"pending", voa->pending()}, {"failures", QJsonArray::fromStringList(voa->failures())},
@@ -467,6 +471,8 @@ inline void act(QObject *root, const QString &what, const Reply &reply)
         else if (verb == QLatin1String("episode") && (a.size() == 5 || a.size() == 6))
             voa->searchEpisode(a[0].toInt(), a[1].toInt(), a[2], a[3].toInt(), a[4].toInt(),
                                a.value(5).split(QLatin1Char(';'), Qt::SkipEmptyParts));
+        else if (verb == QLatin1String("scan") && a.size() == 1) // the library folder, as the page's scan reads it
+            return reply(true, QString::fromUtf8(QJsonDocument(QJsonArray::fromVariantList(voa->scan(a[0]))).toJson(QJsonDocument::Compact)));
         else if (verb == QLatin1String("grab") && a.size() == 1) {
             const QString error = voa->grab(a[0]);
             return reply(error.isEmpty(), error.isEmpty() ? QStringLiteral("voa grabbing") : QStringLiteral("voa: ") + error);

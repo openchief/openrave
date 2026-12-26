@@ -12,7 +12,7 @@ For people changing the code. The rules for working on it, for people and agents
 | `src/room/` | `P2PBridge` (runs the P2P core), `SyncController` + `Drift` (a `PlayerControl` that keeps the room in step), `NodeKey` (identity file), `PeerName` (cleans names from peers) |
 | `src/library/` | `TmdbClient` (TMDB requests, cached), `ArtworkProvider` (artwork and logo cache), `IptvClient` and `IptvData` (the channel list, stream checks, tile colours), `Favorites` (starred titles and channels) |
 | `src/downloads/` | `Downloads` (the client QML sees, its settings), `TorrentEngine` (built in, libtorrent), `QbtClient` (the user's qBittorrent, Web API), `DownloadsData` (magnets, seeding limits, states; unit-tested) |
-| `src/voa/` | `Indexers` (VOA: Prowlarr's indexers, searching, ranking, grabbing, and VOA's list of titles), `TorznabData` (reading Torznab/Newznab answers), `ReleaseParser` (release names, after Radarr and Sonarr); both unit-tested in `tests/voa_test.cpp` |
+| `src/voa/` | `Indexers` (VOA: Prowlarr's indexers, searching, ranking, grabbing, and VOA's list of titles), `TorznabData` (reading Torznab/Newznab answers), `ReleaseParser` (release names, after Radarr and Sonarr), `VoaImport` (library names and which files to import); unit-tested in `tests/voa_test.cpp`, end to end in `tests/voa_local.py` |
 | `src/extensions/` | `Extensions` (the folder, switches, sources), `ExtensionManifest` (reading and checking `extension.json`) |
 | `src/qml/` | UI: `Main.qml` and `Theme.qml`, then `components/` (buttons, fields, dialogs), `player/`, `room/`, `library/`, `iptv/` (the TV screen), `settings/`, `extensions/` |
 | `src/assets/` | `icons/` (Phosphor), `images/` (logos), `fonts/` (Be Vietnam Pro), `app-icon/` |
