@@ -1,5 +1,7 @@
 #pragma once
 
+#include "DownloadsData.h"
+
 #include <QObject>
 #include <QVariantList>
 
@@ -20,8 +22,8 @@ public:
     virtual void pause(const QString &id) = 0;
     virtual void resume(const QString &id) = 0;
     virtual void remove(const QString &id, bool deleteFiles) = 0;
-    // Seeding stops at either limit (0: none); for torrents already added too.
-    virtual void setLimits(double ratio, int days) = 0;
+    // The options (speed, seeding, queue, network...), for torrents already added too. A client uses those it can.
+    virtual void apply(const DownloadsData::Options &options) = 0;
 
 signals:
     void changed(); // items

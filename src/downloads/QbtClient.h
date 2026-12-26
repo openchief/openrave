@@ -2,6 +2,7 @@
 
 #include "DownloadBackend.h"
 
+#include <QHash>
 #include <QNetworkAccessManager>
 #include <QTimer>
 #include <QUrl>
@@ -23,7 +24,7 @@ public:
     void pause(const QString &id) override;
     void resume(const QString &id) override;
     void remove(const QString &id, bool deleteFiles) override;
-    void setLimits(double ratio, int days) override;
+    void apply(const DownloadsData::Options &options) override;
 
     static bool validBase(const QUrl &base) { return (base.scheme() == "http" || base.scheme() == "https") && !base.host().isEmpty(); }
 
@@ -41,8 +42,8 @@ private:
     bool m_loggedIn = false, m_loggingIn = false, m_polling = false;
     bool m_refused = false; // the login was refused: no more tries with these settings
     bool m_stopStart = true; // Web API 2.11+ (qBittorrent 5) says stop/start; older ones pause/resume
-    double m_ratioLimit = 0;
-    int m_seedDays = 0;
+    DownloadsData::Options m_options;
+    QHash<QString, bool> m_sequential; // ours, by id: downloading in order (qBittorrent's seq_dl)
     QVariantList m_items;
     QList<std::pair<QString, QByteArray>> m_waiting; // adds made before the login: a magnet, or a .torrent's bytes
     QTimer m_poll;

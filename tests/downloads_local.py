@@ -142,12 +142,46 @@ class FakeQbt(http.server.BaseHTTPRequestHandler):
         self.reply(200)  # createCategory, setShareLimits
 
 
+def options(start, quit, home, folder, magnet):
+    """Options from config.ini, as someone editing it by hand would set them: a speed limit holds, seeding off stops a
+    finished torrent at once, and the debug log is written."""
+    log = os.path.join(home, "downloads", "client.log")
+    if os.path.exists(log):
+        os.remove(log)
+    open(os.path.join(home, "config.ini"), "w").write(
+        "[downloads]\nfolder=%s\ndownloadLimit=256\nlimitLocal=true\nseeding=false\ndebugLog=true\nmaxActiveDownloads=0\n" % folder)  # 0: out of range, so 3
+    proc, h = start()
+    try:
+        t0 = time.time()
+        check(h("torrent=add:" + magnet) == "ok torrent added", "options: a torrent added under a 256 KB/s limit")
+        fastest = [0]
+
+        def done():
+            t = next((t for t in h.json("torrents")["items"] if t["name"] == "Slow File.mkv"), None)
+            if t:
+                fastest[0] = max(fastest[0], t["down"])
+            return t if t and t["progress"] == 1 else None
+        slow = wait(done, 90)
+        took = time.time() - t0
+        check(slow is not None and took >= 9, "options: 3 MB at 256 KB/s takes its time (%.0f s)" % took)
+        check(fastest[0] <= 400 * 1024, "options: never much over the limit (fastest %d KB/s)" % (fastest[0] // 1024))
+        check(wait(lambda: next((t for t in h.json("torrents")["items"] if t["name"] == "Slow File.mkv" and t["state"] == "done"), None), 10)
+              is not None, "options: seeding off, it's Done as soon as it's downloaded")
+        text = open(log).read() if os.path.exists(log) else ""
+        check("libtorrent" in text and "add " in text, "options: the debug log is written, with libtorrent's lines")
+        check("qbtPassword" not in text and "apikey" not in text, "options: and holds no passwords or keys")
+        quit(proc, h)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+
+
 def qbittorrent(start, quit, home, app_port):
     """The same client through the pretend qBittorrent: what OpenRave sends it and shows of it."""
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeQbt)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base = "http://127.0.0.1:%d/" % server.server_port
-    config = "[downloads]\nclient=qbittorrent\nqbtUrl=%s\nqbtUser=admin\nqbtPassword=%s\nratioLimit=2\nseedDays=3\n"
+    config = "[downloads]\nclient=qbittorrent\nqbtUrl=%s\nqbtUser=admin\nqbtPassword=%s\nratioLimit=2\nseedDays=3\ndownloadLimit=100\nsequential=true\n"
     open(os.path.join(home, "config.ini"), "w").write(config % (base, "wrong"))
     proc, h = start()
     try:
@@ -166,6 +200,8 @@ def qbittorrent(start, quit, home, app_port):
         check(listed["client"] == "qbittorrent" and listed["problem"] == ""
               and [t["id"] for t in listed["items"]] == ["ab" * 20], "qBittorrent: connects, and lists only its own category")
         sent = next((f for p, f in FakeQbt.asked if p == "/api/v2/torrents/add"), {})
+        check(sent.get("dlLimit") == str(100 * 1024) and sent.get("upLimit") == "0" and sent.get("sequentialDownload") == "true",
+              "qBittorrent: sent with our speed limits and download order")
         check(sent.get("category") == "openrave" and sent.get("ratioLimit") == "2" and sent.get("seedingTimeLimit") == str(3 * 24 * 60),
               "qBittorrent: sent with our category and seeding limits")
         check(added is not None and added["id"] == "ab" * 20 and added["state"] == "downloading" and added["peers"] == 2,
@@ -208,7 +244,7 @@ def main():
 
     # Two made-up files and their torrents, seeded from here only.
     files, torrents = {}, {}
-    for name, size in (("Test Film.mkv", 6 * 1024 * 1024), ("Second File.mkv", 2 * 1024 * 1024)):
+    for name, size in (("Test Film.mkv", 6 * 1024 * 1024), ("Second File.mkv", 2 * 1024 * 1024), ("Slow File.mkv", 3 * 1024 * 1024)):
         path = os.path.join(src, name)
         open(path, "wb").write(os.urandom(size))
         files[name] = path
@@ -298,6 +334,7 @@ def main():
         check(not os.path.exists(os.path.join(home, "downloads", film_id + ".resume")), "and forgets it")
         check(os.path.exists(os.path.join(folder, "Second File.mkv")), "the other torrent's file stays")
         quit(proc, h)
+        options(start, quit, home, folder, lt.make_magnet_uri(infos["Slow File.mkv"]) + "&x.pe=" + peer)
         qbittorrent(start, quit, home, app_port)
     except SystemExit:
         pass

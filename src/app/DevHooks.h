@@ -19,6 +19,8 @@
 // OPENRAVE_OPEN_LINK=<link>     open a link the way the link field does (PlayerControl::openVideo)
 // OPENRAVE_SECTION=<name>       start on that nav section (discover, movies, series, iptv, favorites, available, requests,
 //                               downloads)
+// OPENRAVE_SETTINGS_TAB=<tab>   start with Settings open on that tab (playback, downloads, voa...), to look at it:
+//                               it changes no setting, and hooks still can't click there
 // OPENRAVE_CATEGORY=<id>        and pick that category there (a TMDB genre id, or an iptv-org category like news)
 // OPENRAVE_TITLE=movie/<id>     open that title page in the library (tv/<id> for a series)
 // OPENRAVE_SCROLL=<s>[:<px>]    then scroll that title page down (400 px by default), that long after start
@@ -676,6 +678,11 @@ inline void run(QQmlApplicationEngine &engine)
 
     if (const QString section = env("OPENRAVE_SECTION"); !section.isEmpty())
         root->setProperty("section", section);
+    if (const QString tab = env("OPENRAVE_SETTINGS_TAB"); !tab.isEmpty()) {
+        root->setProperty("showSettings", true);
+        if (QObject *settings = root->findChild<QObject *>(QStringLiteral("settingsPage")))
+            settings->setProperty("tab", tab);
+    }
     if (const QString category = env("OPENRAVE_CATEGORY"); !category.isEmpty()) // for the section above
         root->setProperty("categories", QVariantMap{{root->property("section").toString(), category}});
 

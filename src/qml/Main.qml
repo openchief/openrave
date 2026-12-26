@@ -267,6 +267,7 @@ ApplicationWindow {
                 }
 
                 SettingsPage {
+                    objectName: "settingsPage" // DevHooks: OPENRAVE_SETTINGS_TAB
                     visible: window.showSettings
                     active: window.showSettings
                     anchors { fill: parent; topMargin: overlaySlot.height + 24; leftMargin: 2 * window.margin; rightMargin: 2 * window.margin }

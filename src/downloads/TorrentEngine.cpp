@@ -1,6 +1,7 @@
 #include "TorrentEngine.h"
 
 #include "AppHome.h"
+#include "DownloadLog.h"
 #include "DownloadsData.h"
 
 #include <QDeadlineTimer>
@@ -9,6 +10,7 @@
 #include <QSaveFile>
 
 #include <libtorrent/alert_types.hpp>
+#include <libtorrent/ip_filter.hpp>
 #include <libtorrent/load_torrent.hpp>
 #include <libtorrent/magnet_uri.hpp>
 #include <libtorrent/read_resume_data.hpp>
@@ -33,6 +35,48 @@ QByteArray readSmall(const QString &path, qint64 max)
     return file.readAll();
 }
 
+// The session's settings for these options (Options' comments say what each is).
+lt::settings_pack packFor(const DownloadsData::Options &o)
+{
+    lt::settings_pack p;
+    lt::alert_category_t alerts = lt::alert_category::error | lt::alert_category::status | lt::alert_category::storage;
+    if (o.debugLog) // more to log: trackers, connections, the router, the DHT
+        alerts |= lt::alert_category::tracker | lt::alert_category::connect | lt::alert_category::port_mapping
+                | lt::alert_category::dht | lt::alert_category::ip_block | lt::alert_category::performance_warning;
+    p.set_int(lt::settings_pack::alert_mask, alerts);
+    p.set_str(lt::settings_pack::user_agent, "OpenRave");
+    p.set_int(lt::settings_pack::stop_tracker_timeout, 1); // quitting never waits long on a tracker
+    p.set_int(lt::settings_pack::download_rate_limit, o.downloadLimit * 1024); // 0: none
+    p.set_int(lt::settings_pack::upload_rate_limit, o.uploadLimit * 1024);
+    p.set_int(lt::settings_pack::active_downloads, o.maxActiveDownloads);
+    p.set_int(lt::settings_pack::active_seeds, o.maxActiveSeeds);
+    p.set_int(lt::settings_pack::active_limit, qMax(1, o.maxActiveDownloads + o.maxActiveSeeds));
+    p.set_int(lt::settings_pack::connections_limit, o.maxConnections);
+    const std::string port = std::to_string(o.listenPort);
+    p.set_str(lt::settings_pack::listen_interfaces, "0.0.0.0:" + port + ",[::]:" + port);
+    p.set_bool(lt::settings_pack::enable_upnp, o.portForwarding);
+    p.set_bool(lt::settings_pack::enable_natpmp, o.portForwarding);
+    p.set_bool(lt::settings_pack::enable_dht, o.dht);
+    p.set_bool(lt::settings_pack::enable_lsd, o.localPeers);
+    const int encryption = o.encryption == QLatin1String("require") ? lt::settings_pack::pe_forced
+                         : o.encryption == QLatin1String("off") ? lt::settings_pack::pe_disabled : lt::settings_pack::pe_enabled;
+    p.set_int(lt::settings_pack::out_enc_policy, encryption);
+    p.set_int(lt::settings_pack::in_enc_policy, encryption);
+#ifdef OPENRAVE_HOOKS
+    // Tests: peers only from a magnet's x.pe or ones that connect to us, on this computer; nothing asks the DHT, trackers
+    // or the router. Its value is the port to listen on (tests/downloads_local.py), or anything under 1024 for any.
+    if (qEnvironmentVariableIsSet("OPENRAVE_TORRENT_OFFLINE")) {
+        const int test = qEnvironmentVariableIntValue("OPENRAVE_TORRENT_OFFLINE");
+        p.set_bool(lt::settings_pack::enable_dht, false);
+        p.set_bool(lt::settings_pack::enable_lsd, false);
+        p.set_bool(lt::settings_pack::enable_upnp, false);
+        p.set_bool(lt::settings_pack::enable_natpmp, false);
+        p.set_str(lt::settings_pack::listen_interfaces, "127.0.0.1:" + std::to_string(test >= 1024 ? test : 0));
+    }
+#endif
+    return p;
+}
+
 bool writeFile(const QString &path, const std::vector<char> &data)
 {
     QSaveFile file(path); // never half a file after a crash
@@ -42,8 +86,8 @@ bool writeFile(const QString &path, const std::vector<char> &data)
 
 QString TorrentEngine::stateDir() { return AppHome::path() + QStringLiteral("/downloads"); }
 
-TorrentEngine::TorrentEngine(const QString &folder, QObject *parent)
-    : DownloadBackend(parent), m_folder(folder)
+TorrentEngine::TorrentEngine(const QString &folder, const DownloadsData::Options &options, QObject *parent)
+    : DownloadBackend(parent), m_folder(folder), m_options(options)
 {
     QDir().mkpath(stateDir());
     lt::session_params params;
@@ -54,24 +98,10 @@ TorrentEngine::TorrentEngine(const QString &folder, QObject *parent)
         } catch (const std::exception &) { // a damaged file: start afresh (the DHT relearns its nodes)
         }
     }
-    params.settings.set_int(lt::settings_pack::alert_mask,
-                            lt::alert_category::error | lt::alert_category::status | lt::alert_category::storage);
-    params.settings.set_str(lt::settings_pack::user_agent, "OpenRave");
-    params.settings.set_int(lt::settings_pack::stop_tracker_timeout, 1); // quitting never waits long on a tracker
-#ifdef OPENRAVE_HOOKS
-    // Tests: peers only from a magnet's x.pe or ones that connect to us, on this computer; nothing asks the DHT, trackers
-    // or the router. Its value is the port to listen on (tests/downloads_local.py), or anything under 1024 for any.
-    if (qEnvironmentVariableIsSet("OPENRAVE_TORRENT_OFFLINE")) {
-        const int port = qEnvironmentVariableIntValue("OPENRAVE_TORRENT_OFFLINE");
-        params.settings.set_bool(lt::settings_pack::enable_dht, false);
-        params.settings.set_bool(lt::settings_pack::enable_lsd, false);
-        params.settings.set_bool(lt::settings_pack::enable_upnp, false);
-        params.settings.set_bool(lt::settings_pack::enable_natpmp, false);
-        params.settings.set_str(lt::settings_pack::listen_interfaces,
-                                "127.0.0.1:" + std::to_string(port >= 1024 ? port : 0));
-    }
-#endif
+    params.settings = packFor(m_options); // ours, over what session.dat kept
     m_session = std::make_unique<lt::session>(std::move(params));
+    DownloadLog::write(QStringLiteral("built-in client started, folder %1").arg(m_folder));
+    applyLocalLimits();
 
     // Torrents from last time, as they were, newest first.
     std::vector<lt::add_torrent_params> resumed;
@@ -138,6 +168,9 @@ QString TorrentEngine::add(lt::add_torrent_params &params)
     if (!QDir().mkpath(m_folder))
         return tr("Can't use the download folder %1. Pick another in Settings.").arg(m_folder);
     params.save_path = QDir::toNativeSeparators(m_folder).toStdString();
+    if (m_options.sequential)
+        params.flags |= lt::torrent_flags::sequential_download;
+    DownloadLog::write(QStringLiteral("add %1 to %2").arg(id, m_folder));
     // Shown at once, until libtorrent's first word on it.
     const QString name = params.ti ? QString::fromStdString(params.ti->name()) : QString::fromStdString(params.name);
     m_status.insert(id, QVariantMap{{"id", id}, {"name", name.isEmpty() ? id : name}, {"state", "metadata"},
@@ -170,6 +203,7 @@ void TorrentEngine::remove(const QString &id, bool deleteFiles)
 {
     if (!DownloadsData::isTorrentId(id) || !m_status.contains(id))
         return;
+    DownloadLog::write(QStringLiteral("remove %1%2").arg(id, deleteFiles ? QStringLiteral(" and its files") : QString()));
     if (auto h = m_handles.take(id); h.is_valid())
         m_session->remove_torrent(h, deleteFiles ? lt::session::delete_files : lt::remove_flags_t{});
     QFile::remove(stateDir() + QLatin1Char('/') + id + QStringLiteral(".resume"));
@@ -179,10 +213,32 @@ void TorrentEngine::remove(const QString &id, bool deleteFiles)
     rebuild();
 }
 
-void TorrentEngine::setLimits(double ratio, int days)
+// libtorrent puts local addresses in a peer class without limits. With limitLocal every address goes in the global
+// class, which carries them (as qBittorrent's "Apply rate limit to peers on LAN"); new connections only.
+void TorrentEngine::applyLocalLimits()
 {
-    m_ratioLimit = ratio;
-    m_seedDays = days;
+    static const lt::ip_filter local = m_session->get_peer_class_filter(); // libtorrent's own, as it started
+    lt::ip_filter all;
+    const std::uint32_t global = 1u << static_cast<std::uint32_t>(lt::session::global_peer_class_id);
+    all.add_rule(lt::make_address("0.0.0.0"), lt::make_address("255.255.255.255"), global);
+    all.add_rule(lt::make_address("::"), lt::make_address("ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"), global);
+    m_session->set_peer_class_filter(m_options.limitLocal ? all : local);
+}
+
+void TorrentEngine::apply(const DownloadsData::Options &options)
+{
+    m_options = options;
+    m_session->apply_settings(packFor(options));
+    applyLocalLimits();
+    for (const auto &h : std::as_const(m_handles)) {
+        if (!h.is_valid())
+            continue;
+        if (options.sequential)
+            h.set_flags(lt::torrent_flags::sequential_download);
+        else
+            h.unset_flags(lt::torrent_flags::sequential_download);
+    }
+    DownloadLog::write(QStringLiteral("options applied"));
 }
 
 void TorrentEngine::poll()
@@ -209,6 +265,8 @@ void TorrentEngine::handleAlerts()
     m_session->pop_alerts(&alerts);
     bool changed = false;
     for (lt::alert *a : alerts) {
+        if (DownloadLog::enabled() && !lt::alert_cast<lt::state_update_alert>(a)) // that one comes every second
+            DownloadLog::write(QStringLiteral("libtorrent %1: %2").arg(QString::fromLatin1(a->what()), QString::fromStdString(a->message())));
         if (auto *added = lt::alert_cast<lt::add_torrent_alert>(a)) {
             const QString id = hex(added->params.info_hashes.get_best());
             if (added->error) {
@@ -232,7 +290,8 @@ void TorrentEngine::handleAlerts()
                 const bool paused = bool(st.flags & lt::torrent_flags::paused);
                 const bool finished = st.state == lt::torrent_status::seeding || st.state == lt::torrent_status::finished;
                 const double ratio = DownloadsData::ratio(st.all_time_upload, st.all_time_download, st.total_wanted);
-                if (finished && !paused && DownloadsData::seedingDone(ratio, st.seeding_duration.count(), m_ratioLimit, m_seedDays)) {
+                if (finished && !paused && DownloadsData::finishedSeeding(m_options, ratio, st.seeding_duration.count())) {
+                    DownloadLog::write(QStringLiteral("%1 done seeding (ratio %2)").arg(id).arg(ratio, 0, 'f', 2));
                     m_stopped.insert(id);
                     pause(id);
                 }

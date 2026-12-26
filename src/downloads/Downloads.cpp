@@ -1,6 +1,7 @@
 #include "Downloads.h"
 
 #include "AppHome.h"
+#include "DownloadLog.h"
 #include "DownloadsData.h"
 #include "QbtClient.h"
 #include "TorrentEngine.h"
@@ -18,8 +19,11 @@ Downloads::Downloads(QObject *parent)
     m_client = s.value("client", "builtin").toString() == QLatin1String("qbittorrent") ? QStringLiteral("qbittorrent")
                                                                                       : QStringLiteral("builtin");
     m_folder = s.value("folder", QStandardPaths::writableLocation(QStandardPaths::DownloadLocation) + QStringLiteral("/OpenRave")).toString();
-    m_ratioLimit = qMax(0.0, s.value("ratioLimit", 1.0).toDouble());
-    m_seedDays = qMax(0, s.value("seedDays", 7).toInt());
+    QVariantMap saved;
+    for (const QString &key : s.childKeys())
+        saved.insert(key, s.value(key));
+    m_options = DownloadsData::fromMap(saved);
+    DownloadLog::enabled() = m_options.debugLog;
     m_qbtUrl = s.value("qbtUrl", "http://localhost:8080/").toString();
     m_qbtUser = s.value("qbtUser", "admin").toString();
     m_qbtPassword = s.value("qbtPassword").toString();
@@ -39,8 +43,9 @@ void Downloads::start()
     if (m_client == QLatin1String("qbittorrent") && QbtClient::validBase(qbt))
         m_backend = new QbtClient(qbt, m_qbtUser, m_qbtPassword, this);
     else
-        m_backend = new TorrentEngine(m_folder, this);
-    m_backend->setLimits(m_ratioLimit, m_seedDays);
+        m_backend = new TorrentEngine(m_folder, m_options, this);
+    m_backend->apply(m_options);
+    DownloadLog::write(QStringLiteral("client: %1").arg(m_client));
     connect(m_backend, &DownloadBackend::changed, this, &Downloads::changed);
     connect(m_backend, &DownloadBackend::problem, this, &Downloads::setProblem);
     connect(m_backend, &DownloadBackend::failed, this, &Downloads::failed);
@@ -53,8 +58,9 @@ void Downloads::save()
     s.beginGroup(QStringLiteral("downloads"));
     s.setValue("client", m_client);
     s.setValue("folder", m_folder);
-    s.setValue("ratioLimit", m_ratioLimit);
-    s.setValue("seedDays", m_seedDays);
+    const QVariantMap options = DownloadsData::toMap(m_options);
+    for (auto it = options.cbegin(); it != options.cend(); ++it)
+        s.setValue(it.key(), it.value());
     s.setValue("qbtUrl", m_qbtUrl);
     s.setValue("qbtUser", m_qbtUser);
     s.setValue("qbtPassword", m_qbtPassword); // like the TMDB key: config.ini is owner-only (AppHome)
@@ -74,6 +80,7 @@ QVariantList Downloads::items() const { return m_backend ? m_backend->items() : 
 QString Downloads::add(const QString &text)
 {
     const QString t = text.trimmed();
+    DownloadLog::write(QStringLiteral("add asked: %1").arg(t.left(80)));
     if (t.isEmpty())
         return tr("Paste a magnet link, or pick a .torrent file.");
     if (t.startsWith(QLatin1String("magnet:"), Qt::CaseInsensitive))
@@ -111,13 +118,20 @@ void Downloads::setFolder(const QUrl &folder)
         engine->setFolder(m_folder);
 }
 
-void Downloads::setLimits(double ratio, int days)
+void Downloads::setOption(const QString &key, const QVariant &value)
 {
-    m_ratioLimit = qMax(0.0, ratio);
-    m_seedDays = qMax(0, days);
+    QVariantMap map = DownloadsData::toMap(m_options);
+    if (!map.contains(key))
+        return;
+    map.insert(key, value);
+    m_options = DownloadsData::fromMap(map);
+    DownloadLog::enabled() = m_options.debugLog;
+    DownloadLog::write(QStringLiteral("option %1 = %2").arg(key, DownloadsData::toMap(m_options).value(key).toString()));
     save();
-    m_backend->setLimits(m_ratioLimit, m_seedDays);
+    m_backend->apply(m_options);
 }
+
+QUrl Downloads::logFolder() const { return QUrl::fromLocalFile(AppHome::path() + QStringLiteral("/downloads")); }
 
 QString Downloads::useQbittorrent(const QString &url, const QString &user, const QString &password)
 {

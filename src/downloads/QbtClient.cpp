@@ -1,5 +1,6 @@
 #include "QbtClient.h"
 
+#include "DownloadLog.h"
 #include "DownloadsData.h"
 
 #include <QDir>
@@ -52,6 +53,7 @@ void QbtClient::login()
         }
         // Refused: don't try again (qBittorrent bans an address after a few wrong passwords) until Settings change,
         // which makes a new client.
+        DownloadLog::write(QStringLiteral("qBittorrent login: HTTP %1 %2").arg(status).arg(reply->errorString()));
         if (status == 403) {
             m_refused = true;
             emit problem(tr("qBittorrent turned this computer away after too many wrong passwords. Wait, or check its settings."));
@@ -107,6 +109,7 @@ void QbtClient::readList(QNetworkReply *reply)
     }
     if (reply->error() != QNetworkReply::NoError || reply->bytesAvailable() > MaxList) {
         emit problem(tr("Can't reach qBittorrent at %1: %2").arg(m_base.toDisplayString(), reply->errorString()));
+        DownloadLog::write(QStringLiteral("qBittorrent list: %1").arg(reply->errorString()));
         m_loggedIn = false;
         return;
     }
@@ -116,6 +119,7 @@ void QbtClient::readList(QNetworkReply *reply)
         const QString id = t.value("hash").toString();
         if (!DownloadsData::isTorrentId(id))
             continue;
+        m_sequential.insert(id, t.value("seq_dl").toBool());
         const qint64 eta = t.value("eta").toInteger(-1);
         QString path = t.value("content_path").toString();
         if (path.isEmpty() && !t.value("save_path").toString().isEmpty())
@@ -171,9 +175,13 @@ QString QbtClient::addForm(const QString &magnet, const QByteArray &file)
     else
         field("torrents", file, QStringLiteral("download.torrent"));
     field("category", Category.toUtf8());
-    // Our limits; -1 is none to qBittorrent.
-    field("ratioLimit", QByteArray::number(m_ratioLimit > 0 ? m_ratioLimit : -1));
-    field("seedingTimeLimit", QByteArray::number(m_seedDays > 0 ? m_seedDays * 24 * 60 : -1));
+    // Our options, for this torrent only; -1 is no limit to qBittorrent, 0 stops it as soon as it's done.
+    field("ratioLimit", QByteArray::number(!m_options.seeding ? 0 : m_options.ratioLimit > 0 ? m_options.ratioLimit : -1));
+    field("seedingTimeLimit", QByteArray::number(!m_options.seeding ? 0 : m_options.seedDays > 0 ? m_options.seedDays * 24 * 60 : -1));
+    field("dlLimit", QByteArray::number(qint64(m_options.downloadLimit) * 1024)); // bytes/s, 0 none
+    field("upLimit", QByteArray::number(qint64(m_options.uploadLimit) * 1024));
+    field("sequentialDownload", m_options.sequential ? "true" : "false");
+    DownloadLog::write(QStringLiteral("qBittorrent add %1").arg(magnet.isEmpty() ? QStringLiteral("a .torrent file") : magnet.left(80)));
     QNetworkRequest request(m_base.resolved(QUrl(QStringLiteral("api/v2/torrents/add"))));
     request.setTransferTimeout(Timeout);
     QNetworkReply *reply = m_net.post(request, form);
@@ -181,6 +189,7 @@ QString QbtClient::addForm(const QString &magnet, const QByteArray &file)
     connect(reply, &QNetworkReply::finished, this, [this, reply] {
         reply->deleteLater();
         const QByteArray answer = reply->readAll().trimmed();
+        DownloadLog::write(QStringLiteral("qBittorrent add: %1 %2").arg(QString::fromUtf8(answer.left(80)), reply->errorString()));
         if (reply->error() != QNetworkReply::NoError || answer == "Fails.")
             emit failed(tr("qBittorrent didn't add that torrent (it may be there already, or not a torrent)."));
         else
@@ -217,13 +226,19 @@ void QbtClient::remove(const QString &id, bool deleteFiles)
     action(QStringLiteral("api/v2/torrents/delete"), id, {{"deleteFiles", deleteFiles ? "true" : "false"}});
 }
 
-void QbtClient::setLimits(double ratio, int days)
+void QbtClient::apply(const DownloadsData::Options &o)
 {
-    m_ratioLimit = ratio;
-    m_seedDays = days;
-    for (const QVariant &t : std::as_const(m_items))
-        action(QStringLiteral("api/v2/torrents/setShareLimits"), t.toMap().value("id").toString(),
-               {{"ratioLimit", QString::number(ratio > 0 ? ratio : -1)},
-                {"seedingTimeLimit", QString::number(days > 0 ? days * 24 * 60 : -1)},
-                {"inactiveSeedingTimeLimit", "-2"}}); // qBittorrent's own setting
+    m_options = o;
+    const QString ratio = QString::number(!o.seeding ? 0 : o.ratioLimit > 0 ? o.ratioLimit : -1);
+    const QString minutes = QString::number(!o.seeding ? 0 : o.seedDays > 0 ? o.seedDays * 24 * 60 : -1);
+    for (const QVariant &t : std::as_const(m_items)) { // ours only: qBittorrent's own preferences stay the user's
+        const QString id = t.toMap().value("id").toString();
+        action(QStringLiteral("api/v2/torrents/setShareLimits"), id,
+               {{"ratioLimit", ratio}, {"seedingTimeLimit", minutes}, {"inactiveSeedingTimeLimit", "-2"}}); // -2: qBittorrent's
+        action(QStringLiteral("api/v2/torrents/setDownloadLimit"), id, {{"limit", QString::number(qint64(o.downloadLimit) * 1024)}});
+        action(QStringLiteral("api/v2/torrents/setUploadLimit"), id, {{"limit", QString::number(qint64(o.uploadLimit) * 1024)}});
+        if (m_sequential.value(id) != o.sequential) // a toggle: only those that differ
+            action(QStringLiteral("api/v2/torrents/toggleSequentialDownload"), id);
+    }
+    DownloadLog::write(QStringLiteral("qBittorrent options applied to %1 torrents").arg(m_items.size()));
 }

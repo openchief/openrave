@@ -60,6 +60,20 @@ int main()
     expectText(qbtState("queuedDL"), "queued", "queued");
     expectText(qbtState("missingFiles"), "error", "missingFiles");
 
+    // Options, as config.ini gives them (text) and as Settings sets them
+    Options o = fromMap({});
+    expect(o.downloadLimit == 0 && o.seeding && o.ratioLimit == 1 && o.seedDays == 7 && o.listenPort == 6881, true, "defaults");
+    o = fromMap({{"downloadLimit", "500"}, {"seeding", "false"}, {"dht", "0"}, {"encryption", "require"}, {"listenPort", "0"}});
+    expect(o.downloadLimit == 500 && !o.seeding && !o.dht && o.encryption == "require" && o.listenPort == 0, true, "values from text");
+    o = fromMap({{"downloadLimit", -5}, {"maxActiveDownloads", 0}, {"listenPort", 80}, {"encryption", "maybe"}, {"seeding", "sure"},
+                 {"ratioLimit", "lots"}});
+    expect(o.downloadLimit == 0 && o.maxActiveDownloads == 3 && o.listenPort == 6881 && o.encryption == "prefer" && o.seeding
+               && o.ratioLimit == 1, true, "bad values fall back to defaults");
+    expect(fromMap(toMap(fromMap({{"uploadLimit", 250}, {"sequential", true}}))).uploadLimit == 250, true, "round trip");
+    expect(fromMap({{"limitLocal", "true"}}).limitLocal && !fromMap({}).limitLocal, true, "local peers: unlimited unless asked");
+    expect(finishedSeeding(fromMap({{"seeding", false}}), 0, 0), true, "seeding off: done at once");
+    expect(finishedSeeding(fromMap({}), 0.5, 3600), false, "seeding on, under its limits");
+
     if (failures == 0)
         std::printf("downloads: all passed\n");
     return failures == 0 ? 0 : 1;

@@ -117,7 +117,7 @@ if(OPENRAVE_AVAILABLE)
 endif()
 if(OPENRAVE_DOWNLOADS)
     list(APPEND app_qml src/qml/downloads/DownloadsPage.qml src/qml/downloads/DownloadsSettings.qml)
-    list(APPEND app_sources src/downloads/DownloadsData.h src/downloads/DownloadBackend.h src/downloads/TorrentEngine.h
+    list(APPEND app_sources src/downloads/DownloadsData.h src/downloads/DownloadLog.h src/downloads/DownloadBackend.h src/downloads/TorrentEngine.h
         src/downloads/TorrentEngine.cpp src/downloads/QbtClient.h src/downloads/QbtClient.cpp src/downloads/Downloads.h
         src/downloads/Downloads.cpp)
     list(APPEND app_icons trash)

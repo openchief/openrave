@@ -4,13 +4,38 @@ import QtQuick.Dialogs
 import QtQuick.Layouts
 import OpenRave
 
-// Settings → Downloads (build feature "downloads", Downloads.h): which client, where files go, and when seeding stops.
-// SettingsPage loads this by name. Changes apply at once.
+// Settings → Downloads (build feature "downloads", Downloads.h): which client, where files go, speed, seeding, the
+// queue, the network, and the debug log. SettingsPage loads this by name. Changes apply at once; config.ini's
+// [downloads] holds the same, to edit by hand.
 ColumnLayout {
     id: panel
     spacing: 8
     property bool qbt: Downloads.client === "qbittorrent"
     property string message: ""
+    readonly property var o: Downloads.options
+
+    // A number option in a short field: empty is 0, which is "none" where noted.
+    component NumberOption: RowLayout {
+        id: opt
+        property string key
+        property string label
+        property string unit
+        property string none: ""
+        property int maximum: 100000
+        spacing: 12
+        Label { text: opt.label; color: Theme.textPrimary; Layout.preferredWidth: 220; wrapMode: Text.Wrap }
+        UnderlineField {
+            objectName: "option:" + opt.key
+            Layout.preferredWidth: 90
+            text: panel.o[opt.key] > 0 || opt.none === "" ? String(panel.o[opt.key]) : ""
+            placeholderText: opt.none
+            validator: IntValidator { bottom: 0; top: opt.maximum }
+            onEditingFinished: Downloads.setOption(opt.key, Number(text) || 0)
+        }
+        Label { text: opt.unit; color: Theme.textTertiary }
+    }
+    component Heading: Label { color: Theme.textSecondary; font.weight: Font.DemiBold; Layout.topMargin: 16 }
+    component Note: Label { Layout.fillWidth: true; color: Theme.textTertiary; font.pixelSize: Theme.fontSmall; wrapMode: Text.Wrap }
 
     Label { text: qsTr("Download client"); color: Theme.textSecondary }
     RowLayout {
@@ -91,37 +116,134 @@ ColumnLayout {
                 textFormat: Text.PlainText
             }
         }
+        Note { text: qsTr("With qBittorrent, speed, seeding and download order below apply to OpenRave's torrents only; its other settings stay in qBittorrent.") }
     }
 
-    Label { text: qsTr("Stop seeding"); color: Theme.textSecondary; Layout.topMargin: 16 }
+    Heading { text: qsTr("Speed") }
+    NumberOption { key: "downloadLimit"; label: qsTr("Download at most"); unit: qsTr("KB/s"); none: qsTr("No limit"); maximum: 10000000 }
+    NumberOption { key: "uploadLimit"; label: qsTr("Upload at most"); unit: qsTr("KB/s"); none: qsTr("No limit"); maximum: 10000000 }
+    SettingSwitch {
+        visible: !panel.qbt
+        objectName: "option:limitLocal"
+        Layout.fillWidth: true
+        text: qsTr("Limit peers on your local network too")
+        checked: panel.o.limitLocal
+        onToggled: Downloads.setOption("limitLocal", checked)
+    }
+
+    Heading { text: qsTr("Seeding") }
+    SettingSwitch {
+        objectName: "option:seeding"
+        Layout.fillWidth: true
+        text: qsTr("Seed after downloading")
+        checked: panel.o.seeding
+        onToggled: Downloads.setOption("seeding", checked)
+    }
     RowLayout {
+        enabled: panel.o.seeding
+        opacity: enabled ? 1 : 0.4
         spacing: 12
-        Label { text: qsTr("at ratio"); color: Theme.textPrimary }
+        Label { text: qsTr("Stop at ratio"); color: Theme.textPrimary }
         UnderlineField {
-            id: ratioField
+            objectName: "option:ratioLimit"
             Layout.preferredWidth: 64
-            text: Downloads.ratioLimit > 0 ? String(Downloads.ratioLimit) : ""
+            text: panel.o.ratioLimit > 0 ? String(panel.o.ratioLimit) : ""
             placeholderText: qsTr("none")
             validator: DoubleValidator { bottom: 0; top: 100; decimals: 2; notation: DoubleValidator.StandardNotation }
-            onEditingFinished: Downloads.setLimits(Number(text) || 0, Number(daysField.text) || 0)
+            onEditingFinished: Downloads.setOption("ratioLimit", Number(text) || 0)
         }
         Label { text: qsTr("or after"); color: Theme.textPrimary }
         UnderlineField {
-            id: daysField
+            objectName: "option:seedDays"
             Layout.preferredWidth: 48
-            text: Downloads.seedDays > 0 ? String(Downloads.seedDays) : ""
+            text: panel.o.seedDays > 0 ? String(panel.o.seedDays) : ""
             placeholderText: qsTr("none")
             validator: IntValidator { bottom: 0; top: 3650 }
-            onEditingFinished: Downloads.setLimits(Number(ratioField.text) || 0, Number(text) || 0)
+            onEditingFinished: Downloads.setOption("seedDays", Number(text) || 0)
         }
         Label { text: qsTr("days"); color: Theme.textPrimary }
     }
-    Label {
+    Note {
+        text: panel.o.seeding ? qsTr("Whichever comes first. Leave both empty to seed until you remove the torrent.")
+                              : qsTr("Off: a torrent stops as soon as it's downloaded, and shows as Done.")
+    }
+
+    // The built-in client's own: qBittorrent has these in its own settings
+    ColumnLayout {
+        visible: !panel.qbt
         Layout.fillWidth: true
-        text: qsTr("Whichever comes first. Leave both empty to seed until you remove the torrent.")
-        color: Theme.textTertiary
-        font.pixelSize: Theme.fontSmall
-        wrapMode: Text.Wrap
+        spacing: 8
+
+        Heading { text: qsTr("Queue") }
+        NumberOption { key: "maxActiveDownloads"; label: qsTr("Download at once"); unit: qsTr("torrents"); maximum: 100 }
+        NumberOption { key: "maxActiveSeeds"; label: qsTr("Seed at once"); unit: qsTr("torrents"); maximum: 100 }
+        NumberOption { key: "maxConnections"; label: qsTr("Connections at most"); unit: qsTr("peers"); maximum: 5000 }
+        Note { text: qsTr("The rest wait, queued, and start as others finish.") }
+
+        Heading { text: qsTr("Network") }
+        NumberOption { key: "listenPort"; label: qsTr("Listening port"); none: qsTr("Any"); maximum: 65535 }
+        SettingSwitch {
+            objectName: "option:portForwarding"
+            Layout.fillWidth: true
+            text: qsTr("Open the port on the router (UPnP, NAT-PMP)")
+            checked: panel.o.portForwarding
+            onToggled: Downloads.setOption("portForwarding", checked)
+        }
+        SettingSwitch {
+            objectName: "option:dht"
+            Layout.fillWidth: true
+            text: qsTr("Find peers through the DHT (needed for magnet links without trackers)")
+            checked: panel.o.dht
+            onToggled: Downloads.setOption("dht", checked)
+        }
+        SettingSwitch {
+            objectName: "option:localPeers"
+            Layout.fillWidth: true
+            text: qsTr("Find peers on your local network")
+            checked: panel.o.localPeers
+            onToggled: Downloads.setOption("localPeers", checked)
+        }
+        RowLayout {
+            spacing: 8
+            Label { text: qsTr("Encryption"); color: Theme.textPrimary; Layout.preferredWidth: 220 }
+            Repeater {
+                model: [["prefer", qsTr("Prefer")], ["require", qsTr("Require")], ["off", qsTr("Off")]]
+                delegate: FlatButton {
+                    required property var modelData
+                    objectName: "option:encryption:" + modelData[0]
+                    text: modelData[1]
+                    accent: panel.o.encryption === modelData[0]
+                    leftPadding: 14
+                    rightPadding: 14
+                    onClicked: Downloads.setOption("encryption", modelData[0])
+                }
+            }
+        }
+        Note { text: qsTr("Require connects only to peers that encrypt, which can mean fewer peers. Torrenting shows your IP address to the other peers either way.") }
+    }
+
+    Heading { text: qsTr("Playing") }
+    SettingSwitch {
+        objectName: "option:sequential"
+        Layout.fillWidth: true
+        text: qsTr("Download in order, to play a file while it downloads")
+        checked: panel.o.sequential
+        onToggled: Downloads.setOption("sequential", checked)
+    }
+    Note { text: qsTr("Can be slower overall, and is a little less kind to the swarm.") }
+
+    Heading { text: qsTr("Debug") }
+    SettingSwitch {
+        objectName: "option:debugLog"
+        Layout.fillWidth: true
+        text: qsTr("Write a log of the download client")
+        checked: panel.o.debugLog
+        onToggled: Downloads.setOption("debugLog", checked)
+    }
+    RowLayout {
+        spacing: 12
+        Note { text: qsTr("To client.log in the downloads folder of OpenRave's data, for finding out what went wrong.") }
+        FlatButton { text: qsTr("Open folder"); onClicked: Qt.openUrlExternally(Downloads.logFolder) }
     }
 
     FolderDialog {

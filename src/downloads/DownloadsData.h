@@ -3,6 +3,7 @@
 #include <QRegularExpression>
 #include <QString>
 #include <QUrlQuery>
+#include <QVariantMap>
 
 // The download client's rules that don't need libtorrent or the network (build feature "downloads"), unit-tested in
 // tests/downloads_test.cpp.
@@ -64,6 +65,77 @@ inline QString qbtState(const QString &s)
     if (s == QLatin1String("uploading") || s == QLatin1String("stalledUP") || s == QLatin1String("forcedUP"))
         return QStringLiteral("seeding");
     return QStringLiteral("downloading"); // downloading, stalledDL, forcedDL
+}
+
+// The client's options, as config.ini's [downloads] and Settings → Downloads have them. fromMap takes whatever was
+// there and keeps only what checks out: a value of the wrong kind or out of range falls back to its default.
+struct Options
+{
+    int downloadLimit = 0, uploadLimit = 0; // KB/s; 0 is no limit
+    bool limitLocal = false; // the limits also for peers on the local network (left out, as libtorrent and qBittorrent do)
+    bool seeding = true; // off: a torrent stops as soon as it's downloaded
+    double ratioLimit = 1; // while seeding, stop here (0 none)
+    int seedDays = 7; // or after this many days of it (0 none)
+    int maxActiveDownloads = 3, maxActiveSeeds = 5; // the rest wait, queued
+    int maxConnections = 200;
+    int listenPort = 6881; // 0: any free port
+    bool portForwarding = true; // UPnP and NAT-PMP
+    bool dht = true, localPeers = true;
+    QString encryption = QStringLiteral("prefer"); // prefer, require or off
+    bool sequential = false; // download in order, to play while downloading
+    bool debugLog = false; // <home>/downloads/client.log
+};
+
+inline Options fromMap(const QVariantMap &m)
+{
+    Options o;
+    auto number = [&m](const char *key, double fallback, double low, double high) {
+        bool ok = false;
+        const double v = m.value(QLatin1String(key)).toDouble(&ok);
+        return ok && v >= low && v <= high ? v : fallback;
+    };
+    auto flag = [&m](const char *key, bool fallback) {
+        const QVariant v = m.value(QLatin1String(key));
+        if (v.typeId() == QMetaType::Bool)
+            return v.toBool();
+        const QString t = v.toString().trimmed().toLower(); // config.ini gives text
+        return t == QLatin1String("true") || t == QLatin1String("1") ? true
+             : t == QLatin1String("false") || t == QLatin1String("0") ? false : fallback;
+    };
+    o.downloadLimit = int(number("downloadLimit", o.downloadLimit, 0, 10000000));
+    o.uploadLimit = int(number("uploadLimit", o.uploadLimit, 0, 10000000));
+    o.limitLocal = flag("limitLocal", o.limitLocal);
+    o.seeding = flag("seeding", o.seeding);
+    o.ratioLimit = number("ratioLimit", o.ratioLimit, 0, 100);
+    o.seedDays = int(number("seedDays", o.seedDays, 0, 3650));
+    o.maxActiveDownloads = int(number("maxActiveDownloads", o.maxActiveDownloads, 1, 100));
+    o.maxActiveSeeds = int(number("maxActiveSeeds", o.maxActiveSeeds, 0, 100));
+    o.maxConnections = int(number("maxConnections", o.maxConnections, 10, 5000));
+    const double port = number("listenPort", o.listenPort, 0, 65535);
+    o.listenPort = port == 0 || port >= 1024 ? int(port) : o.listenPort; // ports below 1024 need root
+    o.portForwarding = flag("portForwarding", o.portForwarding);
+    o.dht = flag("dht", o.dht);
+    o.localPeers = flag("localPeers", o.localPeers);
+    const QString enc = m.value(QStringLiteral("encryption")).toString();
+    o.encryption = enc == QLatin1String("prefer") || enc == QLatin1String("require") || enc == QLatin1String("off") ? enc : o.encryption;
+    o.sequential = flag("sequential", o.sequential);
+    o.debugLog = flag("debugLog", o.debugLog);
+    return o;
+}
+
+inline QVariantMap toMap(const Options &o)
+{
+    return {{"downloadLimit", o.downloadLimit}, {"uploadLimit", o.uploadLimit}, {"limitLocal", o.limitLocal}, {"seeding", o.seeding},
+            {"ratioLimit", o.ratioLimit}, {"seedDays", o.seedDays}, {"maxActiveDownloads", o.maxActiveDownloads},
+            {"maxActiveSeeds", o.maxActiveSeeds}, {"maxConnections", o.maxConnections}, {"listenPort", o.listenPort},
+            {"portForwarding", o.portForwarding}, {"dht", o.dht}, {"localPeers", o.localPeers},
+            {"encryption", o.encryption}, {"sequential", o.sequential}, {"debugLog", o.debugLog}};
+}
+
+// Done seeding: at once when seeding is off, else at either limit.
+inline bool finishedSeeding(const Options &o, double ratio, qint64 seedSeconds)
+{
+    return !o.seeding || seedingDone(ratio, seedSeconds, o.ratioLimit, o.seedDays);
 }
 
 } // namespace DownloadsData

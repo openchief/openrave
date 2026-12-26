@@ -177,9 +177,10 @@ Commands (`name` or `name=value`), everything the app does except Settings:
 
 Settings stay the user's. While they're open, every command except the reading ones is refused, and **Allow hooks**
 there (on by default) closes the socket and removes `hooks.json` the moment it's turned off. The same commands work at
-set times from start through `OPENRAVE_STEPS`, and `src/app/DevHooks.h` lists the other `OPENRAVE_*` variables (rooms,
+set times from start through `OPENRAVE_STEPS`, `OPENRAVE_SETTINGS_TAB=<tab>` starts with Settings open on a tab (to look at it, not change it), and `src/app/DevHooks.h` lists the other `OPENRAVE_*` variables (rooms,
 scripted playback, screenshots). A command for a part the build doesn't have (`room=` without rooms, `channel=`
-without IPTV, `title=` without movies) answers `error <name>: not in this build`. `OPENRAVE_TORRENT_OFFLINE=<port>` keeps the built-in
+without IPTV, `title=` without movies) answers `error <name>: not in this build`. The download client's options can be set for a test in the scratch home's `config.ini` (`[downloads]`, as listed in
+features.md). `OPENRAVE_TORRENT_OFFLINE=<port>` keeps the built-in
 torrent client off the DHT, trackers and the router, listening on that port of 127.0.0.1 only (tests). Builds without `hooks` have none of
 this.
 

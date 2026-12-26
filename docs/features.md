@@ -105,7 +105,27 @@ you choose when you build it, and a part you leave out isn't in the app at all.
   password in Settings. OpenRave then lists and controls only the torrents in its `openrave` category, never your
   others.
 - **Seeding** stops at a ratio of 1.0 or after 7 days, whichever comes first, and the torrent shows as Done; change
-  either, or turn both off, in Settings → Downloads. With qBittorrent, OpenRave gives each torrent these limits.
+  either, turn both off, or turn seeding off altogether (a torrent then stops as soon as it's downloaded).
+- **Settings → Downloads** has every option, also in `config.ini`'s `[downloads]` to edit by hand (read at start;
+  a value that doesn't check out falls back to its default):
+
+  | Option | `config.ini` | Default |
+  |---|---|---|
+  | Download / upload at most (KB/s; empty or 0: no limit) | `downloadLimit`, `uploadLimit` | no limit |
+  | The limits for peers on your local network too | `limitLocal` | off |
+  | Seed after downloading; stop at a ratio, or after days | `seeding`, `ratioLimit`, `seedDays` | on, 1.0, 7 |
+  | Torrents downloading / seeding at once (the rest queue), connections at most | `maxActiveDownloads`, `maxActiveSeeds`, `maxConnections` | 3, 5, 200 |
+  | Listening port (0: any), opening it on the router (UPnP, NAT-PMP) | `listenPort`, `portForwarding` | 6881, on |
+  | Finding peers through the DHT, and on your local network | `dht`, `localPeers` | on, on |
+  | Encryption: `prefer`, `require` or `off` | `encryption` | prefer |
+  | Download in order, to play while downloading | `sequential` | off |
+  | Write a log of the download client | `debugLog` | off |
+
+  With qBittorrent, speed, seeding and download order apply to OpenRave's torrents only (per torrent); the queue
+  and network are qBittorrent's own settings.
+- **Debug log** (for now an option for finding out what went wrong): `~/.openrave/downloads/client.log`, which
+  becomes `client.log.1` at 10 MB. It has libtorrent's messages (errors, trackers, connections, the router, the DHT)
+  and what OpenRave asked of the client; never passwords, keys or session cookies.
 - OpenRave comes with no torrents, search or indexers; you bring the links. What you download, and sharing it while
   seeding, is up to you and the law where you live. Torrenting shows your IP address to the other peers.
 
