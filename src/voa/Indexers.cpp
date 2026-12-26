@@ -16,6 +16,7 @@
 #include <QJsonObject>
 #include <QNetworkReply>
 #include <QQmlEngine>
+#include <QSaveFile>
 #include <QSettings>
 #include <QSqlError>
 #include <QSqlQuery>
@@ -84,7 +85,18 @@ Indexers::Indexers(QObject *parent)
     if (configured())
         QMetaObject::invokeMethod(this, &Indexers::refresh, Qt::QueuedConnection);
     QMetaObject::invokeMethod(this, &Indexers::watchDownloads, Qt::QueuedConnection); // imports left from last time
+    // Profiles: the file, or the defaults written there to edit by hand.
+    QFile file(AppHome::path() + QStringLiteral("/voa-profiles.json"));
+    m_profiles = VoaProfiles::read(file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray());
+    if (!file.exists())
+        saveProfiles(profiles(), formats());
     QSqlQuery q(LibraryDb::db());
+    q.exec(QStringLiteral("CREATE TABLE IF NOT EXISTS voa_blocklist (title TEXT PRIMARY KEY, reason TEXT NOT NULL, added INTEGER NOT NULL)"));
+    QTimer::singleShot(60 * 1000, this, &Indexers::rssSync); // the first check a minute in, then every 15 minutes
+    q.exec(QStringLiteral("CREATE TABLE IF NOT EXISTS voa_monitor (kind TEXT NOT NULL, id TEXT NOT NULL, profile TEXT NOT NULL,"
+                          " monitored INTEGER NOT NULL DEFAULT 1, anime INTEGER, PRIMARY KEY (kind, id))"));
+    q.exec(QStringLiteral("ALTER TABLE voa_monitor ADD COLUMN anime INTEGER")); // a table from before anime: fails harmlessly when there
+    q.exec(QStringLiteral("ALTER TABLE voa_monitor ADD COLUMN names TEXT")); // and the user's other names for a title
     q.exec(QStringLiteral("CREATE TABLE IF NOT EXISTS voa_grabs (id INTEGER PRIMARY KEY, ids TEXT NOT NULL, grab TEXT NOT NULL,"
                           " state TEXT NOT NULL, message TEXT NOT NULL DEFAULT '', files TEXT NOT NULL DEFAULT '', added INTEGER NOT NULL)"));
     q.exec(QStringLiteral("CREATE TABLE IF NOT EXISTS voa_titles (kind TEXT NOT NULL, id TEXT NOT NULL, added INTEGER NOT NULL,"
@@ -120,6 +132,7 @@ void Indexers::add(const QString &kind, const QString &id, const QVariantMap &in
         qWarning("voa: couldn't save");
     m_titles.prepend(e);
     emit titlesChanged();
+    searchMissing(kind, id); // monitored from the start: look for it now
 }
 
 void Indexers::remove(const QString &kind, const QString &id)
@@ -262,7 +275,34 @@ void Indexers::searchEpisode(int tmdbId, int tvdbId, const QString &title, int s
     w.season = qMax(0, season);
     w.episode = episode;
     w.aliases = cleanAliases(aliases);
-    start(w);
+    QPointer<Indexers> self(this);
+    loadEpisodes(tmdbId, [self, w] { // its episodes first: anime and daily releases are placed by them
+        if (self)
+            self->start(self->withSeries(w));
+    });
+}
+
+// The search, and for an anime the ones its indexers answer: "Title 12" for an episode, "Title" for a season's batch,
+// by its title and its first other name (fansubs use the romanized one).
+QList<QUrl> Indexers::searchUrls(const Indexer &indexer, const Wanted &w) const
+{
+    QList<QUrl> urls{searchUrl(indexer, w)};
+    if (w.movie || !w.anime)
+        return urls;
+    QStringList names{w.title};
+    for (const QString &a : w.aliases) // the first in Latin letters, as releases are named (the user's own come first)
+        if (names.size() < 2 && ReleaseParser::normalize(a) != ReleaseParser::normalize(w.title)
+            && std::all_of(a.cbegin(), a.cend(), [](QChar c) { return c.unicode() < 0x250; }))
+            names.append(a);
+    for (const QString &name : std::as_const(names)) {
+        if (w.episode >= 0 && w.absolute <= 0)
+            continue;
+        QUrl url = m_base.resolved(QUrl(QString::number(indexer.id) + QStringLiteral("/api")));
+        url.setQuery(QUrlQuery{{"t", "search"}, {"cat", "5000"}, {"limit", "100"}, {"apikey", m_key},
+                               {"q", w.episode >= 0 ? QStringLiteral("%1 %2").arg(name).arg(w.absolute, 2, 10, QLatin1Char('0')) : name}});
+        urls.append(url);
+    }
+    return urls;
 }
 
 QUrl Indexers::searchUrl(const Indexer &i, const Wanted &w) const
@@ -316,8 +356,9 @@ void Indexers::start(const Wanted &wanted)
     m_results.clear();
     m_failures.clear();
     m_pending = 0;
-    for (const Indexer &i : std::as_const(m_indexers)) {
-        QNetworkReply *reply = get(searchUrl(i, wanted), false);
+    for (const Indexer &i : std::as_const(m_indexers))
+      for (const QUrl &url : searchUrls(i, wanted)) {
+        QNetworkReply *reply = get(url, false);
         m_inFlight.append(reply);
         ++m_pending;
         connect(reply, &QNetworkReply::finished, this, [this, reply, generation, i] {
@@ -366,22 +407,100 @@ void Indexers::take(const Indexer &indexer, const QByteArray &xml)
     }
 }
 
+QVariantList Indexers::profiles() const
+{
+    QVariantList out;
+    for (const VoaProfiles::Profile &p : m_profiles.profiles) {
+        QVariantMap scores;
+        for (auto it = p.scores.cbegin(); it != p.scores.cend(); ++it)
+            scores.insert(it.key(), it.value());
+        out.append(QVariantMap{{"name", p.name}, {"allowed", p.allowed}, {"cutoff", p.cutoff}, {"upgrades", p.upgrades},
+                               {"scores", scores}, {"minScore", p.minScore}, {"cutoffScore", p.cutoffScore}});
+    }
+    return out;
+}
+
+QVariantList Indexers::formats() const
+{
+    QVariantList out;
+    for (const VoaProfiles::Format &f : m_profiles.formats) {
+        QVariantList specs;
+        for (const VoaProfiles::Spec &s : f.specs)
+            specs.append(QVariantMap{{"type", s.type}, {"value", s.value}, {"negate", s.negate}, {"required", s.required}});
+        out.append(QVariantMap{{"name", f.name}, {"specs", specs}});
+    }
+    return out;
+}
+
+QString Indexers::saveProfiles(const QVariantList &profiles, const QVariantList &formats)
+{
+    const QByteArray json = QJsonDocument(QJsonObject{{"profiles", QJsonArray::fromVariantList(profiles)},
+                                                      {"formats", QJsonArray::fromVariantList(formats)}}).toJson();
+    const VoaProfiles::Set checked = VoaProfiles::read(json); // as the file would be read back
+    QSaveFile file(AppHome::path() + QStringLiteral("/voa-profiles.json"));
+    const QByteArray out = VoaProfiles::write(checked);
+    if (!file.open(QIODevice::WriteOnly) || file.write(out) != out.size() || !file.commit())
+        return tr("Couldn't save the profiles.");
+    QFile::setPermissions(file.fileName(), QFile::ReadOwner | QFile::WriteOwner);
+    m_profiles = checked;
+    emit profilesChanged();
+    if (!m_releases.isEmpty())
+        rank(); // results judged again
+    return {};
+}
+
+QString Indexers::profileOf(const QString &kind, const QString &id) const
+{
+    QSqlQuery q(LibraryDb::db());
+    q.prepare(QStringLiteral("SELECT profile FROM voa_monitor WHERE kind = ? AND id = ?"));
+    q.addBindValue(kind);
+    q.addBindValue(id);
+    const QString name = q.exec() && q.next() ? q.value(0).toString() : QString();
+    const VoaProfiles::Profile *p = m_profiles.profile(name); // a deleted profile: the first
+    return p ? p->name : QString();
+}
+
+void Indexers::setProfile(const QString &kind, const QString &id, const QString &profile)
+{
+    QSqlQuery q(LibraryDb::db());
+    q.prepare(QStringLiteral("INSERT INTO voa_monitor (kind, id, profile) VALUES (?, ?, ?)"
+                             " ON CONFLICT (kind, id) DO UPDATE SET profile = excluded.profile"));
+    q.addBindValue(kind);
+    q.addBindValue(id);
+    q.addBindValue(profile.left(100));
+    if (!q.exec())
+        qWarning("voa: couldn't save a title's profile");
+    emit monitorChanged();
+    if (!m_releases.isEmpty())
+        rank();
+}
+
 void Indexers::rank()
 {
-    struct Row { QVariantMap map; bool matches; bool seeded; int quality; int proper; int seeders; qint64 size; };
+    const VoaAuto::EpisodeMap map = m_wanted.movie ? VoaAuto::EpisodeMap() : episodeMap(m_wanted.tmdbId);
+    const VoaProfiles::Profile *profile = m_profiles.profile(profileOf(m_wanted.movie ? QStringLiteral("movie") : QStringLiteral("tv"),
+                                                                       QString::number(m_wanted.tmdbId)));
+    struct Row { QVariantMap map; bool matches; bool seeded; int quality; int score; int proper; int seeders; qint64 size; };
     QList<Row> rows;
     const QDateTime now = QDateTime::currentDateTimeUtc();
     for (auto it = m_releases.cbegin(); it != m_releases.cend(); ++it) {
         const TorznabData::Release &r = it->first;
-        const ReleaseParser::Parsed p = ReleaseParser::parse(r.title);
+        ReleaseParser::Parsed p = ReleaseParser::parse(r.title);
+        if (!m_wanted.movie)
+            VoaAuto::resolve(p, map); // anime numbered straight through, daily shows by date
         auto mismatch = [&](const QString &title) {
             return m_wanted.movie ? ReleaseParser::movieMismatch(p, title, m_wanted.year)
                                   : ReleaseParser::episodeMismatch(p, title, m_wanted.season, m_wanted.episode);
         };
         QString why = mismatch(m_wanted.title);
         for (const QString &alias : m_wanted.aliases) // its other names count too ("Dune: Part One")
-            if (!why.isEmpty() && why.startsWith(QStringLiteral("Another title")) && mismatch(alias).isEmpty())
-                why.clear();
+            if (why.startsWith(QStringLiteral("Another title")) && !mismatch(alias).startsWith(QStringLiteral("Another title")))
+                why = mismatch(alias); // the name is right: why it's still not this, if anything
+        // What the title's profile makes of it: its quality, custom formats and score, and why not if it's turned down.
+        const VoaProfiles::Verdict verdict = profile ? VoaProfiles::judge(*profile, m_profiles.formats, p, r.title, r.nzb ? -1 : r.seeders)
+                                                     : VoaProfiles::Verdict{true, {}, ReleaseParser::qualityName(p), 0, 0, {}};
+        if (why.isEmpty())
+            why = verdict.why;
         QVariantList seasons, episodes;
         for (int s : p.seasons)
             seasons.append(s);
@@ -392,18 +511,21 @@ void Indexers::rank()
                          {"protocol", r.nzb ? QStringLiteral("usenet") : QStringLiteral("torrent")}, {"size", r.size},
                          {"seeders", r.seeders}, {"peers", r.peers},
                          {"age", r.published.isValid() ? r.published.daysTo(now) : -1},
-                         {"quality", ReleaseParser::qualityName(p)}, {"resolution", p.resolution}, {"source", p.source},
+                         {"quality", verdict.quality}, {"score", verdict.score}, {"formats", verdict.formats},
+                         {"profile", profile ? profile->name : QString()}, {"resolution", p.resolution}, {"source", p.source},
                          {"codec", p.codec}, {"group", p.group}, {"proper", p.proper}, {"seasons", seasons},
                          {"episodes", episodes}, {"fullSeason", p.fullSeason}, {"matches", why.isEmpty()}, {"why", why}},
-                     why.isEmpty(), r.nzb || r.seeders != 0, ReleaseParser::qualityRank(p), p.proper, r.seeders, r.size});
+                     why.isEmpty(), r.nzb || r.seeders != 0, verdict.rank, verdict.score, p.proper, r.seeders, r.size});
     }
     std::sort(rows.begin(), rows.end(), [](const Row &a, const Row &b) {
         if (a.matches != b.matches)
             return a.matches;
         if (a.seeded != b.seeded) // a torrent nobody seeds can't be downloaded
             return a.seeded;
-        if (a.quality != b.quality)
+        if (a.quality != b.quality) // the profile's order: Radarr's
             return a.quality > b.quality;
+        if (a.score != b.score)
+            return a.score > b.score;
         if (a.proper != b.proper)
             return a.proper > b.proper;
         if (a.seeders != b.seeders)
@@ -422,19 +544,26 @@ QString Indexers::grab(const QString &key, const QVariantMap &context)
     const auto it = m_releases.constFind(key);
     if (it == m_releases.cend())
         return tr("That result is gone: search again.");
-    const TorznabData::Release r = it->first;
+    return grabRelease(it->first, m_wanted, context);
+}
+
+QString Indexers::grabRelease(const TorznabData::Release &r, const Wanted &w, const QVariantMap &context)
+{
     // What the import will need: the title as asked for, and the page's episode names.
     QVariantMap info;
-    const QString kind = m_wanted.movie ? QStringLiteral("movie") : QStringLiteral("tv");
+    const QString kind = w.movie ? QStringLiteral("movie") : QStringLiteral("tv");
     for (const QVariant &t : std::as_const(m_titles))
-        if (t.toMap().value("kind") == kind && t.toMap().value("id") == QString::number(m_wanted.tmdbId))
+        if (t.toMap().value("kind") == kind && t.toMap().value("id") == QString::number(w.tmdbId))
             info = t.toMap();
     if (info.isEmpty())
-        info = {{m_wanted.movie ? "title" : "name", m_wanted.title}};
-    const int year = m_wanted.year > 0 ? m_wanted.year : context.value("year").toInt(); // a series' comes from the page
+        info = {{w.movie ? "title" : "name", w.title}};
+    const int year = w.year > 0 ? w.year : context.value("year").toInt(); // a series' comes from the page
     const QString quality = ReleaseParser::qualityName(ReleaseParser::parse(r.title));
-    const QVariantMap grab{{"kind", kind}, {"tmdbId", m_wanted.tmdbId}, {"title", m_wanted.title}, {"year", year},
-                           {"season", m_wanted.season}, {"episode", m_wanted.episode}, {"release", r.title},
+    const VoaProfiles::Profile *profile = m_profiles.profile(profileOf(kind, QString::number(w.tmdbId)));
+    const int score = profile ? VoaProfiles::judge(*profile, m_profiles.formats, ReleaseParser::parse(r.title), r.title, -1).score : 0;
+    const QVariantMap grab{{"score", score}, // kept, so an upgrade knows what's there
+                           {"kind", kind}, {"tmdbId", w.tmdbId}, {"title", w.title}, {"year", year},
+                           {"season", w.season}, {"episode", w.episode}, {"release", r.title},
                            {"quality", quality == QLatin1String("Unknown") ? QString() : quality}, // no "Unknown" in names
                            {"episodeNames", context.value("episodeNames").toMap()}, {"info", info}};
     if (r.nzb)
@@ -519,6 +648,8 @@ void Indexers::watchDownloads()
         return;
     m_watching = true;
     connect(downloads, &Downloads::changed, this, &Indexers::checkDownloads);
+    connect(&m_tick, &QTimer::timeout, this, &Indexers::checkDownloads);
+    m_tick.start(15 * 1000);
     checkDownloads();
 }
 
@@ -543,6 +674,7 @@ void Indexers::checkDownloads()
     }
     for (const auto &[id, grab, path] : ready)
         import(id, grab, path);
+    checkStalled(items);
 }
 
 void Indexers::setGrabState(qint64 grabId, const QString &state, const QString &message, const QStringList &files)
@@ -570,7 +702,8 @@ void Indexers::import(qint64 grabId, const QVariantMap &grab, const QString &pat
         return setGrabState(grabId, QStringLiteral("failed"), tr("The files aren't on this computer (%1).").arg(path));
     setGrabState(grabId, QStringLiteral("importing"), {});
     QPointer<Indexers> self(this);
-    QThreadPool::globalInstance()->start([self, grabId, grab, path, root, movie] { // copying can take minutes
+    const VoaAuto::EpisodeMap map = movie ? VoaAuto::EpisodeMap() : episodeMap(grab.value("tmdbId").toInt());
+    QThreadPool::globalInstance()->start([self, grabId, grab, path, root, movie, map] { // copying can take minutes
         const QList<VoaImport::File> files = filesIn(path);
         const QString title = grab.value("title").toString(), quality = grab.value("quality").toString();
         const int year = grab.value("year").toInt();
@@ -592,7 +725,7 @@ void Indexers::import(qint64 grabId, const QVariantMap &grab, const QString &pat
                 put(video, VoaImport::movieFile(root, title, year, quality, VoaImport::extension(video)), -1, -1);
         } else {
             const QVariantMap names = grab.value("episodeNames").toMap();
-            for (const VoaImport::Placed &p : VoaImport::episodeVideos(files, grab.value("season").toInt(), grab.value("episode").toInt()))
+            for (const VoaImport::Placed &p : VoaImport::episodeVideos(files, grab.value("season").toInt(), grab.value("episode").toInt(), map))
                 put(p.path, VoaImport::episodeFile(root, title, year, p.season, p.episodes,
                                                    names.value(QString::number(p.episodes.first())).toString(), quality,
                                                    VoaImport::extension(p.path)), p.season, p.episodes.first());
@@ -617,6 +750,7 @@ void Indexers::finishImport(qint64 grabId, const QVariantMap &grab, const QStrin
                         grab.value("info").toMap(), l.value("season").toInt(), l.value("episode").toInt());
         }
     setGrabState(grabId, files.isEmpty() ? QStringLiteral("failed") : QStringLiteral("imported"), error, files);
+    replaceOld(grab, files); // an upgrade: the copy VOA put there before goes
 }
 
 QVariantList Indexers::scan(const QString &kind) const
@@ -653,7 +787,6 @@ int Indexers::linkExisting(const QString &kind, const QString &id, const QVarian
     auto *media = qmlEngine(this) ? qmlEngine(this)->singletonInstance<MediaLinks *>("OpenRave", "MediaLinks") : nullptr;
     if (!media || !(kind == QLatin1String("movie") || kind == QLatin1String("tv")))
         return 0;
-    add(kind, id, info);
     int linked = 0;
     for (const QVariant &v : files) {
         const QVariantMap f = v.toMap();
@@ -661,6 +794,7 @@ int Indexers::linkExisting(const QString &kind, const QString &id, const QVarian
                         f.value("episode", -1).toInt()).isEmpty())
             ++linked;
     }
+    add(kind, id, info); // after linking: what it has counts when it's first searched for
     return linked;
 }
 

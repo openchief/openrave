@@ -454,7 +454,7 @@ inline void act(QObject *root, const QString &what, const Reply &reply)
         if (name == QLatin1String("indexers")) // Prowlarr's indexers as VOA sees them (setup is Settings', so not here)
             return reply(true, QString::fromUtf8(QJsonDocument(QJsonObject{
                 {"configured", voa->configured()}, {"problem", voa->problem()},
-                {"list", QJsonArray::fromVariantList(voa->list())},
+                {"list", QJsonArray::fromVariantList(voa->list())}, {"automation", voa->automation()},
                 {"titles", QJsonArray::fromVariantList(voa->titles())}}).toJson(QJsonDocument::Compact)));
         if (name == QLatin1String("imports")) // what was grabbed and how its import went, newest first
             return reply(true, QString::fromUtf8(QJsonDocument(QJsonArray::fromVariantList(voa->imports())).toJson(QJsonDocument::Compact)));
@@ -471,6 +471,22 @@ inline void act(QObject *root, const QString &what, const Reply &reply)
         else if (verb == QLatin1String("episode") && (a.size() == 5 || a.size() == 6))
             voa->searchEpisode(a[0].toInt(), a[1].toInt(), a[2], a[3].toInt(), a[4].toInt(),
                                a.value(5).split(QLatin1Char(';'), Qt::SkipEmptyParts));
+        else if (verb == QLatin1String("rss"))
+            return voa->rssSync(), reply(true, QStringLiteral("voa rss"));
+        else if (verb == QLatin1String("add") && a.size() == 4) // add:<kind>|<tmdb id>|<title>|<year>, as the page's add field does
+            return voa->add(a[0], a[1], {{a[0] == QLatin1String("movie") ? "title" : "name", a[2]},
+                                         {a[0] == QLatin1String("movie") ? "release_date" : "first_air_date", a[3] + QStringLiteral("-01-01")}}),
+                   reply(true, QStringLiteral("voa added"));
+        else if (verb == QLatin1String("monitor") && a.size() == 3) // monitor:<kind>|<tmdb id>|on|off
+            return voa->setMonitored(a[0], a[1], a[2] == QLatin1String("on")), reply(true, QStringLiteral("voa monitor"));
+        else if (verb == QLatin1String("anime") && a.size() == 1) // anime:<tmdb id>: is that series anime (guessed or set)
+            return reply(true, voa->isAnime(a[0]) ? QStringLiteral("anime") : QStringLiteral("not anime"));
+        else if (verb == QLatin1String("anime") && a.size() == 2) // anime:<tmdb id>|on|off
+            return voa->setAnime(a[0], a[1] == QLatin1String("on")), reply(true, QStringLiteral("voa anime"));
+        else if (verb == QLatin1String("names") && a.size() == 3) // names:<kind>|<tmdb id>|<name>;<name>: other names releases use
+            return voa->setOtherNames(a[0], a[1], QString(a[2]).replace(QLatin1Char(';'), QLatin1Char('\n'))), reply(true, QStringLiteral("voa names"));
+        else if (verb == QLatin1String("missing") && a.size() == 2) // missing:<kind>|<tmdb id>: search for what it wants now
+            return voa->searchMissing(a[0], a[1]), reply(true, QStringLiteral("voa missing"));
         else if (verb == QLatin1String("scan") && a.size() == 1) // the library folder, as the page's scan reads it
             return reply(true, QString::fromUtf8(QJsonDocument(QJsonArray::fromVariantList(voa->scan(a[0]))).toJson(QJsonDocument::Compact)));
         else if (verb == QLatin1String("grab") && a.size() == 1) {

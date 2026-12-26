@@ -2,6 +2,8 @@
 #include "ReleaseParser.h"
 #include "TorznabData.h"
 #include "VoaImport.h"
+#include "VoaAuto.h"
+#include "VoaProfiles.h"
 
 #include <cstdio>
 
@@ -206,6 +208,118 @@ int main()
     expect(placed.size() == 2 && placed[0].episodes == L{1} && placed[1].episodes == L{2} && placed[1].season == 1, true, "a pack split into episodes");
     const auto single = episodeVideos({{"/d/x/episode.mkv", 900000000}}, 3, 7);
     expect(single.size() == 1 && single[0].season == 3 && single[0].episodes == L{7}, true, "one unnamed file is the episode grabbed");
+
+    // Profiles and custom formats
+    using namespace VoaProfiles;
+    const Set def = defaults();
+    const Profile &hd = *def.profile("HD");
+    const auto judged = [&](const QString &name, const QList<Format> &f = {}, const Profile *pr = nullptr) {
+        return judge(pr ? *pr : hd, f, ReleaseParser::parse(name), name, 10);
+    };
+    expect(judged("Film.2020.1080p.BluRay.x264-GRP").accepted, true, "HD takes Bluray-1080p");
+    expect(judged("Film.2020.2160p.WEB-DL.x265-GRP").why.startsWith("WEBDL-2160p isn't wanted"), true, "HD turns down 2160p");
+    expect(judged("Film.2020.CAM.x264-GRP").accepted, false, "and CAM");
+    expect(judge(hd, {}, ReleaseParser::parse("Film 2020 1080p WEB-DL"), "Film 2020 1080p WEB-DL", 0).why, QStringLiteral("No seeds"), "no seeds");
+    expect(judge(hd, {}, ReleaseParser::parse("Film 2020 1080p WEB-DL"), "Film 2020 1080p WEB-DL", -1).accepted, true, "Usenet has no seeds to count");
+    expect(wantsMore(hd, "", 0) && wantsMore(hd, "WEBDL-1080p", 0) && !wantsMore(hd, "Bluray-1080p", 0) && !wantsMore(hd, "Remux-1080p", 0), true,
+           "wanted until the cutoff");
+    expect(improves(hd, judged("Film 2020 1080p BluRay"), "WEBDL-720p", 0), true, "an upgrade");
+    expect(improves(hd, judged("Film 2020 720p BluRay"), "WEBDL-1080p", 0), false, "not a downgrade");
+    expect(improves(hd, judged("Film 2020 1080p REMUX BluRay"), "Bluray-1080p", 0), false, "nothing past the cutoff");
+    Profile noUpgrades = hd;
+    noUpgrades.upgrades = false;
+    expect(improves(noUpgrades, judged("Film 2020 1080p BluRay"), "WEBDL-720p", 0), false, "upgrades off");
+
+    const Format x265{"x265", {{"codec", "x265", false, false}}};
+    const Format noYify{"Not YIFY", {{"group", "^(YIFY|YTS)$", true, true}}};
+    const Format hdrOrDv{"HDR", {{"hdr", "any", false, false}}};
+    const Format web4k{"4K WEB", {{"resolution", "2160", false, true}, {"source", "webdl", false, false}, {"source", "webrip", false, false}}};
+    Profile scored = hd;
+    scored.scores = {{"x265", 50}, {"Not YIFY", 10}, {"HDR", 100}};
+    scored.minScore = 10;
+    const QList<Format> formats{x265, noYify, hdrOrDv, web4k};
+    Verdict v = judge(scored, formats, ReleaseParser::parse("Film.2020.1080p.BluRay.x265-GRP"), "Film.2020.1080p.BluRay.x265-GRP", 5);
+    expect(v.score == 60 && v.formats == QStringList({"x265", "Not YIFY"}) && v.accepted, true, "scores add up");
+    v = judge(scored, formats, ReleaseParser::parse("Film.2020.1080p.BluRay.x264-YIFY"), "Film.2020.1080p.BluRay.x264-YIFY", 5);
+    expect(v.score == 0 && !v.accepted && v.why.startsWith("Custom formats score 0"), true, "a negated, required condition; and the minimum");
+    expect(formatMatches(web4k, ReleaseParser::parse("F 2020 2160p WEB-DL"), "F 2020 2160p WEB-DL"), true, "required and one optional");
+    expect(formatMatches(web4k, ReleaseParser::parse("F 2020 2160p BluRay"), "F 2020 2160p BluRay"), false, "required, but none of the optional");
+    expect(formatMatches(web4k, ReleaseParser::parse("F 2020 1080p WEB-DL"), "F 2020 1080p WEB-DL"), false, "optional, but not the required");
+    expect(formatMatches({"bad", {{"title", "(unclosed", false, false}}}, ReleaseParser::parse("x"), "(unclosed"), false, "a broken pattern matches nothing");
+
+    const Set back = read(write(Set{{scored}, formats}));
+    expect(back.profiles.size() == 1 && back.profiles[0].scores.value("HDR") == 100 && back.profiles[0].minScore == 10
+               && back.formats.size() == 4 && back.formats[3].specs[0].required, true, "written and read back");
+    const Set hand = read(R"({"profiles":[{"name":"Mine","allowed":["WEBDL-1080p","Nonsense","WEBDL-1080p"],"cutoff":"Remux-2160p",
+                              "minScore":999999999}],"formats":[{"name":"x","specs":[{"type":"evil","value":"y"}]}]})");
+    expect(hand.profiles.size() == 1 && hand.profiles[0].allowed == QStringList{"WEBDL-1080p"} && hand.profiles[0].cutoff == "WEBDL-1080p"
+               && hand.profiles[0].minScore == 100000 && hand.formats[0].specs.isEmpty(), true, "a hand-edited file, checked");
+    expect(read("not json").profiles.size() == 3 && read("{}").profiles.size() == 3, true, "a broken file: the defaults");
+
+    // Automation: is a release for something wanted, and which to grab
+    using VoaAuto::Item;
+    const Item duneItem{true, 438631, 2021, -1, -1, "Dune", "", 0};
+    expect(VoaAuto::isFor(ReleaseParser::parse("Dune.2021.1080p.BluRay.x264-GRP"), duneItem, true), true, "a movie with its year");
+    expect(VoaAuto::isFor(ReleaseParser::parse("Dune.1984.1080p.BluRay.x264-GRP"), duneItem, true), false, "another year");
+    expect(VoaAuto::isFor(ReleaseParser::parse("Dune BDRip XviD-GRP"), duneItem, true), false, "no year, from RSS: not trusted");
+    expect(VoaAuto::isFor(ReleaseParser::parse("Dune BDRip XviD-GRP"), duneItem, false), true, "no year, searched for: fine");
+    expect(VoaAuto::isFor(ReleaseParser::parse("Dune.S01E01.1080p.WEB"), duneItem, true), false, "a series isn't the movie");
+    const Item ep{false, 1399, 0, 1, 3, "Big Show", "", 0}, season{false, 1399, 0, 1, -1, "Big Show", "", 0};
+    expect(VoaAuto::isFor(ReleaseParser::parse("Big.Show.S01E03.720p.WEB-DL"), ep, true), true, "the episode");
+    expect(VoaAuto::isFor(ReleaseParser::parse("Big.Show.S01E02-E04.720p.WEB-DL"), ep, true), true, "a range holding it");
+    expect(VoaAuto::isFor(ReleaseParser::parse("Big.Show.S01.720p.WEB-DL"), ep, true), false, "a pack is for the season, not one episode");
+    expect(VoaAuto::isFor(ReleaseParser::parse("Big.Show.S01.720p.WEB-DL"), season, true), true, "the season's pack");
+    expect(VoaAuto::isFor(ReleaseParser::parse("Big.Show.S01E03.720p.WEB-DL"), season, true), false, "an episode isn't the pack");
+    expect(VoaAuto::isFor(ReleaseParser::parse("Other.Show.S01E03.720p.WEB-DL"), ep, true), false, "another series");
+    const auto cand = [&](int i, const QString &name, int seeds) {
+        return VoaAuto::Candidate{i, judge(hd, {}, ReleaseParser::parse(name), name, seeds), seeds, ReleaseParser::parse(name).proper};
+    };
+    const QList<VoaAuto::Candidate> cs{cand(0, "Dune 2021 720p WEB-DL", 500), cand(1, "Dune 2021 1080p WEB-DL", 20),
+                                       cand(2, "Dune 2021 1080p WEB-DL", 90), cand(3, "Dune 2021 2160p WEB-DL", 999)};
+    expect(VoaAuto::best(cs, hd, duneItem), 2, "the best quality the profile wants, then seeds");
+    Item haveIt = duneItem;
+    haveIt.haveQuality = "WEBDL-1080p";
+    expect(VoaAuto::best(cs, hd, haveIt), -1, "nothing better than what's there");
+    haveIt.haveQuality = "Bluray-1080p";
+    expect(VoaAuto::best({cand(0, "Dune 2021 1080p REMUX BluRay", 50)}, hd, haveIt), -1, "the cutoff is met");
+
+    // Anime and daily shows, placed by TMDB's episodes
+    expect(parse("[SubsPlease] Sousou no Frieren - 01 ~ 12 (1080p) [Batch]").absolute, L({1,2,3,4,5,6,7,8,9,10,11,12}), "an anime batch, 01 ~ 12");
+    expect(parse("[Group] Show - 05-08 [720p]").absolute, L({5, 6, 7, 8}), "an anime batch, 05-08");
+    const QList<VoaAuto::Episode> eps{{1, 1, QDate(2023, 9, 29)}, {1, 2, QDate(2023, 9, 29)}, {1, 3, QDate(2023, 10, 6)},
+                                      {2, 1, QDate(2026, 1, 16)}, {2, 2, QDate(2026, 1, 23)}, {0, 1, QDate(2024, 3, 1)}};
+    const VoaAuto::EpisodeMap counted = VoaAuto::episodeMap(eps, {});
+    ReleaseParser::Parsed a = parse("[SubsPlease] Sousou no Frieren - 04 (1080p) [ABCD1234].mkv");
+    VoaAuto::resolve(a, counted);
+    expect(a.seasons == L{2} && a.episodes == L{1}, true, "counted across seasons, specials left out: 4 is S02E01");
+    const VoaAuto::EpisodeMap grouped = VoaAuto::episodeMap(eps, {{1, 2}, {1, 1}, {1, 3}});
+    a = parse("[SubsPlease] Sousou no Frieren - 01 (1080p).mkv");
+    VoaAuto::resolve(a, grouped);
+    expect(a.seasons == L{1} && a.episodes == L{2}, true, "TMDB's Absolute group wins over counting");
+    a = parse("[SubsPlease] Sousou no Frieren - 02 ~ 04 (1080p) [Batch]");
+    VoaAuto::resolve(a, counted);
+    expect(a.seasons == L{1} && a.episodes == L({2, 3}), true, "a batch across two seasons: the first season's episodes");
+    a = parse("The.Daily.Show.2023.10.06.1080p.WEB.h264-EDITH");
+    VoaAuto::resolve(a, counted);
+    expect(a.seasons == L{1} && a.episodes == L{3}, true, "a daily show by its air date");
+    a = parse("Show.S03E02.1080p.WEB");
+    VoaAuto::resolve(a, counted);
+    expect(a.seasons == L{3} && a.episodes == L{2}, true, "SxxEyy is left as it is");
+    const Item frieren{false, 209867, 2023, 1, 2, "Frieren: Beyond Journey's End", "", 0, {"Sousou no Frieren"}};
+    a = parse("[SubsPlease] Sousou no Frieren - 02 (1080p).mkv");
+    VoaAuto::resolve(a, counted);
+    expect(VoaAuto::isFor(a, frieren, true), true, "matched by its romanized name, once placed");
+    a = parse("[ToonsHub] Frieren: Beyond Journey's End - 12 (Multi-Audio 1080p x264 AAC)");
+    QList<VoaAuto::Episode> season1;
+    for (int e = 1; e <= 12; ++e)
+        season1.append({1, e, QDate(2023, 9, 1).addDays(7 * e)});
+    VoaAuto::resolve(a, VoaAuto::episodeMap(season1, {}));
+    expectText(episodeMismatch(a, "Frieren: Beyond Journey's End", 1, 12), "", "a placed anime release matches its episode");
+    expectText(episodeMismatch(parse("[Judas] Sousou no Frieren (Frieren: Beyond Journey's End) - S01E12 [1080p]"), "Frieren: Beyond Journey's End", 1, 12),
+               "", "two titles in one name: either counts");
+    expect(ReleaseParser::sameName("Sousou no Frieren | Frieren: Beyond Journey's End", "Frieren: Beyond Journey's End")
+               && ReleaseParser::sameName("葬送的芙莉莲 / Sousou no Frieren", "Sousou no Frieren") && !ReleaseParser::sameName("Frieren Mini", "Frieren"),
+           true, "titles split at | and /, but not loosely");
 
     if (failures == 0)
         std::printf("voa: all passed\n");

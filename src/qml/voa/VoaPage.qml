@@ -15,6 +15,13 @@ Item {
     property var selected: null // the title chosen on the left
     property var details: null // its TMDB details (seasons, external IDs)
     property int season: 1
+    property string profile: "" // the chosen title's quality profile
+    property bool monitored: false // and whether VOA grabs and upgrades it by itself
+    property bool anime: false // a series numbered straight through (guessed from TMDB, or set)
+    Connections { // a series' TMDB data came in (its anime guess), or something was set
+        target: Indexers
+        function onMonitorChanged() { if (page.selected && page.selected.kind === "tv") page.anime = Indexers.isAnime(page.selected.id) }
+    }
     property var found: [] // TMDB's answers to the add field
     property var episodeNames: ({}) // the chosen season's, by number, for file names
     property var scanned: [] // a library folder scan, matched to TMDB: [{ entry, match, sure }]
@@ -61,6 +68,11 @@ Item {
     function select(t) {
         selected = t
         details = null
+        profile = Indexers.profileOf(t.kind, t.id)
+        monitored = Indexers.monitored(t.kind, t.id)
+        namesField.text = Indexers.otherNames(t.kind, t.id).split("\n").join(", ")
+        anime = t.kind === "tv" && Indexers.isAnime(t.id)
+        if (t.kind === "tv") Indexers.prepareSeries(t.id)
         TmdbClient.get((t.kind === "movie" ? "movie/" : "tv/") + t.id, { append_to_response: "external_ids,alternative_titles" }, 24, (data) => {
             if (page.selected?.id === t.id && page.selected?.kind === t.kind) { // a var holding a map is a copy: by ID
                 page.details = data
@@ -76,12 +88,15 @@ Item {
         return [details?.original_title, details?.original_name].concat((alt?.titles ?? alt?.results ?? []).map((a) => a.title))
                    .filter((t) => !!t)
     }
+    function allAliases() { // TMDB's, and the user's other names
+        return Indexers.otherNames(selected.kind, selected.id).split("\n").filter((n) => n !== "").concat(aliases()) // the user's first
+    }
     function searchMovie() {
         Indexers.searchMovie(Number(selected.id), details?.imdb_id ?? details?.external_ids?.imdb_id ?? "", nameOf(selected),
-                             Number(year(selected)) || 0, aliases())
+                             Number(year(selected)) || 0, allAliases())
     }
     function searchEpisode(episode) {
-        Indexers.searchEpisode(Number(selected.id), details?.external_ids?.tvdb_id ?? 0, nameOf(selected), season, episode, aliases())
+        Indexers.searchEpisode(Number(selected.id), details?.external_ids?.tvdb_id ?? 0, nameOf(selected), season, episode, allAliases())
     }
     Timer { // TMDB, once typing pauses
         id: findDelay
@@ -255,6 +270,63 @@ Item {
                     color: Theme.textPrimary
                     font.pixelSize: Theme.fontTitle
                     font.weight: Font.DemiBold
+                }
+                RowLayout { // monitored: grabbed and upgraded by itself
+                    Layout.fillWidth: true
+                    spacing: 12
+                    SettingSwitch {
+                        objectName: "voaMonitored"
+                        text: qsTr("Monitored")
+                        checked: page.monitored
+                        onToggled: { Indexers.setMonitored(page.selected.kind, page.selected.id, checked); page.monitored = checked }
+                    }
+                    SettingSwitch {
+                        visible: page.kind === "tv"
+                        objectName: "voaAnime"
+                        text: qsTr("Anime")
+                        checked: page.anime
+                        ToolTip.visible: hovered
+                        ToolTip.text: qsTr("Numbered straight through (episode 12, not S01E12): searched that way too")
+                        onToggled: { Indexers.setAnime(page.selected.id, checked); page.anime = checked }
+                    }
+                    FlatButton {
+                        objectName: "voaSearchMissing"
+                        text: qsTr("Search now")
+                        enabled: Indexers.configured
+                        onClicked: Indexers.searchMissing(page.selected.kind, page.selected.id)
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: Indexers.automation
+                        color: Theme.textTertiary
+                        font.pixelSize: Theme.fontSmall
+                        elide: Text.ElideRight
+                        textFormat: Text.PlainText
+                    }
+                }
+                UnderlineField { // names releases use that TMDB doesn't know
+                    id: namesField
+                    objectName: "voaOtherNames"
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("Other names releases use, comma-separated (e.g. a fansub group's romanized title)")
+                    onEditingFinished: Indexers.setOtherNames(page.selected.kind, page.selected.id, text.split(",").map((n) => n.trim()).join("\n"))
+                }
+                Flow { // its quality profile (Settings → VOA has them)
+                    Layout.fillWidth: true
+                    spacing: 6
+                    Label { text: qsTr("Profile"); color: Theme.textTertiary; height: 32; verticalAlignment: Text.AlignVCenter; rightPadding: 6 }
+                    Repeater {
+                        model: Indexers.profiles
+                        delegate: FlatButton {
+                            required property var modelData
+                            objectName: "voaProfile:" + modelData.name
+                            text: modelData.name
+                            accent: page.profile === modelData.name
+                            leftPadding: 12
+                            rightPadding: 12
+                            onClicked: { Indexers.setProfile(page.selected.kind, page.selected.id, modelData.name); page.profile = modelData.name }
+                        }
+                    }
                 }
                 FlatButton {
                     visible: page.kind === "movie"

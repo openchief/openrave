@@ -2,6 +2,7 @@
 
 #include "MediaLinksData.h"
 #include "ReleaseParser.h"
+#include "VoaAuto.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -102,7 +103,7 @@ struct Placed
     int season = -1;
     QList<int> episodes;
 };
-inline QList<Placed> episodeVideos(const QList<File> &files, int wantedSeason, int wantedEpisode)
+inline QList<Placed> episodeVideos(const QList<File> &files, int wantedSeason, int wantedEpisode, const VoaAuto::EpisodeMap &map = {})
 {
     QList<Placed> out;
     QList<const File *> videos;
@@ -110,7 +111,8 @@ inline QList<Placed> episodeVideos(const QList<File> &files, int wantedSeason, i
         if (MediaLinksData::isVideo(f.path) && !isSample(f))
             videos.append(&f);
     for (const File *f : std::as_const(videos)) {
-        const ReleaseParser::Parsed p = ReleaseParser::parse(QFileInfo(f->path).fileName());
+        ReleaseParser::Parsed p = ReleaseParser::parse(QFileInfo(f->path).fileName());
+        VoaAuto::resolve(p, map); // "[Group] Show - 12.mkv", "Show.2026.12.26.mkv"
         if (!p.seasons.isEmpty() && !p.episodes.isEmpty())
             out.append({f->path, p.seasons.first(), p.episodes});
         else if (videos.size() == 1 && wantedEpisode >= 0)

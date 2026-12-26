@@ -158,7 +158,27 @@ film-strip button behind the header's **<** arrow). It's being built in stages (
 - **An existing library.** **Find movies in my folder** (or series) reads the folder, matches each entry to TMDB by
   name and year, and lists them: sure matches can be added together, the rest one by one after a look. Added ones
   join VOA's list and are linked where they are; nothing moves.
-- Not yet: monitoring and automatic grabs, quality profiles, Usenet downloads, and anime numbered straight through
+- **Quality profiles and custom formats**, as in Radarr: a profile is the qualities wanted (worst to best), the one
+  that's good enough (the cutoff), whether to upgrade, and how custom formats score with a minimum score; a custom
+  format is a named set of conditions on a release (its name or group matching a pattern, its resolution, source,
+  codec or HDR; each can be required or turned around). Any, HD and Ultra-HD come built in. Edit them in
+  **Settings → VOA** or in `~/.openrave/voa-profiles.json`. Each title has its profile, picked on its VOA page;
+  search results show each release's score and, when turned down, why.
+- **Monitored titles** (on when added; a switch on their page) are looked after by VOA itself: a title is searched as
+  soon as it's added (a series season by season), and every 15 minutes the indexers' newest releases are read for
+  anything a monitored title still wants: a movie without a good enough file, each aired episode of a series without
+  one, or a whole season's pack when none of it is there. The best release its profile takes is grabbed, and upgrades
+  follow until the cutoff; an upgrade's import replaces the file VOA put there before (never one you put there).
+  **Search now** looks again at once. A download with nobody to download from for 30 minutes is dropped, its release
+  never grabbed again, and the next best taken. All of this runs while OpenRave is open.
+- **Anime and daily shows.** Releases numbered straight through (`[Group] Show - 12`, batches `01 ~ 12`) are placed
+  by TMDB's "Absolute" episode group or, without one, by counting aired episodes; releases named by air date
+  (`Show.2026.12.26`) by TMDB's air dates. A series is taken for anime when TMDB has it as Animation from Japan; the
+  **Anime** switch on its page changes that. Anime is also searched as its indexers name it ("Title 12"). **Other
+  names** on a title's page are names releases use that TMDB doesn't know (a fansub group's romanization, say
+  "Sousou no Frieren"): they count like its title in searches, RSS and imports. A name carrying two titles
+  ("Romaji (English)", "A | B") matches either.
+- Not yet: Usenet downloads
   (those results are shown as not matching, with why). With qBittorrent on another computer, imports need its
   download folder to be reachable here under the same path.
 - What you search for and download is up to you and the law where you live. Prowlarr's links carry its API key, so

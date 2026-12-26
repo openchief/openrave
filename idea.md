@@ -644,7 +644,7 @@ Built in stages, each checked before the next:
    absolute numbers, air dates). Manual search on a movie or episode, ranked, then grab.
 3. ✅ **Import:** rename into Movies/ and Series/ folders (hardlink, else copy, so seeding goes on), link to the title
    (MediaLinks), split season packs; scan and match an existing library.
-4. **Automation:** monitored titles, RSS checks, quality profiles and custom formats, upgrades to a cutoff, new seasons.
+4. ✅ **Automation:** monitored titles, RSS checks, quality profiles and custom formats, upgrades to a cutoff, new seasons.
    Runs while the app is open (tray), not as a service. Anime numbering from TMDB's episode groups.
 5. **Usenet:** releases go to the user's SABnzbd or NZBGet.
 

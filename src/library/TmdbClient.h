@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QHash>
+#include <functional>
 #include <QJSValue>
 #include <QUrl>
 #include <QNetworkAccessManager>
@@ -24,6 +25,9 @@ public:
     // get("movie/603", {append_to_response: "credits"}, 168, (data, error) => ...): data is the parsed JSON, or null
     // with a short error. maxAgeHours: how long a cached copy counts as fresh.
     Q_INVOKABLE void get(const QString &path, const QVariantMap &query, int maxAgeHours, const QJSValue &callback);
+    // The same for C++ (VOA's automation): done(data, error) on this thread, data invalid on error.
+    using Done = std::function<void(const QVariant &data, const QString &error)>;
+    void get(const QString &path, const QVariantMap &query, int maxAgeHours, Done done);
 
 signals:
     void tokenChanged();
@@ -38,6 +42,6 @@ private:
     struct Kept { QVariant data; qint64 at; }; // at: when TMDB gave it (ms since the epoch)
     static constexpr int MemoryEntries = 200; // recent answers; the oldest goes when full
     QHash<QString, Kept> m_memory; // cache file -> answer
-    QHash<QString, QList<QJSValue>> m_waiting; // cache file -> callbacks of a request under way
+    QHash<QString, QList<Done>> m_waiting; // cache file -> callbacks of a request under way
     QHash<QString, QUrl> m_urls; // cache file -> its URL (without the key), while under way
 };

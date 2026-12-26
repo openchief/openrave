@@ -18,7 +18,9 @@ ColumnLayout {
     function facts(r) {
         return [r.quality, size(r.size), r.protocol === "usenet" ? "NZB" : qsTr("%1 seeds, %2 peers").arg(Math.max(0, r.seeders)).arg(Math.max(0, r.peers)),
                 r.indexer, r.age >= 0 ? (r.age === 0 ? qsTr("today") : qsTr("%1 d").arg(r.age)) : "", r.group,
-                r.proper > 0 ? "PROPER" : "", r.codec].filter((s) => s !== "").join("  ·  ")
+                r.proper > 0 ? "PROPER" : "", r.codec,
+                r.formats.length > 0 || r.score !== 0 ? qsTr("score %1").arg(r.score) + (r.formats.length > 0 ? " (" + r.formats.join(", ") + ")" : "") : ""]
+               .filter((s) => s !== "").join("  ·  ")
     }
 
     Connections {

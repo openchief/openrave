@@ -76,6 +76,18 @@ inline QString normalize(const QString &title)
     return kept.join(QString());
 }
 
+// Is a release's title this name? Also when it carries two ("Romaji (English)", "A | B", "A / B"), as Sonarr reads them.
+inline bool sameName(const QString &release, const QString &wanted)
+{
+    const QString want = normalize(wanted);
+    if (want.isEmpty())
+        return false;
+    static const QRegularExpression split(QStringLiteral("\\s+[|/]\\s+|\\s*\\(|\\)"));
+    QStringList names{release};
+    names += release.split(split, Qt::SkipEmptyParts);
+    return std::any_of(names.cbegin(), names.cend(), [&](const QString &n) { return normalize(n) == want; });
+}
+
 inline void parseQuality(const QString &name, Parsed &p)
 {
     using detail::re;
@@ -191,11 +203,11 @@ inline Parsed parse(const QString &name)
     };
 
     // Anime: [Group] Title - 12 (Sonarr's "[SubGroup] Title - Absolute"), checked first: it needs the group.
-    static const QRegularExpression animeDash = re("^\\[[^\\]]+\\][-_. ]?(?<title>.+?)[. ]-[. ](?:EP)?(?<abs>\\d{2,4})(?:\\.\\d{1,2})?(?:v\\d)?(?!\\d|-)");
+    static const QRegularExpression animeDash = re("^\\[[^\\]]+\\][-_. ]?(?<title>.+?)[. ]-[. ](?:EP)?(?<abs>\\d{2,4})(?:\\.\\d{1,2})?(?:v\\d)?(?:\\s*[~-]\\s*(?<last>\\d{2,4})(?:v\\d)?)?(?!\\d)");
     static const QRegularExpression hasSxE = re("\\bS\\d{1,2}E\\d");
     if (const auto m = animeDash.match(s); m.hasMatch() && !hasSxE.match(s).hasMatch()) {
         finishTitle(m.captured("title"));
-        p.absolute = {m.captured("abs").toInt()};
+        p.absolute = detail::range(m.captured("abs").toInt(), m.captured("last").isEmpty() ? m.captured("abs").toInt() : m.captured("last").toInt());
         return p;
     }
     // SxxEyy, 1x02, S01E01E02, S01E01-E03, S01E99-100 (Sonarr's standard format).
@@ -320,7 +332,7 @@ inline QString movieMismatch(const Parsed &p, const QString &title, int year)
 {
     if (!p.seasons.isEmpty() || !p.absolute.isEmpty() || p.airDate.isValid())
         return QStringLiteral("A series' release");
-    if (normalize(p.title) != normalize(title))
+    if (!sameName(p.title, title))
         return QStringLiteral("Another title: %1").arg(p.title);
     if (year > 0 && p.year > 0 && qAbs(p.year - year) > 1)
         return QStringLiteral("Another year: %1").arg(p.year);
@@ -332,12 +344,12 @@ inline QString episodeMismatch(const Parsed &p, const QString &title, int season
 {
     static const QRegularExpression year(QStringLiteral("\\s*\\((?:19|20)\\d{2}\\)$")); // "Doctor Who (2005)"
     const QString wanted = QString(title).remove(year);
-    if (normalize(p.title) != normalize(wanted) && normalize(p.title) != normalize(title))
+    if (!sameName(p.title, wanted) && !sameName(p.title, title))
         return QStringLiteral("Another title: %1").arg(p.title);
-    if (!p.absolute.isEmpty())
-        return QStringLiteral("Numbered straight through (episode %1): can't tell the season yet").arg(p.absolute.first());
-    if (p.airDate.isValid())
-        return QStringLiteral("A daily episode (%1): can't match it to an episode yet").arg(p.airDate.toString(Qt::ISODate));
+    if (p.seasons.isEmpty() && !p.absolute.isEmpty()) // placed already when TMDB's episodes are known (VoaAuto::resolve)
+        return QStringLiteral("Numbered straight through (episode %1): can't tell the season").arg(p.absolute.first());
+    if (p.seasons.isEmpty() && p.airDate.isValid())
+        return QStringLiteral("A daily episode (%1): no episode aired that day").arg(p.airDate.toString(Qt::ISODate));
     if (p.seasons.isEmpty())
         return QStringLiteral("No season or episode in the name");
     if (!p.seasons.contains(season))

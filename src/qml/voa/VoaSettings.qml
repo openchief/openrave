@@ -80,6 +80,8 @@ ColumnLayout {
         onAccepted: Indexers.setFolder(kind, selectedFolder)
     }
 
+    VoaProfilesEditor { Layout.fillWidth: true }
+
     Label { text: qsTr("Indexers"); color: Theme.textSecondary; Layout.topMargin: 16; visible: Indexers.list.length > 0 }
     Repeater {
         model: Indexers.list

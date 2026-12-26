@@ -28,10 +28,15 @@ TmdbClient::~TmdbClient()
 
 void TmdbClient::get(const QString &path, const QVariantMap &query, int maxAgeHours, const QJSValue &callback)
 {
+    get(path, query, maxAgeHours, Done([this, callback](const QVariant &data, const QString &error) { answer(callback, data, error); }));
+}
+
+void TmdbClient::get(const QString &path, const QVariantMap &query, int maxAgeHours, Done callback)
+{
     // Paths are built by our QML from TMDB ids; anything else isn't a TMDB call.
     static const QRegularExpression valid(QStringLiteral("^[a-z_]+(/[a-z0-9_]+)*$"));
     if (!BuildFeatures::Library || !valid.match(path).hasMatch()) { // built without the library: never contact TMDB
-        QTimer::singleShot(0, this, [this, callback] { answer(callback, QVariant(), QStringLiteral("bad request")); });
+        QTimer::singleShot(0, this, [callback] { callback(QVariant(), QStringLiteral("bad request")); });
         return;
     }
 
@@ -50,7 +55,7 @@ void TmdbClient::get(const QString &path, const QVariantMap &query, int maxAgeHo
 
     // Asked for again while fresh (a page rebuilt, the same genre list on every page): straight from memory.
     if (const auto hit = m_memory.constFind(file); hit != m_memory.cend() && QDateTime::currentMSecsSinceEpoch() - hit->at < maxAgeMs) {
-        QTimer::singleShot(0, this, [this, callback, data = hit->data] { answer(callback, data, {}); });
+        QTimer::singleShot(0, this, [callback, data = hit->data] { callback(data, {}); });
         return;
     }
     // Already being fetched: this one waits for the same answer.
@@ -129,8 +134,8 @@ void TmdbClient::deliver(const QString &file, const QVariant &data, const QStrin
             m_memory.erase(std::min_element(m_memory.begin(), m_memory.end(), [](const Kept &a, const Kept &b) { return a.at < b.at; }));
         m_memory.insert(file, {data, at});
     }
-    for (const QJSValue &callback : m_waiting.take(file))
-        answer(callback, data, error);
+    for (const Done &callback : m_waiting.take(file))
+        callback(data, error);
 }
 
 void TmdbClient::answer(QJSValue callback, const QVariant &data, const QString &error)
