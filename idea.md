@@ -13,7 +13,7 @@
 | 3 | **Heavy lifting done right** | qBittorrent (libtorrent) for torrents, mpv for playback |
 | 4 | **Works the same on every platform** | Same C++ app, same Bare P2P core, same player engine everywhere |
 
-**Non-goals (for now):** built-in torrent search, cloud accounts, central servers, streaming DRM services (Netflix etc.).
+**Non-goals (for now):** bundled or suggested indexers (VOA searches only the user's own, §7e), cloud accounts, central servers, streaming DRM services (Netflix etc.).
 
 ---
 
@@ -639,7 +639,7 @@ One part doing what Radarr (movies) and Sonarr (series) do, inside the library, 
 Built in stages, each checked before the next:
 
 1. ✅ **Download client** (`downloads`, §7): built in (libtorrent) or the user's qBittorrent.
-2. **Indexers and search:** the user's own Prowlarr, as Torznab feeds (Jackett speaks the same, later), and Newznab
+2. ✅ **Indexers and search:** the user's own Prowlarr, as Torznab feeds (Jackett speaks the same, later), and Newznab
    for Usenet. A parser reads release names (title, year, season and episode, quality, source, codec, group, anime
    absolute numbers, air dates). Manual search on a movie or episode, ranked, then grab.
 3. **Import:** rename into Movies/ and Series/ folders (hardlink, else copy, so seeding goes on), link to the title
@@ -647,6 +647,13 @@ Built in stages, each checked before the next:
 4. **Automation:** monitored titles, RSS checks, quality profiles and custom formats, upgrades to a cutoff, new seasons.
    Runs while the app is open (tray), not as a service. Anime numbering from TMDB's episode groups.
 5. **Usenet:** releases go to the user's SABnzbd or NZBGet.
+
+Built so far for stage 2 (`src/voa/`): `Indexers` reads Prowlarr's `/api/v1/indexer` and each indexer's Torznab caps,
+searches each with the best params its caps allow (tmdbid/imdbid/tvdbid, else `q` with title and year or SxxEyy),
+parses and matches results (`ReleaseParser`, aliases from TMDB's alternative titles), ranks them (match, seeded,
+quality, PROPER, seeders) and grabs: a magnet (Torznab attr, guid, or built from the info hash) or the .torrent from
+Prowlarr's download link, which is rebuilt on the configured Prowlarr and read with redirects off (Prowlarr answers
+magnets with a 301). Prowlarr's links carry its API key: never logged, shown or sent anywhere.
 
 OpenRave ships no indexers and suggests none: like Radarr and Sonarr, it searches only what the user connects, and
 what they download is on them. Rooms aren't part of it in v1 (they already match linked files by hash).
@@ -832,4 +839,4 @@ openrave/
 
 ## 14. Legal Note
 
-The app is a sync and P2P tool. It should be positioned and designed for content users have the rights to share (personal files, public-domain and Creative Commons films). No integrated torrent search or links to infringing sources. Live TV (§7c) only plays links from iptv-org's public list of free channels and hosts or relays none of them. The media library (§7b) only fetches metadata (titles, posters, descriptions) and maps files the user already has.
+The app is a sync and P2P tool. It should be positioned and designed for content users have the rights to share (personal files, public-domain and Creative Commons films). No bundled indexers or links to infringing sources: VOA (§7e), like Radarr and Sonarr, searches only the indexers the user connects through their own Prowlarr, and what they download is on them. Live TV (§7c) only plays links from iptv-org's public list of free channels and hosts or relays none of them. The media library (§7b) only fetches metadata (titles, posters, descriptions) and maps files the user already has.

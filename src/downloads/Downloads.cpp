@@ -94,6 +94,8 @@ QString Downloads::add(const QString &text)
     return m_backend->addTorrentFile(file.readAll());
 }
 
+QString Downloads::addTorrentData(const QByteArray &torrent) { return m_backend->addTorrentFile(torrent); }
+
 void Downloads::pause(const QString &id) { if (DownloadsData::isTorrentId(id)) m_backend->pause(id); }
 void Downloads::resume(const QString &id) { if (DownloadsData::isTorrentId(id)) m_backend->resume(id); }
 void Downloads::remove(const QString &id, bool deleteFiles) { if (DownloadsData::isTorrentId(id)) m_backend->remove(id, deleteFiles); }

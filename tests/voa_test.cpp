@@ -1,0 +1,182 @@
+// Checks VOA's pure parts: reading release names (ReleaseParser.h) and Torznab answers (TorznabData.h). Run with ctest.
+#include "ReleaseParser.h"
+#include "TorznabData.h"
+
+#include <cstdio>
+
+static int failures = 0;
+
+template <typename T>
+static void expect(const T &got, const T &want, const char *what)
+{
+    if (got == want)
+        return;
+    ++failures;
+    std::printf("FAIL %s\n", what);
+}
+static void expectText(const QString &got, const QString &want, const char *what)
+{
+    if (got == want)
+        return;
+    ++failures;
+    std::printf("FAIL %s: got \"%s\", want \"%s\"\n", what, qPrintable(got), qPrintable(want));
+}
+
+int main()
+{
+    // A pattern Qt can't compile only prints a warning and never matches: make any warning a failure.
+    qInstallMessageHandler([](QtMsgType type, const QMessageLogContext &, const QString &message) {
+        if (type != QtDebugMsg && type != QtInfoMsg) {
+            ++failures;
+            std::printf("FAIL Qt says: %s\n", qPrintable(message));
+        }
+    });
+    using namespace ReleaseParser;
+    using L = QList<int>;
+
+    // Movies
+    Parsed p = parse("Dune (2021) [1080p] [WEBRip]");
+    expectText(p.title, "Dune", "movie title");
+    expect(p.year, 2021, "movie year");
+    expectText(qualityName(p), "WEBRip-1080p", "WEBRip quality");
+    p = parse("Dune.2021.2160p.UHD.BluRay.REMUX.HDR.HEVC.Atmos-FGT");
+    expectText(qualityName(p), "Remux-2160p", "remux quality");
+    expectText(p.hdr, "HDR", "HDR");
+    expectText(p.codec, "x265", "HEVC is x265");
+    expectText(p.group, "FGT", "group");
+    p = parse("2001.A.Space.Odyssey.1968.1080p.BluRay.x264-AMIABLE");
+    expectText(p.title, "2001 A Space Odyssey", "year in a title");
+    expect(p.year, 1968, "the second year is the year");
+    expectText(qualityName(p), "Bluray-1080p", "Bluray quality");
+    p = parse("Blade Runner 2049 (2017) 1080p WEB-DL DDP5.1 H.264-NTb");
+    expectText(p.title, "Blade Runner 2049", "a year-like number in a title");
+    expect(p.year, 2017, "its year");
+    expectText(qualityName(p), "WEBDL-1080p", "WEB-DL quality");
+    expectText(p.group, "NTb", "group after H.264");
+    p = parse("The.Matrix.1999.PROPER.720p.HDTV.x264-GRP");
+    expect(p.proper, 1, "PROPER");
+    expectText(qualityName(p), "HDTV-720p", "HDTV quality");
+    expect(parse("Some.Film.2020.CAM.x264").source, QStringLiteral("cam"), "CAM");
+    expect(qualityRank(parse("Film 2020 2160p WEB-DL")) > qualityRank(parse("Film 2020 1080p BluRay")), true, "resolution ranks first");
+    expect(qualityRank(parse("Film 2020 1080p BluRay")) > qualityRank(parse("Film 2020 1080p WEBRip")), true, "then source");
+    expect(qualityRank(parse("Film 2020 720p HDTV")) > qualityRank(parse("Film 2020 HDCAM")), true, "cam ranks lowest");
+    expectText(movieMismatch(parse("Dune (2021) 1080p"), "Dune", 2021), "", "matching movie");
+    expect(movieMismatch(parse("Dune Part Two 2024 1080p"), "Dune", 2021).isEmpty(), false, "another movie");
+    expect(movieMismatch(parse("Dune 1984 1080p"), "Dune", 2021).startsWith("Another year"), true, "another year");
+    expect(movieMismatch(parse("Dune S01E01 1080p"), "Dune", 2021).isEmpty(), false, "a series isn't the movie");
+
+    // Series
+    p = parse("The.Expanse.S01E01.720p.HDTV.x264-KILLERS");
+    expectText(p.title, "The Expanse", "series title");
+    expect(p.seasons, L{1}, "season");
+    expect(p.episodes, L{1}, "episode");
+    expectText(p.group, "KILLERS", "series group");
+    expect(parse("The Expanse S01E01E02 1080p").episodes, L({1, 2}), "multi-episode");
+    expect(parse("Show.Name.S02E05-E07.WEB-DL").episodes, L({5, 6, 7}), "episode range");
+    p = parse("Show Name 1x02 HDTV");
+    expect(p.seasons, L{1}, "1x02 season");
+    expect(p.episodes, L{2}, "1x02 episode");
+    p = parse("The Expanse S01 1080p BluRay x265-RARBG");
+    expect(p.fullSeason, true, "season pack");
+    expect(p.seasons, L{1}, "its season");
+    p = parse("The Expanse Season 2 Complete 720p WEB-DL");
+    expect(p.fullSeason && p.seasons == L{2}, true, "Season 2 pack");
+    p = parse("The Expanse S01-S04 1080p");
+    expect(p.seasons, L({1, 2, 3, 4}), "multi-season pack");
+    p = parse("The.Daily.Show.2026.12.26.1080p.WEB.h264-EDITH");
+    expect(p.airDate, QDate(2026, 12, 26), "daily episode");
+    expectText(p.title, "The Daily Show", "daily title");
+    p = parse("[SubsPlease] Sousou no Frieren - 12 (1080p) [ABCD1234].mkv");
+    expect(p.absolute, L{12}, "anime absolute number");
+    expectText(p.title, "Sousou no Frieren", "anime title");
+    expectText(p.group, "SubsPlease", "anime group");
+    expect(parse("[Group] Show - 05v2 [720p]").proper, 1, "anime v2");
+    p = parse("Doctor Who (2005) S01E01 720p");
+    expectText(p.title, "Doctor Who", "series year left out of the title");
+    expectText(episodeMismatch(p, "Doctor Who", 1, 1), "", "series with a year matches");
+    p = parse("1883.S01E01.1080p.WEB.H264-GGEZ");
+    expectText(p.title, "1883", "a number as a series' title");
+    expect(p.episodes, L{1}, "and its episode");
+    expectText(episodeMismatch(parse("The Expanse S01E03 720p"), "The Expanse", 1, 3), "", "matching episode");
+    expectText(episodeMismatch(parse("The Expanse S01 1080p"), "The Expanse", 1, 3), "", "a pack has the episode");
+    expectText(episodeMismatch(parse("The Expanse S01 1080p"), "The Expanse", 1, -1), "", "a season search wants the pack");
+    expect(episodeMismatch(parse("The Expanse S01E03 720p"), "The Expanse", 1, -1).isEmpty(), false, "not one episode");
+    expect(episodeMismatch(parse("The Expanse S02E03 720p"), "The Expanse", 1, 3).isEmpty(), false, "another season");
+    expect(episodeMismatch(parse("The Expanse S01E04 720p"), "The Expanse", 1, 3).isEmpty(), false, "another episode");
+
+    // Real names that once fooled it
+    p = parse("The Expanse Complete Series (S01 S06) 2160p HDR 5.1 x265 10bit Phun Psyz");
+    expectText(p.title, "The Expanse", "Complete Series and a season range in brackets");
+    expect(p.seasons, L({1, 2, 3, 4, 5, 6}), "its seasons");
+    p = parse("The EXPANSE - Complete S01 S01 (2015) - 1080p BluRay x264");
+    expectText(normalize(p.title), normalize("The Expanse"), "a trailing - Complete");
+    expect(p.seasons, L{1}, "S01 S01 is season 1");
+    p = parse("The Expanse (S01)(2015)(Hevc)(1080p)(WebDL)(14 lang AAC 2 0)(Complete) PHDTeam");
+    expectText(p.title, "The Expanse", "a season in brackets");
+    expect(p.fullSeason && p.seasons == L{1}, true, "is the season's pack");
+    p = parse("[ www.example.com ] The Expanse S01E01 FRENCH HDTV");
+    expectText(p.title, "The Expanse", "a site's name in front");
+    expect(parse("www.example.org - The Expanse S02E01 720p").title, QStringLiteral("The Expanse"), "a site with a dash");
+    p = parse("The Expanse S01E09E10 BDRip 1080p Ita Eng x265-NAHOM");
+    expect(p.episodes, L({9, 10}), "two episodes, after other numbers");
+
+    expectText(normalize("The Lord of the Rings: The Return of the King"), normalize("The Lord Of The Rings The Return Of The King"),
+               "normalized titles");
+    expectText(normalize("Amélie"), normalize("Amelie"), "accents");
+    expectText(normalize("Marvel's Agents of S.H.I.E.L.D."), normalize("Marvels Agents of SHIELD"), "punctuation");
+    expect(normalize("Dune") == normalize("Dune Part Two"), false, "different titles");
+
+    // Torznab
+    using namespace TorznabData;
+    const Caps caps = parseCaps(R"(<?xml version="1.0"?><caps><server title="Prowlarr"/><searching>
+        <search available="yes" supportedParams="q"/><tv-search available="yes" supportedParams="q,season,ep"/>
+        <movie-search available="yes" supportedParams="q,imdbid,tmdbid"/><music-search available="no" supportedParams="q"/>
+        </searching><categories><category id="2000" name="Movies"/></categories></caps>)");
+    expect(caps.tv, QStringList({"q", "season", "ep"}), "caps tv params");
+    expect(caps.movie.contains("tmdbid"), true, "caps movie params");
+    expectText(parseCaps(R"(<error code="100" description="Invalid API Key"/>)").error, "Invalid API Key", "caps error");
+
+    const Results results = parseResults(R"(<?xml version="1.0" encoding="UTF-8"?>
+<rss version="1.0" xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel><title>Prowlarr</title>
+<item><title>Dune (2021) [1080p] [WEBRip]</title>
+<guid>magnet:?xt=urn:btih:ED0DA850C273E3E15A819BDCBBF418BC85107EC8&amp;dn=Dune</guid>
+<pubDate>Sun, 17 Oct 2021 15:00:53 +0000</pubDate><size>2947989023</size>
+<link>http://localhost:9696/3/download?apikey=KEY&amp;link=abc&amp;file=Dune</link><category>2040</category>
+<enclosure url="http://localhost:9696/3/download?apikey=KEY&amp;link=abc" length="2947989023" type="application/x-bittorrent"/>
+<torznab:attr name="seeders" value="2671"/><torznab:attr name="peers" value="3773"/>
+<torznab:attr name="infohash" value="ED0DA850C273E3E15A819BDCBBF418BC85107EC8"/></item>
+<item><title>Dune 2021 NZB</title><size>123</size><link>http://localhost:9696/16/download?apikey=KEY&amp;link=x</link>
+<enclosure url="http://localhost:9696/16/download?apikey=KEY&amp;link=x" length="123" type="application/x-nzb"/></item>
+<item><title>Hashless</title><link>http://localhost:9696/3/download?apikey=KEY&amp;link=y</link></item>
+</channel></rss>)");
+    expect(results.items.size(), qsizetype(3), "three items");
+    const Release &dune = results.items.value(0);
+    expect(dune.seeders, 2671, "seeders");
+    expect(dune.peers, 3773, "peers");
+    expect(dune.size, qint64(2947989023), "size");
+    expectText(dune.infoHash, "ed0da850c273e3e15a819bdcbbf418bc85107ec8", "infohash, lower case");
+    expect(dune.published.isValid(), true, "pubDate");
+    expect(magnetFor(dune).startsWith("magnet:?xt=urn:btih:ED0DA"), true, "the guid's magnet");
+    expect(results.items.value(1).nzb, true, "an NZB");
+    expect(results.items.value(1).seeders, -1, "no seeders for Usenet");
+    expect(magnetFor(results.items.value(2)).isEmpty(), true, "no magnet without a hash");
+    expectText(parseResults(R"(<error code="429" description="Indexer is disabled"/>)").error, "Indexer is disabled", "results error");
+    expect(parseResults("not xml at all").items.isEmpty(), true, "junk answer");
+
+    Release byHash;
+    byHash.title = "Some Film 2020";
+    byHash.infoHash = infoHash("MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43U");
+    expectText(byHash.infoHash, "6162636465666768696a6b6c6d6e6f7071727374", "base32 info hash");
+    expect(DownloadsData::isMagnet(magnetFor(byHash)), true, "a magnet made from the hash");
+    expectText(infoHash("not a hash"), "", "bad hash");
+
+    const QUrl base("http://thinkcentre-2:30696/");
+    expectText(downloadUrl(base, "http://localhost:9696/3/download?apikey=KEY&link=abc&file=Dune").toString(),
+               "http://thinkcentre-2:30696/3/download?apikey=KEY&link=abc&file=Dune", "download link on our Prowlarr");
+    expect(downloadUrl(base, "http://evil.example/3/steal?x=1").isValid(), false, "only Prowlarr's download path");
+    expect(downloadUrl(base, "file:///etc/passwd").isValid(), false, "no file links");
+
+    if (failures == 0)
+        std::printf("voa: all passed\n");
+    return failures == 0 ? 0 : 1;
+}

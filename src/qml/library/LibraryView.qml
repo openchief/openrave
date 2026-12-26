@@ -138,6 +138,8 @@ Item {
             text: qsTr("Your watchlist and what people in your room ask to watch show up here.") } },
     }, Features.downloads ? { downloads: { component: Qt.createComponent("../downloads/DownloadsPage.qml"),
                                            props: { sidePadding: sidePadding, topInset: topInset } } } : {},
+       Features.voa ? { voa: { component: Qt.createComponent("../voa/VoaPage.qml"),
+                               props: { sidePadding: sidePadding, topInset: topInset } } } : {},
        Features.available ? { available: { component: Qt.createComponent("AvailablePage.qml"), props: { sidePadding: sidePadding } } } : {},
        movies ? movies.sections : {})
 

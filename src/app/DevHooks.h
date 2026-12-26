@@ -56,6 +56,9 @@
 #ifdef OPENRAVE_DOWNLOADS
 #include "Downloads.h"
 #endif
+#ifdef OPENRAVE_VOA
+#include "Indexers.h"
+#endif
 #ifdef OPENRAVE_ROOMS
 #include "P2PBridge.h"
 #endif
@@ -137,13 +140,14 @@ inline void act(QObject *root, const QString &what, const Reply &reply)
         {QStringLiteral("showall"), BuildFeatures::Iptv}, {QStringLiteral("room"), BuildFeatures::Rooms},
         {QStringLiteral("peers"), BuildFeatures::Rooms}, {QStringLiteral("link"), BuildFeatures::Movies && BuildFeatures::Available},
         {QStringLiteral("links"), BuildFeatures::Available}, {QStringLiteral("cast"), BuildFeatures::Cast},
-        {QStringLiteral("torrent"), BuildFeatures::Downloads}, {QStringLiteral("torrents"), BuildFeatures::Downloads}};
+        {QStringLiteral("torrent"), BuildFeatures::Downloads}, {QStringLiteral("torrents"), BuildFeatures::Downloads},
+        {QStringLiteral("voa"), BuildFeatures::Voa}, {QStringLiteral("releases"), BuildFeatures::Voa}, {QStringLiteral("indexers"), BuildFeatures::Voa}};
     if (!inBuild.value(name, true))
         return reply(false, QStringLiteral("%1: not in this build").arg(name));
 
     // Settings are the user's: while they're open, nothing that types, clicks or changes things (switches included).
     static const QStringList readOnly{QStringLiteral("state"), QStringLiteral("tracks"), QStringLiteral("favorites"), QStringLiteral("links"),
-                                      QStringLiteral("channels"), QStringLiteral("peers"), QStringLiteral("shot"), QStringLiteral("live"), QStringLiteral("torrents"),
+                                      QStringLiteral("channels"), QStringLiteral("peers"), QStringLiteral("shot"), QStringLiteral("live"), QStringLiteral("torrents"), QStringLiteral("releases"), QStringLiteral("indexers"),
                                       QStringLiteral("quit")};
     if (root->property("showSettings").toBool() && !readOnly.contains(name))
         return reply(false, QStringLiteral("%1: Settings are open, and they're only for the user; close them first").arg(name));
@@ -439,6 +443,36 @@ inline void act(QObject *root, const QString &what, const Reply &reply)
         }
         const QString error = links->link(kind, id, QUrl::fromLocalFile(arg), info);
         reply(error.isEmpty(), error.isEmpty() ? QStringLiteral("link %1/%2").arg(kind).arg(id) : QStringLiteral("link: ") + error);
+#endif
+#ifdef OPENRAVE_VOA
+    } else if (name == QLatin1String("voa") || name == QLatin1String("releases") || name == QLatin1String("indexers")) {
+        auto *voa = qmlEngine(root) ? qmlEngine(root)->singletonInstance<Indexers *>("OpenRave", "Indexers") : nullptr;
+        if (!voa)
+            return reply(false, QStringLiteral("%1: not in this build").arg(name));
+        if (name == QLatin1String("indexers")) // Prowlarr's indexers as VOA sees them (setup is Settings', so not here)
+            return reply(true, QString::fromUtf8(QJsonDocument(QJsonObject{
+                {"configured", voa->configured()}, {"problem", voa->problem()},
+                {"list", QJsonArray::fromVariantList(voa->list())},
+                {"titles", QJsonArray::fromVariantList(voa->titles())}}).toJson(QJsonDocument::Compact)));
+        if (name == QLatin1String("releases")) // the last search: still waiting on, failed, and the releases best first
+            return reply(true, QString::fromUtf8(QJsonDocument(QJsonObject{
+                {"pending", voa->pending()}, {"failures", QJsonArray::fromStringList(voa->failures())},
+                {"results", QJsonArray::fromVariantList(voa->results())}}).toJson(QJsonDocument::Compact)));
+        // voa=movie:<tmdb id>|<imdb id>|<title>|<year>[|<alias>;<alias>...],
+        // voa=episode:<tmdb id>|<tvdb id>|<title>|<season>|<episode or -1>[|<alias>;...], voa=grab:<key>
+        const QString verb = arg.section(QLatin1Char(':'), 0, 0);
+        const QStringList a = arg.section(QLatin1Char(':'), 1).split(QLatin1Char('|'));
+        if (verb == QLatin1String("movie") && (a.size() == 4 || a.size() == 5))
+            voa->searchMovie(a[0].toInt(), a[1], a[2], a[3].toInt(), a.value(4).split(QLatin1Char(';'), Qt::SkipEmptyParts));
+        else if (verb == QLatin1String("episode") && (a.size() == 5 || a.size() == 6))
+            voa->searchEpisode(a[0].toInt(), a[1].toInt(), a[2], a[3].toInt(), a[4].toInt(),
+                               a.value(5).split(QLatin1Char(';'), Qt::SkipEmptyParts));
+        else if (verb == QLatin1String("grab") && a.size() == 1) {
+            const QString error = voa->grab(a[0]);
+            return reply(error.isEmpty(), error.isEmpty() ? QStringLiteral("voa grabbing") : QStringLiteral("voa: ") + error);
+        } else
+            return reply(false, QStringLiteral("voa: movie:<tmdb>|<imdb>|<title>|<year>, episode:<tmdb>|<tvdb>|<title>|<season>|<episode>, or grab:<key>"));
+        reply(true, QStringLiteral("voa searching"));
 #endif
 #ifdef OPENRAVE_DOWNLOADS
     } else if (name == QLatin1String("torrents") || name == QLatin1String("torrent")) {

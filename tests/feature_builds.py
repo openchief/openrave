@@ -17,12 +17,12 @@ import sys
 import tempfile
 import time
 
-FEATURES = ["rooms", "web-video", "cast", "library", "movies", "iptv", "available", "requests", "downloads", "extensions", "hooks"]
+FEATURES = ["rooms", "web-video", "cast", "library", "movies", "iptv", "available", "requests", "downloads", "voa", "extensions", "hooks"]
 # Feature sets to build, hooks always on (it's how this drives them): none, the shapes people pick, and no library.
 SETS = {
     "player": [],
     "rooms-iptv": ["rooms", "library", "iptv"],
-    "movies-available": ["library", "movies", "available", "downloads"],
+    "movies-available": ["library", "movies", "available", "downloads", "voa"],
     "no-library": ["web-video", "cast", "extensions"],
 }
 # Types that belong to one part: in a build with it, and in no other.
@@ -35,6 +35,7 @@ OWNER = {
     "CastSession": "cast", "CastMenu": "cast", "CastCard": "cast",
     "Extensions": "extensions", "ExtensionLoader": "extensions",
     "Downloads": "downloads", "DownloadsPage": "downloads", "DownloadsSettings": "downloads",
+    "Indexers": "voa", "VoaPage": "voa", "VoaSettings": "voa", "ReleaseList": "voa",
 }
 QML_TROUBLE = ("qrc:", "ReferenceError", "TypeError", "is not a type", "is not defined", "Cannot assign", "Cannot read")
 

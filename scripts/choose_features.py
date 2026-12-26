@@ -19,34 +19,45 @@ DESCRIPTIONS = {
     "available": "The library's Available section",
     "requests": "The library's Requests section",
     "downloads": "The library's download client: torrents, built in or through your qBittorrent",
+    "voa": "VOA: find movies and series on your own indexers (Prowlarr) and download them (needs movies, downloads)",
     "extensions": "Add-ons from ~/.openrave/extensions (mpv scripts, video sources; adds the Bare runtime)",
     "hooks": "Testing and automation: lets tests and agents control the app (a local socket; the openrave:hooks skill)",
 }
 # Not for everyday builds: shown with a warning, and never ticked by "all".
-EXPERIMENTAL = {"hooks", "cast", "downloads"}
+EXPERIMENTAL = {"hooks", "cast", "downloads", "voa"}
 WARNINGS = {
     "hooks": "EXPERIMENTAL: hooks can break things, and anything running as you can drive the app. Only for testing.",
     "cast": "EXPERIMENTAL: cast is new; it was tested against pretend TVs, barely on real ones.",
     "downloads": "EXPERIMENTAL: the download client is new; it was tested with torrents seeded on this computer.",
+    "voa": "EXPERIMENTAL: VOA is being built: for now it searches your indexers and grabs by hand.",
 }
 
 
 def warning(chosen):
     """The warnings for the experimental features chosen, one line each."""
     return "\n".join(WARNINGS[f] for f in sorted(chosen & EXPERIMENTAL))
-PARENT = {"movies": "library", "iptv": "library", "available": "library", "requests": "library", "downloads": "library"}  # a section needs its library
+# What a feature needs: a section its library; VOA the titles (movies) and the client (downloads).
+PARENT = {"movies": ["library"], "iptv": ["library"], "available": ["library"], "requests": ["library"],
+          "downloads": ["library"], "voa": ["movies", "downloads"]}
 
 
 def toggle(chosen, name):
-    """Flip one feature, keeping sections and their library consistent. Returns a new set."""
+    """Flip one feature, keeping what it needs, and what needs it, consistent. Returns a new set."""
     chosen = set(chosen)
     if name in chosen:
-        chosen.discard(name)
-        chosen -= {child for child, parent in PARENT.items() if parent == name}
+        drop = {name}
+        while True:  # and everything that needs what's dropped, however indirectly
+            more = {child for child, parents in PARENT.items() if child in chosen and set(parents) & drop} - drop
+            if not more:
+                break
+            drop |= more
+        chosen -= drop
     else:
-        chosen.add(name)
-        if name in PARENT:
-            chosen.add(PARENT[name])
+        need = [name]
+        while need:  # and everything it needs, however indirectly
+            f = need.pop()
+            chosen.add(f)
+            need += [p for p in PARENT.get(f, []) if p not in chosen]
     return chosen
 
 

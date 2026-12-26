@@ -7,6 +7,7 @@ you choose when you build it, and a part you leave out isn't in the app at all.
 - [Media library](#media-library-library-with-movies-iptv-available-requests-downloads): movies, series, Favourites
 - [Live TV](#live-tv-iptv-a-library-section)
 - [Downloads](#downloads-downloads-experimental): the torrent client
+- [VOA](#voa-voa-experimental): finding movies and series on your indexers
 - [Rooms](#rooms-rooms): watching together
 - [Web videos](#web-videos-web-video)
 - [Extensions](#extensions-extensions)
@@ -129,6 +130,29 @@ you choose when you build it, and a part you leave out isn't in the app at all.
 - OpenRave comes with no torrents, search or indexers; you bring the links. What you download, and sharing it while
   seeding, is up to you and the law where you live. Torrenting shows your IP address to the other peers.
 
+## VOA (`voa`, experimental)
+
+Video Organizer Automation: what Radarr does for movies and Sonarr for series, in one section of the library (the
+film-strip button behind the header's **<** arrow). It's being built in stages (idea.md §7e); this is the first.
+
+- **Your own indexers.** In **Settings → VOA**, give your [Prowlarr](https://prowlarr.com)'s address and its API key
+  (Prowlarr's Settings → General). OpenRave reads Prowlarr's indexers and searches each through its Torznab (torrents)
+  or Newznab (Usenet) feed, with what that indexer supports: a movie by its TMDB or IMDb ID where it can, else by name
+  and year. OpenRave comes with no indexers and suggests none.
+- **Your list.** Add movies and series from TMDB on the VOA page (Movies or Series, then the add field). Pick one to
+  search: a movie in one go; a series by season (**Whole season** for season packs) or by episode.
+- **Results** come in as each indexer answers, best first: those that match what you asked for (by title, including
+  TMDB's other names for it, year, season and episode), torrents with seeds before those without, then quality (2160p
+  before 1080p, then Remux, Bluray, WEB-DL, WEBRip, HDTV), PROPER and REPACK, and seeds. Each shows its quality, size,
+  seeds, indexer, age and group; those that don't match are hidden, with why, until you show them. Release names are
+  read with rules from Radarr and Sonarr.
+- **Grab** sends a torrent to the download client (`downloads`): its magnet, or the .torrent fetched through Prowlarr.
+  Usenet results show, but downloading them comes later.
+- Not yet: monitoring and automatic grabs, quality profiles, renaming and importing into your library, Usenet
+  downloads, and anime numbered straight through (those results are shown as not matching, with why).
+- What you search for and download is up to you and the law where you live. Prowlarr's links carry its API key, so
+  OpenRave never shows, logs or shares them; the key is kept in `config.ini`, like the TMDB key.
+
 ## Rooms (`rooms`)
 
 - **Invite codes.** Create a room and share its code (a long random code: copy and paste it). Anyone in the room can
@@ -232,7 +256,7 @@ build it only for testing. The commands are in [build.md](build.md#controlling-t
 ## Where data is stored
 
 Everything OpenRave saves lives in `~/.openrave` (override with `OPENRAVE_HOME`), readable only by you:
-`config.ini` for settings (and which extensions are on), `library.db` for your favourites and linked files (only with
+`config.ini` for settings (and which extensions are on), `library.db` for your favourites, linked files and VOA's list (only with
 `library`; an older `favorites.json` is read into it once), `downloads/` for the built-in torrent client's state (each torrent's resume data, and the session; only with
 `downloads`; the files themselves go to the download folder), `node_priv_key.json` for your identity (keep it private;
 deleting it makes you a new person to every room; only with rooms), `metadata/` for TMDB artwork, `video/` for recent

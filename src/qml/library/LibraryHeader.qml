@@ -22,7 +22,8 @@ RowLayout {
                                                                       .map((e) => ["ext:" + e.id, e.ui.sectionTitle]) : []) // UI extensions' tabs
     // The other sections, as icons beside Favourites: [key, title, icon].
     readonly property var others: [["available", qsTr("Available"), "warehouse"], ["requests", qsTr("Requests"), "list-plus"],
-                                   ["downloads", qsTr("Download client"), "arrows-down-up"]].filter((s) => Features[s[0]])
+                                   ["downloads", qsTr("Download client"), "arrows-down-up"], ["voa", qsTr("VOA: find and download"), "film-strip"]]
+                                   .filter((s) => Features[s[0]])
     readonly property bool browsing: !app.headerInDock && app.playerMode !== "full" // tabs, category and search show
 
     // The drawer behind the arrow: open, its icons slide out to the left and search and the category step aside.

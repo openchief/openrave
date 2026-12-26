@@ -36,6 +36,7 @@ ColumnLayout {
     // The tabs this build has: [key, title]. Playback is always there (live TV and links play in any build).
     readonly property var tabs: [["profile", qsTr("Profile"), Features.rooms], ["library", qsTr("Library"), Features.movies],
                                  ["playback", qsTr("Playback"), true], ["downloads", qsTr("Downloads"), Features.downloads],
+                                 ["voa", qsTr("VOA"), Features.voa],
                                  ["interface", qsTr("Interface"), Features.library],
                                  ["extensions", qsTr("Extensions"), Features.extensions],
                                  ["advanced", qsTr("Advanced"), Features.hooks]].filter((t) => t[2])
@@ -299,6 +300,14 @@ ColumnLayout {
                 active: Features.downloads && page.tab === "downloads"
                 Layout.fillWidth: true
                 source: active ? "../downloads/DownloadsSettings.qml" : ""
+            }
+
+            // VOA (build feature): VoaSettings.qml, only in builds that have it.
+            Loader {
+                visible: page.tab === "voa"
+                active: Features.voa && page.tab === "voa"
+                Layout.fillWidth: true
+                source: active ? "../voa/VoaSettings.qml" : ""
             }
 
             // Extensions (build feature): what's in the folder, each with its own switch; new ones start off.

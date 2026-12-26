@@ -22,7 +22,8 @@ aspect ratio and crop, full screen, keyboard shortcuts, and recording what you w
 | **movies** 📚 | Movies and series with posters, trailers and details from TMDB. Link a title to your own file and play it from its page. |
 | **iptv** 📚 | Free live TV channels from around the world, on a TV-style screen. |
 | **available** 📚 | Everything on this computer in one place: your linked movies and series, and your recordings. |
-| **downloads** 📚 | *Experimental.* A torrent client: add a magnet link or a .torrent file, watch it download and seed. Built in, or through your own qBittorrent. |
+| **downloads** 📚 | *Experimental.* A torrent client: add a magnet link or a .torrent file, watch it download and seed, with speed limits, seeding, queue and network options. Built in, or through your own qBittorrent. |
+| **voa** 📚 | *Experimental.* Find movies and series on your own indexers (through your Prowlarr) and send them to Downloads, like Radarr and Sonarr in one. OpenRave comes with no indexers. |
 | **requests** 📚 | Its own page in the library, for what comes next. |
 | **rooms** | Watch together with friends, in step, peer to peer: no accounts, no servers. Invite with a code; chat included. |
 | **cast** | *Experimental.* Play on a TV on your home network: Cast devices and DLNA smart TVs. |

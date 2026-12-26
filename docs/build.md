@@ -81,6 +81,7 @@ through `BuildFeatures` in C++ or the `Features` singleton in QML, loading its Q
 | `available` | `-DOPENRAVE_AVAILABLE=ON` | The library's Available section: recordings, and (with `movies`) movies and series linked to files, which rooms match by hash (needs `library`) |
 | `requests` | `-DOPENRAVE_REQUESTS=ON` | The library's Requests section (needs `library`) |
 | `downloads` | `-DOPENRAVE_DOWNLOADS=ON` | **Experimental.** The library's download client: torrents, built in or through your qBittorrent (needs `library`). Needs libtorrent-rasterbar 2.0 or newer (Homebrew `libtorrent-rasterbar`, Debian/Ubuntu `libtorrent-rasterbar-dev`, Fedora `rb_libtorrent-devel`, Arch `libtorrent-rasterbar`) |
+| `voa` | `-DOPENRAVE_VOA=ON` | **Experimental.** VOA: search your own Prowlarr's indexers for movies and series and send releases to the download client (needs `movies` and `downloads`; no extra libraries) |
 | `extensions` | `-DOPENRAVE_EXTENSIONS=ON` | Extensions from `~/.openrave/extensions`, each turned on in Settings: mpv scripts, video sources, UI ([README](../README.md#extensions)) |
 | `hooks` | `-DOPENRAVE_HOOKS=ON` | **Experimental**, things can break. Testing and automation: tests and agents control the running app over a local socket ([below](#controlling-the-app-hooks)). Never in a build for everyday use. `make test` always has it |
 
@@ -129,7 +130,7 @@ kind. It's meant for your own machines: build it on the oldest one you'll run it
 ### Tests
 
 ```sh
-ctest --test-dir build                  # unit tests: C++ (including IPTV's list, stream pick and tile colours), extension manifests, and the feature menu (with Python)
+ctest --test-dir build                  # unit tests: C++ (including IPTV's list, stream pick and tile colours, VOA's release names and Torznab), extension manifests, and the feature menu (with Python)
 cd p2p && npx bare test.js --offline    # P2P core, quick checks; `npm test` runs the full one over the real DHT
 cd resolver && npm test                 # web-video stream pick, offline
 sh tests/watch_party.sh [host|free|video|request|channel|linked] build/test   # two app copies in one room (needs `make test`)
@@ -171,6 +172,7 @@ Commands (`name` or `name=value`), everything the app does except Settings:
 | Playing | `open=<link>`, `file=<path>`, `channel=<iptv-org id>`, `stream=<n>`, `play`, `pause`, `toggle`, `seek=<s>`, `skip=<±s>` (not on live TV), `golive`, `rate=`, `volume=<0-100>`, `mute[=on\|off]`, `audio=<id>`, `sub=<id>`, `subfile=<path>`, `quality=<height>`, `aspect=`, `crop=`, `fill=on\|off`, `fullscreen[=on\|off]`, `size=<w>x<h>`, `player`, `stop` |
 | Library | `section=<tab>`, `search=<text>`, `category=<id>`, `title=movie/<id>` or `tv/<id>`, `trailer`, `favorite` (what's showing) or `favorite=movie/<id>`, `tv/<id>`, `channel/<id>`, `link=<path>` (a file, or a series' folder, to the title page showing, as its link button does), `back`, `country=<code>`, `showall=on\|off` |
 | Downloads | `torrents` (the queue as JSON, with the client and any problem), `torrent=add:<magnet or .torrent path>`, `torrent=pause:<id>`, `torrent=resume:<id>`, `torrent=remove:<id>[:delete]`; click `torrentPause:<id>`, `torrentRemove:<id>` |
+| VOA | `indexers` (Prowlarr's indexers as VOA sees them, and VOA's list of titles), `releases` (the last search: pending, failures, results best first), `voa=movie:<tmdb>\|<imdb>\|<title>\|<year>[\|<alias>;…]`, `voa=episode:<tmdb>\|<tvdb>\|<title>\|<season>\|<episode or -1>[\|<alias>;…]`, `voa=grab:<key>`; click `voaTab:movie\|tv`, `voaAddField`, `voaFound:<tmdb id>`, `voaTitle:<tmdb id>`, `voaRemove:<tmdb id>`, `voaSearchMovie`, `voaSeason:<n>`, `voaSearchSeason`, `voaSearchEpisode:<n>`, `grab:<key>`, `showAllReleases`. Prowlarr's address and key are Settings', so not hooks' |
 | Cast | `cast` (the TVs found), `cast=to:<id>`, `cast=file:<path>` (with `\|start=<s>`, `\|audio=<stream>`, `\|subs=<file>` or `\|subs=#<stream>`), `cast=play`, `cast=pause`, `cast=seek:<s>`, `cast=volume:<0-100>`, `cast=stop`, `cast=state`; `click=castButton`, `castTo:<TV name>`, `castHere`, `castStop` |
 | Rooms | `room=create[:host\|all\|free]`, `room=join:<code>`, `room=leave`, `room=chat:<text>`, `room=approve:<id>`, `room=deny:<id>`, `room=kick:<id>`, `room=host:<id>`, `room=end`, `room=newcode`, `room=close`, `room=sync`, `room=panel:on\|off` |
 | App | `close` (as the window's close button: it may ask first, e.g. while casting), `quit` |

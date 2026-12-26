@@ -38,19 +38,24 @@ option(OPENRAVE_IPTV "The library's IPTV section" OFF)
 option(OPENRAVE_AVAILABLE "The library's Available section" OFF)
 option(OPENRAVE_REQUESTS "The library's Requests section" OFF)
 option(OPENRAVE_DOWNLOADS "The library's download client: torrents, built in (libtorrent) or through the user's qBittorrent" OFF)
+option(OPENRAVE_VOA "VOA: movies and series from the user's own indexers (Prowlarr), searched and sent to the download client" OFF)
 option(OPENRAVE_EXTENSIONS "Extensions from <OpenRave home>/extensions, each turned on in Settings: mpv scripts and video sources (ships the Bare runtime)" OFF)
 # Testing and automation only (src/app/DevHooks.h): a local socket and environment variables that drive the app, and
 # Bare code taken from the environment. Off unless asked for, so no other build runs what the environment points at.
 option(OPENRAVE_HOOKS "Hooks: control the app from tests and agents (a local socket with a token, OPENRAVE_* variables)" OFF)
-set(OPENRAVE_FEATURES ROOMS WEB_VIDEO CAST LIBRARY MOVIES IPTV AVAILABLE REQUESTS DOWNLOADS EXTENSIONS HOOKS)
+set(OPENRAVE_FEATURES ROOMS WEB_VIDEO CAST LIBRARY MOVIES IPTV AVAILABLE REQUESTS DOWNLOADS VOA EXTENSIONS HOOKS)
 foreach(section IN ITEMS MOVIES IPTV AVAILABLE REQUESTS DOWNLOADS) # each a section of the library
     if(OPENRAVE_${section} AND NOT OPENRAVE_LIBRARY)
         message(FATAL_ERROR "OPENRAVE_${section} is a section of the library: turn on OPENRAVE_LIBRARY too")
     endif()
 endforeach()
 
+if(OPENRAVE_VOA AND NOT (OPENRAVE_MOVIES AND OPENRAVE_DOWNLOADS))
+    message(FATAL_ERROR "OPENRAVE_VOA works on TMDB's titles and hands releases to the download client: turn on OPENRAVE_MOVIES and OPENRAVE_DOWNLOADS too")
+endif()
+
 # src/ is grouped by area; headers include each other by name, so every area is on the include path.
-set(OPENRAVE_SRC_DIRS src/app src/player src/room src/library src/extensions src/cast src/downloads)
+set(OPENRAVE_SRC_DIRS src/app src/player src/room src/library src/extensions src/cast src/downloads src/voa)
 
 qt_add_executable(openrave src/app/main.cpp)
 
@@ -128,6 +133,11 @@ if(OPENRAVE_DOWNLOADS)
     get_target_property(libtorrent_defs LibtorrentRasterbar::torrent-rasterbar INTERFACE_COMPILE_DEFINITIONS)
     list(FILTER libtorrent_defs EXCLUDE REGEX "TORRENT_USE_ASSERTS")
     set_target_properties(LibtorrentRasterbar::torrent-rasterbar PROPERTIES INTERFACE_COMPILE_DEFINITIONS "${libtorrent_defs}")
+endif()
+if(OPENRAVE_VOA)
+    list(APPEND app_qml src/qml/voa/VoaPage.qml src/qml/voa/VoaSettings.qml src/qml/voa/ReleaseList.qml)
+    list(APPEND app_sources src/voa/ReleaseParser.h src/voa/TorznabData.h src/voa/Indexers.h src/voa/Indexers.cpp)
+    list(APPEND app_icons magnifying-glass film-strip television-simple)
 endif()
 if(OPENRAVE_EXTENSIONS)
     list(APPEND app_qml src/qml/extensions/ExtensionLoader.qml)
@@ -382,6 +392,12 @@ if(NOT ANDROID AND NOT IOS)
     target_include_directories(downloads_test PRIVATE ${OPENRAVE_SRC_DIRS})
     target_link_libraries(downloads_test PRIVATE Qt6::Core)
     add_test(NAME downloads COMMAND downloads_test)
+
+    qt_add_executable(voa_test tests/voa_test.cpp)
+    set_target_properties(voa_test PROPERTIES MACOSX_BUNDLE FALSE WIN32_EXECUTABLE FALSE)
+    target_include_directories(voa_test PRIVATE ${OPENRAVE_SRC_DIRS})
+    target_link_libraries(voa_test PRIVATE Qt6::Core)
+    add_test(NAME voa COMMAND voa_test)
 
     qt_add_executable(cachetrim_test tests/cachetrim_test.cpp)
     set_target_properties(cachetrim_test PROPERTIES MACOSX_BUNDLE FALSE WIN32_EXECUTABLE FALSE)

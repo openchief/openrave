@@ -44,6 +44,7 @@ public:
 
     // A magnet link, or a .torrent file's path or file:// URL. "" when added, else why not.
     Q_INVOKABLE QString add(const QString &text);
+    QString addTorrentData(const QByteArray &torrent); // a .torrent's bytes (VOA, from an indexer); "" when added
     Q_INVOKABLE void pause(const QString &id);
     Q_INVOKABLE void resume(const QString &id);
     Q_INVOKABLE void remove(const QString &id, bool deleteFiles);
