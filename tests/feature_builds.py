@@ -22,7 +22,7 @@ FEATURES = ["rooms", "web-video", "cast", "library", "movies", "iptv", "availabl
 SETS = {
     "player": [],
     "rooms-iptv": ["rooms", "library", "iptv"],
-    "movies-available": ["library", "movies", "available"],
+    "movies-available": ["library", "movies", "available", "downloads"],
     "no-library": ["web-video", "cast", "extensions"],
 }
 # Types that belong to one part: in a build with it, and in no other.
@@ -34,6 +34,7 @@ OWNER = {
     "Recordings": "available", "AvailablePage": "available", "MediaLinks": "available", "LinkMenu": "available",
     "CastSession": "cast", "CastMenu": "cast", "CastCard": "cast",
     "Extensions": "extensions", "ExtensionLoader": "extensions",
+    "Downloads": "downloads", "DownloadsPage": "downloads", "DownloadsSettings": "downloads",
 }
 QML_TROUBLE = ("qrc:", "ReferenceError", "TypeError", "is not a type", "is not defined", "Cannot assign", "Cannot read")
 

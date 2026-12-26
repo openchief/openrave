@@ -368,6 +368,12 @@ An election, after Raft's: a takeover needs proof that most of the room lost the
 
 ## 7. Torrent Flow
 
+**Built so far (build feature `downloads`, experimental):** a download client, built in (`TorrentEngine`, libtorrent,
+polled once a second on the GUI thread; resume data in `<home>/downloads/`) or the user's qBittorrent (`QbtClient`, Web
+API v2, only its `openrave` category), behind one `DownloadBackend`. Magnets and .torrent files; seeding stops at a
+ratio or a number of days (1.0 / 7 by default). Rooms don't share torrents yet; the steps below are the plan for that.
+Next: VOA (§7e), which finds releases through the user's own indexers and hands them to this client.
+
 1. Host pastes a magnet → `QbtClient` adds it with `sequentialDownload=true`, `firstLastPiecePrio=true`.
 2. Host picks the file; all other files set to priority `0` (skip).
 3. Host broadcasts `{ infoHash, magnet, fileIndex, name, size }` to the room.
@@ -627,6 +633,24 @@ renderers (most other smart TVs). Its own feature, not part of the library: a pl
 - Converting 4K HEVC without a hardware encoder is heavy on a laptop.
 - A TV's position comes about once a second, so room sync with one is looser than OpenRave's own player.
 
+## 7e. VOA: Video Organizer Automation (planned; build feature `voa`)
+
+One part doing what Radarr (movies) and Sonarr (series) do, inside the library, in its own section; music later.
+Built in stages, each checked before the next:
+
+1. ✅ **Download client** (`downloads`, §7): built in (libtorrent) or the user's qBittorrent.
+2. **Indexers and search:** the user's own Prowlarr, as Torznab feeds (Jackett speaks the same, later), and Newznab
+   for Usenet. A parser reads release names (title, year, season and episode, quality, source, codec, group, anime
+   absolute numbers, air dates). Manual search on a movie or episode, ranked, then grab.
+3. **Import:** rename into Movies/ and Series/ folders (hardlink, else copy, so seeding goes on), link to the title
+   (MediaLinks), split season packs; scan and match an existing library.
+4. **Automation:** monitored titles, RSS checks, quality profiles and custom formats, upgrades to a cutoff, new seasons.
+   Runs while the app is open (tray), not as a service. Anime numbering from TMDB's episode groups.
+5. **Usenet:** releases go to the user's SABnzbd or NZBGet.
+
+OpenRave ships no indexers and suggests none: like Radarr and Sonarr, it searches only what the user connects, and
+what they download is on them. Rooms aren't part of it in v1 (they already match linked files by hash).
+
 ## 8. Sync Protocol
 
 **Model:** host-authoritative, star topology (guests connect to host). Who the host is, and whether members may
@@ -774,7 +798,7 @@ openrave/
 | **1. Sync MVP** (in progress) | ✅ libmpv player in the window, synced play/pause/seek of local files, clock offset, drift correction, media option enforced, buffering holds the room. Player controls over the video: ±10 s, speed (room-wide, a `rate` request in media-`all` rooms), audio/subtitle tracks and volume (per viewer), full screen. **Still to do:** test across two networks |
 | **1b. Media library** | Seerr-style sidebar (Discover, Movies, Series, Available, Requests), TMDB search and title pages, artwork cache, link files to titles, watchlist and room requests, floating player; `title` message with local-copy match |
 | **1c. Live TV** ✅ | iptv-org list with daily cache, TV-style screen, stream checks, best-stream default and Stream menu, live catch-up, rooms tune in by channel ID (§7c) |
-| **2. Torrents** | qBittorrent integration, torrent sharing, ready check, download-edge guard |
+| **2. Torrents** | ✅ download client (built in or qBittorrent). **Still to do:** torrent sharing in rooms, ready check, download-edge guard |
 | **3. Invite limits** | `maxGuests` / `ttl`; PAKE (§6.1b) only if a short, read-aloud code comes back |
 | **4. Relay** | Hyperdrive relay for guests without torrents |
 | **5. Mobile guest** | Qt Android/iOS build, embedded Bare + libmpv, guest via relay |

@@ -6,6 +6,7 @@ you choose when you build it, and a part you leave out isn't in the app at all.
 - [The player](#the-player-always-in), including playing on a TV (`cast`)
 - [Media library](#media-library-library-with-movies-iptv-available-requests-downloads): movies, series, Favourites
 - [Live TV](#live-tv-iptv-a-library-section)
+- [Downloads](#downloads-downloads-experimental): the torrent client
 - [Rooms](#rooms-rooms): watching together
 - [Web videos](#web-videos-web-video)
 - [Extensions](#extensions-extensions)
@@ -93,6 +94,20 @@ you choose when you build it, and a part you leave out isn't in the app at all.
   minute bar, and pause and carry on from where you left it. The **LIVE** mark shows how far behind you are and jumps
   back when clicked. In a room, rewinding is yours alone.
 - In a room, picking a channel tunes everyone in to it.
+
+## Downloads (`downloads`, experimental)
+
+- A torrent client in the library (the ⇅ button behind the header's **<** arrow): paste a magnet link or pick a
+  .torrent file, and it downloads with its progress, speed, time left, seeds and peers; pause, resume, show it in its
+  folder, or remove it (keeping or deleting its files). Torrents carry on where they were after a restart.
+- **Built in** by default (libtorrent), saving to `Downloads/OpenRave` in your home folder, or a folder you pick in
+  **Settings → Downloads**. Or use **your own qBittorrent**: turn on its Web UI, then give its address, username and
+  password in Settings. OpenRave then lists and controls only the torrents in its `openrave` category, never your
+  others.
+- **Seeding** stops at a ratio of 1.0 or after 7 days, whichever comes first, and the torrent shows as Done; change
+  either, or turn both off, in Settings → Downloads. With qBittorrent, OpenRave gives each torrent these limits.
+- OpenRave comes with no torrents, search or indexers; you bring the links. What you download, and sharing it while
+  seeding, is up to you and the law where you live. Torrenting shows your IP address to the other peers.
 
 ## Rooms (`rooms`)
 
@@ -198,7 +213,8 @@ build it only for testing. The commands are in [build.md](build.md#controlling-t
 
 Everything OpenRave saves lives in `~/.openrave` (override with `OPENRAVE_HOME`), readable only by you:
 `config.ini` for settings (and which extensions are on), `library.db` for your favourites and linked files (only with
-`library`; an older `favorites.json` is read into it once), `node_priv_key.json` for your identity (keep it private;
+`library`; an older `favorites.json` is read into it once), `downloads/` for the built-in torrent client's state (each torrent's resume data, and the session; only with
+`downloads`; the files themselves go to the download folder), `node_priv_key.json` for your identity (keep it private;
 deleting it makes you a new person to every room; only with rooms), `metadata/` for TMDB artwork, `video/` for recent
 web-video lookups and their session (only once web videos are on), `iptv/` for the channel list and recent stream
 checks (only with `iptv`), `extensions/` for your extensions and

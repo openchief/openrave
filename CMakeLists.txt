@@ -37,7 +37,7 @@ option(OPENRAVE_MOVIES "The library's movies and series from TMDB: Discover, Mov
 option(OPENRAVE_IPTV "The library's IPTV section" OFF)
 option(OPENRAVE_AVAILABLE "The library's Available section" OFF)
 option(OPENRAVE_REQUESTS "The library's Requests section" OFF)
-option(OPENRAVE_DOWNLOADS "The library's download client (torrents to come; for now its page only)" OFF)
+option(OPENRAVE_DOWNLOADS "The library's download client: torrents, built in (libtorrent) or through the user's qBittorrent" OFF)
 option(OPENRAVE_EXTENSIONS "Extensions from <OpenRave home>/extensions, each turned on in Settings: mpv scripts and video sources (ships the Bare runtime)" OFF)
 # Testing and automation only (src/app/DevHooks.h): a local socket and environment variables that drive the app, and
 # Bare code taken from the environment. Off unless asked for, so no other build runs what the environment points at.
@@ -50,7 +50,7 @@ foreach(section IN ITEMS MOVIES IPTV AVAILABLE REQUESTS DOWNLOADS) # each a sect
 endforeach()
 
 # src/ is grouped by area; headers include each other by name, so every area is on the include path.
-set(OPENRAVE_SRC_DIRS src/app src/player src/room src/library src/extensions src/cast)
+set(OPENRAVE_SRC_DIRS src/app src/player src/room src/library src/extensions src/cast src/downloads)
 
 qt_add_executable(openrave src/app/main.cpp)
 
@@ -115,6 +115,20 @@ if(OPENRAVE_AVAILABLE)
         src/library/MediaLinks.h src/library/MediaLinks.cpp)
     list(APPEND app_icons trash film-strip link-simple)
 endif()
+if(OPENRAVE_DOWNLOADS)
+    list(APPEND app_qml src/qml/downloads/DownloadsPage.qml src/qml/downloads/DownloadsSettings.qml)
+    list(APPEND app_sources src/downloads/DownloadsData.h src/downloads/DownloadBackend.h src/downloads/TorrentEngine.h
+        src/downloads/TorrentEngine.cpp src/downloads/QbtClient.h src/downloads/QbtClient.cpp src/downloads/Downloads.h
+        src/downloads/Downloads.cpp)
+    list(APPEND app_icons trash)
+    # The built-in torrent client. macOS: brew install libtorrent-rasterbar; Debian/Ubuntu: libtorrent-rasterbar-dev.
+    find_package(LibtorrentRasterbar REQUIRED)
+    # Its target turns on TORRENT_USE_ASSERTS for our Debug builds, but packaged libtorrent is a release build, and the
+    # asserts change its structs' layout: a crash in the first alert. Match the library, not our build type.
+    get_target_property(libtorrent_defs LibtorrentRasterbar::torrent-rasterbar INTERFACE_COMPILE_DEFINITIONS)
+    list(FILTER libtorrent_defs EXCLUDE REGEX "TORRENT_USE_ASSERTS")
+    set_target_properties(LibtorrentRasterbar::torrent-rasterbar PROPERTIES INTERFACE_COMPILE_DEFINITIONS "${libtorrent_defs}")
+endif()
 if(OPENRAVE_EXTENSIONS)
     list(APPEND app_qml src/qml/extensions/ExtensionLoader.qml)
     list(APPEND app_sources src/extensions/ExtensionManifest.h src/extensions/Extensions.h src/extensions/Extensions.cpp)
@@ -122,6 +136,7 @@ endif()
 if(OPENRAVE_HOOKS)
     list(APPEND app_sources src/app/DevHooks.h)
 endif()
+list(REMOVE_DUPLICATES app_icons) # two features can share one
 list(TRANSFORM app_icons PREPEND src/assets/icons/)
 list(TRANSFORM app_icons APPEND .svg)
 
@@ -162,6 +177,9 @@ if(OPENRAVE_LIBRARY)
 endif()
 if(OPENRAVE_CAST)
     target_link_libraries(openrave PRIVATE ${CAST_LIBRARIES})
+endif()
+if(OPENRAVE_DOWNLOADS)
+    target_link_libraries(openrave PRIVATE LibtorrentRasterbar::torrent-rasterbar)
 endif()
 target_include_directories(openrave PRIVATE ${MPV_INCLUDE_DIR} ${AVFORMAT_INCLUDE_DIR})
 
@@ -359,6 +377,12 @@ if(NOT ANDROID AND NOT IOS)
         add_test(NAME cast COMMAND cast_test)
     endif()
 
+    qt_add_executable(downloads_test tests/downloads_test.cpp)
+    set_target_properties(downloads_test PROPERTIES MACOSX_BUNDLE FALSE WIN32_EXECUTABLE FALSE)
+    target_include_directories(downloads_test PRIVATE ${OPENRAVE_SRC_DIRS})
+    target_link_libraries(downloads_test PRIVATE Qt6::Core)
+    add_test(NAME downloads COMMAND downloads_test)
+
     qt_add_executable(cachetrim_test tests/cachetrim_test.cpp)
     set_target_properties(cachetrim_test PROPERTIES MACOSX_BUNDLE FALSE WIN32_EXECUTABLE FALSE)
     target_include_directories(cachetrim_test PRIVATE ${OPENRAVE_SRC_DIRS})
@@ -393,6 +417,11 @@ if(NOT ANDROID AND NOT IOS)
         if(OPENRAVE_CAST AND OPENRAVE_HOOKS)
             add_test(NAME cast_fake_tv COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tests/cast_fake_tv.py $<TARGET_FILE:openrave>)
             set_tests_properties(cast_fake_tv PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 240)
+        endif()
+        # The built-in download client end to end, on this computer only (skipped without libtorrent's Python bindings).
+        if(OPENRAVE_DOWNLOADS AND OPENRAVE_HOOKS)
+            add_test(NAME downloads_local COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tests/downloads_local.py $<TARGET_FILE:openrave>)
+            set_tests_properties(downloads_local PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 240)
         endif()
         # A few feature sets built side by side (kept in feature-builds/, so later runs are quick): each holds only its
         # own parts, and starts with no QML errors.

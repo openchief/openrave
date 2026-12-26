@@ -14,6 +14,7 @@ from setup import bare_packages, current, install_plan, needed, version  # noqa:
 assert needed([]) == ["compiler", "cmake", "ninja", "qt", "mpv"]
 assert needed(["library", "iptv", "hooks"]) == needed([])
 assert needed(["rooms"])[-1] == "node" and needed(["extensions"])[-1] == "node"
+assert needed(["library", "downloads"])[-1] == "torrent" and "node" not in needed(["library", "downloads"])
 
 # The Bare packages: rooms -> p2p, web videos -> resolver, extensions take whichever is there (else p2p).
 assert bare_packages(["rooms", "web-video"]) == ["p2p", "resolver"]

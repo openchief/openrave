@@ -1,5 +1,6 @@
 # OpenRave's Flatpak, built by `make flatpak` (packaging/linux/flatpak-build.sh), which fills in @FEATURES@.
-# Qt comes from KDE's runtime; libmpv and what it needs beyond the runtime (libass, libplacebo) are built here.
+# Qt comes from KDE's runtime; libmpv and what it needs beyond the runtime (libass, libplacebo) are built here, and
+# libtorrent (the download client, with Boost's headers it builds on).
 id: io.github.openchief.OpenRave
 runtime: org.kde.Platform
 runtime-version: '6.11' # 6.12 on Flathub has no Qt in it yet (Dec 2026)
@@ -45,6 +46,24 @@ modules:
       - type: archive
         url: https://github.com/mpv-player/mpv/archive/refs/tags/v0.42.0.tar.gz
         sha256: bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd
+
+  - name: boost # headers only: what libtorrent builds against
+    buildsystem: simple
+    build-commands:
+      - ./bootstrap.sh --prefix=/app --with-libraries=system
+      - ./b2 -j $FLATPAK_BUILDER_N_JOBS install
+    sources:
+      - type: archive
+        url: https://archives.boost.io/release/1.87.0/source/boost_1_87_0.tar.bz2
+        sha256: af57be25cb4c4f4b413ed692fe378affb4352ea50fbe294a11ef548f4d527d89
+
+  - name: libtorrent
+    buildsystem: cmake-ninja
+    config-opts: [-DCMAKE_BUILD_TYPE=Release, -Dbuild_tests=OFF, -Dpython-bindings=OFF]
+    sources:
+      - type: archive
+        url: https://github.com/arvidn/libtorrent/releases/download/v2.0.11/libtorrent-rasterbar-2.0.11.tar.gz
+        sha256: f0db58580f4f29ade6cc40fa4ba80e2c9a70c90265cd77332d3cdec37ecf1e6d
 
   - name: openrave
     buildsystem: cmake-ninja

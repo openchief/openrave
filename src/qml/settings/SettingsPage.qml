@@ -5,7 +5,7 @@ import OpenRave
 
 // Settings, in tabs (each only when the build has something for it): Profile (the username peers see as
 // "name (a1b2c3)"), Library (the TMDB key, write-only: never shown back), Playback (web videos, background trailers,
-// the live TV cushion, the pause screen: switches apply at once), Interface (the header's drawer), Extensions, Advanced (hooks). Back and Save stay below every tab.
+// the live TV cushion, the pause screen: switches apply at once), Downloads (the download client), Interface (the header's drawer), Extensions, Advanced (hooks). Back and Save stay below every tab.
 ColumnLayout {
     id: page
     property string username
@@ -35,7 +35,8 @@ ColumnLayout {
 
     // The tabs this build has: [key, title]. Playback is always there (live TV and links play in any build).
     readonly property var tabs: [["profile", qsTr("Profile"), Features.rooms], ["library", qsTr("Library"), Features.movies],
-                                 ["playback", qsTr("Playback"), true], ["interface", qsTr("Interface"), Features.library],
+                                 ["playback", qsTr("Playback"), true], ["downloads", qsTr("Downloads"), Features.downloads],
+                                 ["interface", qsTr("Interface"), Features.library],
                                  ["extensions", qsTr("Extensions"), Features.extensions],
                                  ["advanced", qsTr("Advanced"), Features.hooks]].filter((t) => t[2])
     property string tab: tabs[0][0]
@@ -290,6 +291,14 @@ ColumnLayout {
                     font.pixelSize: Theme.fontSmall
                     wrapMode: Text.Wrap
                 }
+            }
+
+            // Downloads (build feature): DownloadsSettings.qml, only in builds that have it.
+            Loader {
+                visible: page.tab === "downloads"
+                active: Features.downloads && page.tab === "downloads"
+                Layout.fillWidth: true
+                source: active ? "../downloads/DownloadsSettings.qml" : ""
             }
 
             // Extensions (build feature): what's in the folder, each with its own switch; new ones start off.

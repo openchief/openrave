@@ -12,7 +12,7 @@ RUN curl -fsSL "https://github.com/mstorsjo/llvm-mingw/releases/download/$LLVM_M
         | tar -xJ -C /opt && mv /opt/llvm-mingw-* /opt/llvm-mingw
 ENV PATH=/opt/llvm-mingw/bin:$PATH
 COPY packaging/windows/msys2.py /tmp/
-RUN python3 /tmp/msys2.py /sysroot qt6-base qt6-declarative qt6-svg mpv ffmpeg
+RUN python3 /tmp/msys2.py /sysroot qt6-base qt6-declarative qt6-svg mpv ffmpeg libtorrent-rasterbar boost
 # The host Qt, for the build tools: the same version as the Windows one.
 RUN python3 -m venv /opt/aqt && /opt/aqt/bin/pip install -q aqtinstall \
     && v=$(cat /sysroot/qt-version) \

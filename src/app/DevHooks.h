@@ -51,6 +51,9 @@
 #ifdef OPENRAVE_CAST
 #include "CastSession.h"
 #endif
+#ifdef OPENRAVE_DOWNLOADS
+#include "Downloads.h"
+#endif
 #ifdef OPENRAVE_ROOMS
 #include "P2PBridge.h"
 #endif
@@ -131,13 +134,14 @@ inline void act(QObject *root, const QString &what, const Reply &reply)
         {QStringLiteral("channels"), BuildFeatures::Iptv}, {QStringLiteral("country"), BuildFeatures::Iptv},
         {QStringLiteral("showall"), BuildFeatures::Iptv}, {QStringLiteral("room"), BuildFeatures::Rooms},
         {QStringLiteral("peers"), BuildFeatures::Rooms}, {QStringLiteral("link"), BuildFeatures::Movies && BuildFeatures::Available},
-        {QStringLiteral("links"), BuildFeatures::Available}, {QStringLiteral("cast"), BuildFeatures::Cast}};
+        {QStringLiteral("links"), BuildFeatures::Available}, {QStringLiteral("cast"), BuildFeatures::Cast},
+        {QStringLiteral("torrent"), BuildFeatures::Downloads}, {QStringLiteral("torrents"), BuildFeatures::Downloads}};
     if (!inBuild.value(name, true))
         return reply(false, QStringLiteral("%1: not in this build").arg(name));
 
     // Settings are the user's: while they're open, nothing that types, clicks or changes things (switches included).
     static const QStringList readOnly{QStringLiteral("state"), QStringLiteral("tracks"), QStringLiteral("favorites"), QStringLiteral("links"),
-                                      QStringLiteral("channels"), QStringLiteral("peers"), QStringLiteral("shot"), QStringLiteral("live"),
+                                      QStringLiteral("channels"), QStringLiteral("peers"), QStringLiteral("shot"), QStringLiteral("live"), QStringLiteral("torrents"),
                                       QStringLiteral("quit")};
     if (root->property("showSettings").toBool() && !readOnly.contains(name))
         return reply(false, QStringLiteral("%1: Settings are open, and they're only for the user; close them first").arg(name));
@@ -433,6 +437,32 @@ inline void act(QObject *root, const QString &what, const Reply &reply)
         }
         const QString error = links->link(kind, id, QUrl::fromLocalFile(arg), info);
         reply(error.isEmpty(), error.isEmpty() ? QStringLiteral("link %1/%2").arg(kind).arg(id) : QStringLiteral("link: ") + error);
+#endif
+#ifdef OPENRAVE_DOWNLOADS
+    } else if (name == QLatin1String("torrents") || name == QLatin1String("torrent")) {
+        auto *downloads = qmlEngine(root) ? qmlEngine(root)->singletonInstance<Downloads *>("OpenRave", "Downloads") : nullptr;
+        if (!downloads)
+            return reply(false, QStringLiteral("%1: not in this build").arg(name));
+        if (name == QLatin1String("torrents")) // the queue, newest first, with the client and its problem if any
+            return reply(true, QString::fromUtf8(QJsonDocument(QJsonObject{
+                {"client", downloads->client()}, {"problem", downloads->problem()},
+                {"items", QJsonArray::fromVariantList(downloads->items())}}).toJson(QJsonDocument::Compact)));
+        // torrent=add:<magnet or .torrent path>, pause:<id>, resume:<id>, remove:<id>[:delete]
+        const QString verb = arg.section(QLatin1Char(':'), 0, 0), rest = arg.section(QLatin1Char(':'), 1);
+        if (verb == QLatin1String("add")) {
+            const QString error = downloads->add(rest);
+            return reply(error.isEmpty(), error.isEmpty() ? QStringLiteral("torrent added") : QStringLiteral("torrent: ") + error);
+        }
+        const QString id = rest.section(QLatin1Char(':'), 0, 0);
+        if (verb == QLatin1String("pause"))
+            downloads->pause(id);
+        else if (verb == QLatin1String("resume"))
+            downloads->resume(id);
+        else if (verb == QLatin1String("remove"))
+            downloads->remove(id, rest.section(QLatin1Char(':'), 1) == QLatin1String("delete"));
+        else
+            return reply(false, QStringLiteral("torrent: add:, pause:, resume: or remove:"));
+        reply(true, QStringLiteral("torrent %1 %2").arg(verb, id));
 #endif
     } else if (name == QLatin1String("favorites")) { // what's starred, newest first
         auto *favorites = qmlEngine(root) ? qmlEngine(root)->singletonInstance<Favorites *>("OpenRave", "Favorites") : nullptr;

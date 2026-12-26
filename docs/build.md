@@ -24,6 +24,7 @@ and extensions are [build features](#build-features) you choose.
 | **A C++17 compiler** | Clang, GCC or MSVC | |
 | **Node.js and npm** | any current LTS | only with rooms, web videos or extensions: installing their Bare packages, including the Bare runtime they run on (only needed while building) |
 | **python3** | 3.6 or newer | `make build` and `make test`: the feature menu and the checks of everything else here (`scripts/setup.py`); also `tests/watch_party.sh` |
+| **libtorrent-rasterbar** | 2.0 or newer | only with `downloads`: the built-in torrent client |
 | **ffmpeg** | any | only for `tests/watch_party.sh` |
 
 Qt must be **6.8 or newer**. If your system's Qt is older, install Qt from the
@@ -79,7 +80,7 @@ through `BuildFeatures` in C++ or the `Features` singleton in QML, loading its Q
 | `iptv` | `-DOPENRAVE_IPTV=ON` | The library's live TV section: free channels from [iptv-org](https://github.com/iptv-org/iptv), on a TV-style screen (needs `library`; no TMDB key, Node.js or Bare) |
 | `available` | `-DOPENRAVE_AVAILABLE=ON` | The library's Available section: recordings, and (with `movies`) movies and series linked to files, which rooms match by hash (needs `library`) |
 | `requests` | `-DOPENRAVE_REQUESTS=ON` | The library's Requests section (needs `library`) |
-| `downloads` | `-DOPENRAVE_DOWNLOADS=ON` | The library's download client (needs `library`). For now its page only; torrents come later |
+| `downloads` | `-DOPENRAVE_DOWNLOADS=ON` | **Experimental.** The library's download client: torrents, built in or through your qBittorrent (needs `library`). Needs libtorrent-rasterbar 2.0 or newer (Homebrew `libtorrent-rasterbar`, Debian/Ubuntu `libtorrent-rasterbar-dev`, Fedora `rb_libtorrent-devel`, Arch `libtorrent-rasterbar`) |
 | `extensions` | `-DOPENRAVE_EXTENSIONS=ON` | Extensions from `~/.openrave/extensions`, each turned on in Settings: mpv scripts, video sources, UI ([README](../README.md#extensions)) |
 | `hooks` | `-DOPENRAVE_HOOKS=ON` | **Experimental**, things can break. Testing and automation: tests and agents control the running app over a local socket ([below](#controlling-the-app-hooks)). Never in a build for everyday use. `make test` always has it |
 
@@ -136,6 +137,7 @@ python3 tests/fake_cast_tv.py [--show] [--mkv]   # a pretend Cast TV on this com
 python3 tests/fake_dlna_tv.py [--show] [--mkv]   # a pretend DLNA TV (needs ffprobe; mpv for --show)
 python3 tests/cast_fake_tv.py build/test/openrave.app/Contents/MacOS/openrave   # casting end to end against both (make test runs it)
 python3 tests/cast_room.py build/test/openrave.app/Contents/MacOS/openrave   # casting in a room: two copies, two pretend TVs, over the DHT
+python3 tests/downloads_local.py build/test/openrave.app/Contents/MacOS/openrave   # the torrent client, seeded on this computer only (make test runs it; needs libtorrent's Python bindings)
 ```
 
 `ctest` also runs `tests/feature_builds.py`, which builds a few feature sets beside the test build (in
@@ -168,6 +170,7 @@ Commands (`name` or `name=value`), everything the app does except Settings:
 | Input | `key=` (Left Right Up Down Enter Space Tab I F M Escape), `click=<objectName>`, `drag=<objectName>`, `type=<text>` |
 | Playing | `open=<link>`, `file=<path>`, `channel=<iptv-org id>`, `stream=<n>`, `play`, `pause`, `toggle`, `seek=<s>`, `skip=<±s>` (not on live TV), `golive`, `rate=`, `volume=<0-100>`, `mute[=on\|off]`, `audio=<id>`, `sub=<id>`, `subfile=<path>`, `quality=<height>`, `aspect=`, `crop=`, `fill=on\|off`, `fullscreen[=on\|off]`, `size=<w>x<h>`, `player`, `stop` |
 | Library | `section=<tab>`, `search=<text>`, `category=<id>`, `title=movie/<id>` or `tv/<id>`, `trailer`, `favorite` (what's showing) or `favorite=movie/<id>`, `tv/<id>`, `channel/<id>`, `link=<path>` (a file, or a series' folder, to the title page showing, as its link button does), `back`, `country=<code>`, `showall=on\|off` |
+| Downloads | `torrents` (the queue as JSON, with the client and any problem), `torrent=add:<magnet or .torrent path>`, `torrent=pause:<id>`, `torrent=resume:<id>`, `torrent=remove:<id>[:delete]`; click `torrentPause:<id>`, `torrentRemove:<id>` |
 | Cast | `cast` (the TVs found), `cast=to:<id>`, `cast=file:<path>` (with `\|start=<s>`, `\|audio=<stream>`, `\|subs=<file>` or `\|subs=#<stream>`), `cast=play`, `cast=pause`, `cast=seek:<s>`, `cast=volume:<0-100>`, `cast=stop`, `cast=state`; `click=castButton`, `castTo:<TV name>`, `castHere`, `castStop` |
 | Rooms | `room=create[:host\|all\|free]`, `room=join:<code>`, `room=leave`, `room=chat:<text>`, `room=approve:<id>`, `room=deny:<id>`, `room=kick:<id>`, `room=host:<id>`, `room=end`, `room=newcode`, `room=close`, `room=sync`, `room=panel:on\|off` |
 | App | `close` (as the window's close button: it may ask first, e.g. while casting), `quit` |
@@ -176,7 +179,8 @@ Settings stay the user's. While they're open, every command except the reading o
 there (on by default) closes the socket and removes `hooks.json` the moment it's turned off. The same commands work at
 set times from start through `OPENRAVE_STEPS`, and `src/app/DevHooks.h` lists the other `OPENRAVE_*` variables (rooms,
 scripted playback, screenshots). A command for a part the build doesn't have (`room=` without rooms, `channel=`
-without IPTV, `title=` without movies) answers `error <name>: not in this build`. Builds without `hooks` have none of
+without IPTV, `title=` without movies) answers `error <name>: not in this build`. `OPENRAVE_TORRENT_OFFLINE=<port>` keeps the built-in
+torrent client off the DHT, trackers and the router, listening on that port of 127.0.0.1 only (tests). Builds without `hooks` have none of
 this.
 
 ## With Docker
@@ -232,7 +236,7 @@ newer (`qmake6 --version` or your package manager); if not, use the Qt online in
 
 ```sh
 sudo apt install build-essential patchelf cmake ninja-build nodejs npm libmpv-dev libavformat-dev \
-    libswresample-dev libswscale-dev qt6-base-dev qt6-declarative-dev qt6-svg-dev qt6-svg-plugins \
+    libswresample-dev libswscale-dev libtorrent-rasterbar-dev qt6-base-dev qt6-declarative-dev qt6-svg-dev qt6-svg-plugins \
     qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-layouts \
     qml6-module-qtquick-dialogs qml6-module-qtquick-window qml6-module-qtcore qml6-module-qtqml-workerscript
 ```
@@ -240,14 +244,14 @@ sudo apt install build-essential patchelf cmake ninja-build nodejs npm libmpv-de
 **Fedora** (libmpv's and FFmpeg's headers come from [RPM Fusion](https://rpmfusion.org)):
 
 ```sh
-sudo dnf install gcc-c++ patchelf cmake ninja-build nodejs npm mpv-devel ffmpeg-devel \
+sudo dnf install gcc-c++ patchelf cmake ninja-build nodejs npm mpv-devel ffmpeg-devel rb_libtorrent-devel \
     qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtsvg-devel
 ```
 
 **Arch:**
 
 ```sh
-sudo pacman -S base-devel patchelf cmake ninja nodejs npm mpv qt6-base qt6-declarative qt6-svg
+sudo pacman -S base-devel patchelf cmake ninja nodejs npm mpv qt6-base qt6-declarative qt6-svg libtorrent-rasterbar
 ```
 
 Then follow the [steps](#steps) and run:
@@ -265,7 +269,7 @@ With [Homebrew](https://brew.sh):
 
 ```sh
 xcode-select --install                  # the compiler, if you don't have it yet
-brew install qt mpv cmake ninja node
+brew install qt mpv cmake ninja node libtorrent-rasterbar   # libtorrent only for downloads
 ```
 
 Then follow the [steps](#steps) and run:
@@ -302,6 +306,8 @@ You'll need:
   [mpv-winbuild](https://github.com/shinchiro/mpv-winbuild-cmake/releases) project) gives you `include/mpv/`,
   `libmpv-2.dll` and either `mpv.lib` or a `mpv.def`. With only the `.def`, make the import library in the developer
   shell: `lib /def:mpv.def /machine:x64 /out:mpv.lib`.
+- **libtorrent** (only for `downloads`): `vcpkg install libtorrent:x64-windows`, and add vcpkg's
+  `installed\x64-windows` to `CMAKE_PREFIX_PATH`.
 - **FFmpeg** for Windows: a *shared* build with headers (for example `ffmpeg-...-win64-gpl-shared` from
   [FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds/releases)), for `include\libavformat\` and the import
   libraries `avformat.lib`, `avcodec.lib` and `avutil.lib`. libmpv-2.dll has its own FFmpeg inside, with no headers.

@@ -11,6 +11,7 @@ For people changing the code. The rules for working on it, for people and agents
 | `src/player/` | `MpvPlayer` (libmpv in QML, web-video lookups), `PlayerControl` (play, pause, seek as the buttons use them), `VideoLink` (video IDs from links) |
 | `src/room/` | `P2PBridge` (runs the P2P core), `SyncController` + `Drift` (a `PlayerControl` that keeps the room in step), `NodeKey` (identity file), `PeerName` (cleans names from peers) |
 | `src/library/` | `TmdbClient` (TMDB requests, cached), `ArtworkProvider` (artwork and logo cache), `IptvClient` and `IptvData` (the channel list, stream checks, tile colours), `Favorites` (starred titles and channels) |
+| `src/downloads/` | `Downloads` (the client QML sees, its settings), `TorrentEngine` (built in, libtorrent), `QbtClient` (the user's qBittorrent, Web API), `DownloadsData` (magnets, seeding limits, states; unit-tested) |
 | `src/extensions/` | `Extensions` (the folder, switches, sources), `ExtensionManifest` (reading and checking `extension.json`) |
 | `src/qml/` | UI: `Main.qml` and `Theme.qml`, then `components/` (buttons, fields, dialogs), `player/`, `room/`, `library/`, `iptv/` (the TV screen), `settings/`, `extensions/` |
 | `src/assets/` | `icons/` (Phosphor), `images/` (logos), `fonts/` (Be Vietnam Pro), `app-icon/` |

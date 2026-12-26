@@ -133,13 +133,12 @@ Item {
     // Each section in this build: its page, and whether it needs a TMDB key. Movies brings Discover, Movies and Series.
     readonly property var sections: Object.assign({
         favorites: { component: favoritesPage, props: {} }, // the header's star: saved, so no key needed
-        downloads: { component: messagePage, props: {
-            title: qsTr("No downloads yet"),
-            text: qsTr("Torrents you add will show here with their progress. The download client is coming.") } },
         requests: { component: messagePage, needsKey: Features.movies, props: {
             title: qsTr("No requests yet"),
             text: qsTr("Your watchlist and what people in your room ask to watch show up here.") } },
-    }, Features.available ? { available: { component: Qt.createComponent("AvailablePage.qml"), props: { sidePadding: sidePadding } } } : {},
+    }, Features.downloads ? { downloads: { component: Qt.createComponent("../downloads/DownloadsPage.qml"),
+                                           props: { sidePadding: sidePadding, topInset: topInset } } } : {},
+       Features.available ? { available: { component: Qt.createComponent("AvailablePage.qml"), props: { sidePadding: sidePadding } } } : {},
        movies ? movies.sections : {})
 
     StackView {

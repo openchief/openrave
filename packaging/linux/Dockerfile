@@ -9,7 +9,7 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
         qt6-base-dev qt6-declarative-dev qt6-svg-dev qml6-module-qtquick qml6-module-qtquick-controls \
         qml6-module-qtquick-layouts qml6-module-qtquick-dialogs qml6-module-qtquick-window qml6-module-qtcore \
         qml6-module-qtqml-workerscript libqt6sql6-sqlite qt6-qpa-plugins qt6-svg-plugins qt6-wayland librsvg2-bin \
-        libmpv-dev libavformat-dev libswresample-dev libswscale-dev nodejs npm \
+        libmpv-dev libavformat-dev libswresample-dev libswscale-dev nodejs npm libtorrent-rasterbar-dev \
     && rm -rf /var/lib/apt/lists/*
 # linuxdeploy gathers the libraries the app links (mpv, FFmpeg, Qt) into the AppImage, and its Qt plugin Qt's own
 # plugins (X11 and Wayland windows, SVG, SQLite, TLS). Run unpacked: there's no FUSE in a container.

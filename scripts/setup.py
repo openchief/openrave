@@ -26,28 +26,33 @@ QML_MODULES = ["QtQuick/Controls", "QtQuick/Layouts", "QtQuick/Dialogs", "QtCore
 
 # Packages that provide each requirement, per package manager. None: this manager can't install it (explained instead).
 PACKAGES = {
-    "brew": {"compiler": None, "cmake": ["cmake"], "ninja": ["ninja"], "qt": ["qt"], "mpv": ["mpv"], "node": ["node"]},
+    "brew": {"compiler": None, "cmake": ["cmake"], "ninja": ["ninja"], "qt": ["qt"], "mpv": ["mpv"], "node": ["node"],
+             "torrent": ["libtorrent-rasterbar"]},
     "apt": {"compiler": ["build-essential", "patchelf"], "cmake": ["cmake"], "ninja": ["ninja-build"],
             "qt": ["qt6-base-dev", "qt6-declarative-dev", "qt6-svg-dev", "qt6-svg-plugins", "qml6-module-qtquick", "qml6-module-qtquick-controls",
                    "qml6-module-qtquick-layouts", "qml6-module-qtquick-dialogs", "qml6-module-qtquick-window",
                    "qml6-module-qtcore", "qml6-module-qtqml-workerscript", "libqt6sql6-sqlite"],
-            "mpv": ["libmpv-dev", "libavformat-dev", "libswresample-dev", "libswscale-dev"], "node": ["nodejs", "npm"]},
+            "mpv": ["libmpv-dev", "libavformat-dev", "libswresample-dev", "libswscale-dev"], "node": ["nodejs", "npm"],
+            "torrent": ["libtorrent-rasterbar-dev"]},
     "dnf": {"compiler": ["gcc-c++", "patchelf"], "cmake": ["cmake"], "ninja": ["ninja-build"],
             "qt": ["qt6-qtbase-devel", "qt6-qtdeclarative-devel", "qt6-qtsvg-devel"], "mpv": ["mpv-devel", "ffmpeg-devel"],
-            "node": ["nodejs", "npm"]},
+            "node": ["nodejs", "npm"], "torrent": ["rb_libtorrent-devel"]},
     "pacman": {"compiler": ["base-devel", "patchelf"], "cmake": ["cmake"], "ninja": ["ninja"],
-               "qt": ["qt6-base", "qt6-declarative", "qt6-svg"], "mpv": ["mpv"], "node": ["nodejs", "npm"]},
+               "qt": ["qt6-base", "qt6-declarative", "qt6-svg"], "mpv": ["mpv"], "node": ["nodejs", "npm"],
+               "torrent": ["libtorrent-rasterbar"]},
 }
 INSTALL = {"brew": ["brew", "install"], "apt": ["sudo", "apt", "install"], "dnf": ["sudo", "dnf", "install"],
            "pacman": ["sudo", "pacman", "-S", "--needed"]}
 LABELS = {"compiler": "a C++17 compiler", "cmake": "CMake 3.21+", "ninja": "Ninja", "qt": "Qt 6.8+ (Quick, Controls, SVG, Network)",
-          "mpv": "libmpv and FFmpeg's libraries", "node": "Node.js and npm"}
+          "mpv": "libmpv and FFmpeg's libraries", "node": "Node.js and npm",
+          "torrent": "libtorrent-rasterbar (the download client)"}
 
 
 def needed(features):
     """What a build with these features needs, in install order."""
     base = ["compiler", "cmake", "ninja", "qt", "mpv"]
-    return base + (["node"] if set(features) & {"rooms", "web-video", "extensions"} else [])
+    return base + (["node"] if set(features) & {"rooms", "web-video", "extensions"} else []) \
+        + (["torrent"] if "downloads" in features else [])
 
 
 def bare_packages(features, installed=()):
@@ -168,6 +173,11 @@ def check(need, os_name):
         if not found("libavformat/avformat.h"):
             return False, "no FFmpeg headers (libavformat/avformat.h)"
         return True, "libmpv"
+    if need == "torrent":  # what CMake looks for: LibtorrentRasterbarConfig.cmake, with the headers beside it
+        prefixes = ["/opt/homebrew", "/usr/local", "/usr"] + [p for p in os.environ.get("CMAKE_PREFIX_PATH", "").split(os.pathsep) if p]
+        ok = any(os.path.isfile(os.path.join(p, "include", "libtorrent", "session.hpp")) for p in prefixes) \
+            or bool(glob.glob("/usr/include/*/libtorrent/session.hpp"))
+        return ok, "libtorrent" if ok else "no libtorrent-rasterbar (libtorrent/session.hpp)"
     if need == "node":
         ok = shutil.which("node") is not None and shutil.which("npm") is not None
         return ok, ("Node.js %s" % run(["node", "--version"])) if ok else "no Node.js and npm"
@@ -182,7 +192,8 @@ def advice(need, os_name, manager, detail):
                 "ninja": "Ninja comes with Visual Studio's C++ workload: run make from its developer prompt.",
                 "qt": "Install Qt 6.8+ for MSVC 2022 64-bit with the Qt online installer (qt.io/download), then set CMAKE_PREFIX_PATH to it, e.g. C:\\Qt\\6.8.3\\msvc2022_64.",
                 "mpv": "Get a mpv-dev build (e.g. github.com/shinchiro/mpv-winbuild-cmake/releases) and an FFmpeg shared build with its headers; see docs/build.md, Windows.",
-                "node": "Install Node.js LTS from nodejs.org."}[need]
+                "node": "Install Node.js LTS from nodejs.org.",
+                "torrent": "Install libtorrent-rasterbar with vcpkg (vcpkg install libtorrent) and add it to CMAKE_PREFIX_PATH; see docs/build.md, Windows."}[need]
     if need == "compiler" and os_name == "darwin":
         return "run: xcode-select --install   (Apple's installer opens; finish it, then run make again)"
     if need == "qt" and "needs 6.8" in detail:
